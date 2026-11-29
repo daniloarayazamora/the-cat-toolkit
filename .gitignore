@@ -1,0 +1,31 @@
+# Compilación
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+*.apk
+__pycache__/
+*.pyc
+
+# Claves y datos privados (no subir nunca)
+xiao_cam/JacCam/secrets.h
+cargador/tinytuya.json
+cargador/devices.json
+cargador/cloud_devices.json
+cargador/snapshot.json
+cargador/venv/
+cargador/*.csv
+
+# Datos pesados o generados
+datos/
+videos_tablero/*
+!videos_tablero/analisis/
+!videos_tablero/camara_volante_ref.jpg
+!videos_tablero/carga_apagado_48pct.jpg
+obd_logs/
+xs13/
+xs13_usb.log
+xiao_cam/fotos/
+google_apps_script/.clasp.json
