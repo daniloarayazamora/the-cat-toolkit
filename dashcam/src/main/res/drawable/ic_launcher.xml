@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Cat eye for ABRP: ojo de gato (pupila rasgada) sobre círculo azul noche con orejas -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <!-- orejas y cabeza -->
+    <path android:fillColor="#1E2A44" android:pathData="M3.6,10.5L4.6,2.6L10,6.2Z M20.4,10.5L19.4,2.6L14,6.2Z" />
+    <path android:fillColor="#1E2A44" android:pathData="M12,4.5A9,8.6 0 1,0 12,21.7A9,8.6 0 1,0 12,4.5Z" />
+    <path android:fillColor="#E8710A" android:pathData="M5.2,8.3L5.6,4.6L8.2,6.4Z M18.8,8.3L18.4,4.6L15.8,6.4Z" />
+    <!-- ojo -->
+    <path android:fillColor="#C6E03A" android:pathData="M4.2,13.1Q12,5.4 19.8,13.1Q12,20.8 4.2,13.1Z" />
+    <path android:fillColor="#111111" android:pathData="M12,9.7Q13.3,13.1 12,16.5Q10.7,13.1 12,9.7Z" />
+    <path android:fillColor="#FFFFFF" android:pathData="M14.1,10.4A0.8,0.8 0 1,0 14.1,12A0.8,0.8 0 1,0 14.1,10.4Z" />
+</vector>
