@@ -1,0 +1,290 @@
+package cl.faith.thecat.minicat
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.util.Log
+import org.json.JSONObject
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Números con coma decimal, como en Chile ("2,0 kW"). */
+fun String.fmt(vararg args: Any?) = String.format(java.util.Locale("es", "CL"), this, *args)
+
+/** Lectura del cargador por la red local (DP de Tuya). */
+data class Status(val state: String, val switchOn: Boolean, val amps: Int, val powerKw: Double, val atMs: Long) {
+    val charging get() = state == "charger_charging"
+    fun fresh(now: Long = System.currentTimeMillis()) = now - atMs < 120_000
+
+    companion object {
+        fun parse(json: String): Status {
+            val d = JSONObject(json).let { it.optJSONObject("dps") ?: it.optJSONObject("data")?.optJSONObject("dps") ?: JSONObject() }
+            return Status(d.optString("3"), d.optBoolean("18"), d.optInt("4"), d.optInt("9").toDouble(), System.currentTimeMillis())
+        }
+        val STATES = mapOf(
+            "charger_free" to "libre (sin auto)", "charger_insert" to "auto conectado", "charger_free_fault" to "libre con falla",
+            "charger_wait" to "esperando", "charger_charging" to "cargando", "charger_pause" to "en pausa",
+            "charger_end" to "carga terminada", "charger_fault" to "FALLA",
+        )
+    }
+}
+
+/** Lo que publica The Cat Toolkit (Moto del papá) en Drive: % estimado, si carga, eficiencia… */
+data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long) {
+    companion object {
+        fun parse(json: String): Shared {
+            val j = JSONObject(json)
+            return Shared(if (j.isNull("soc")) null else j.optDouble("soc"), j.optBoolean("cargando"),
+                j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"))
+        }
+    }
+}
+
+/**
+ * % del auto: parte del último % publicado por el Moto y le suma lo que el cargador entregó desde entonces
+ * (amperes × 205 V × tiempo, los contadores del equipo no avanzan en vivo). Lógica pura, probada.
+ */
+class SocEstimator(var baseSoc: Double? = null, var baseMs: Long = 0, var kwh: Double = 0.0, var efficiency: Double = 0.9,
+                   var lastPollMs: Long = 0, var lastCharging: Boolean = false, var lastAmps: Int = 0) {
+    /** Llega un estado del Moto: si es más nuevo, manda (más lo cargado entre su hora y nuestra última lectura). */
+    fun onShared(s: Shared) {
+        if (s.soc == null || (baseSoc != null && s.atMs <= baseMs)) return
+        baseSoc = s.soc; baseMs = s.atMs; efficiency = s.efficiency
+        kwh = if (lastCharging && lastPollMs > s.atMs) lastAmps * VOLTS * (lastPollMs - s.atMs).coerceAtMost(5 * 60_000L) / 3_600_000_000.0 else 0.0
+    }
+
+    /** Lectura local del cargador: integra la energía mientras carga. */
+    fun onStatus(st: Status) {
+        val from = maxOf(lastPollMs, baseMs)
+        if (lastCharging && st.charging && lastPollMs > 0 && st.atMs > from) {
+            val dt = (st.atMs - from).coerceAtMost(5 * 60_000L)
+            kwh += st.amps * VOLTS * dt / 3_600_000_000.0
+        }
+        lastPollMs = st.atMs; lastCharging = st.charging; lastAmps = st.amps
+    }
+
+    val soc: Double? get() = baseSoc?.let { (it + kwh * efficiency / BATTERY_KWH * 100).coerceAtMost(100.0) }
+
+    companion object { const val VOLTS = 205.0; const val BATTERY_KWH = 31.4 }
+}
+
+/** Todo lo del cargador para Mini Cat: lectura cada 30 s por el Wi-Fi de la casa, % compartido, meta y avisos. */
+object Mini {
+    private const val TAG = "MiniCat"
+    const val MOTO_PORT = 47622
+    private val exec = Executors.newSingleThreadScheduledExecutor()
+    @Volatile var last: Status? = null; private set
+    @Volatile var shared: Shared? = null; private set
+    @Volatile var error: String? = null; private set
+    /** Por qué no llega el % del Moto (sin internet, enlace malo, clave distinta…); null si llegó bien. */
+    @Volatile var sharedError: String? = null; private set
+    val estimator = SocEstimator()
+    var listener: (() -> Unit)? = null
+    var serviceListener: (() -> Unit)? = null
+    /** Aviso para el usuario (título, texto): lo muestra el servicio. */
+    var onEvent: ((String, String) -> Unit)? = null
+    private var started = false
+    private var failures = 0
+    private var lastSharedFetch = 0L
+    private var stoppedByMeMs = 0L
+    private var lostNotified = false
+
+    private fun prefs(c: Context) = c.getSharedPreferences("mini", Context.MODE_PRIVATE)
+    fun target(c: Context) = prefs(c).getInt("meta", 0)
+    fun setTarget(c: Context, v: Int) = prefs(c).edit().putInt("meta", v).apply()
+    fun sharedId(c: Context) = prefs(c).getString("shared_id", null) ?: BuildConfig.SHARED_ID.ifEmpty { null }
+    fun setSharedLink(c: Context, link: String): Boolean {
+        val id = Regex("/d/([A-Za-z0-9_-]{20,})").find(link)?.groupValues?.get(1)
+            ?: Regex("id=([A-Za-z0-9_-]{20,})").find(link)?.groupValues?.get(1)
+            ?: link.trim().takeIf { it.matches(Regex("[A-Za-z0-9_-]{20,}")) } ?: return false
+        prefs(c).edit().putString("shared_id", id).apply()
+        lastSharedFetch = 0
+        refreshNow(c)
+        return true
+    }
+    private fun ip(c: Context) = prefs(c).getString("ip", null) ?: BuildConfig.CHARGER_IP
+    fun soc(): Double? = estimator.soc
+
+    fun start(c: Context) {
+        if (started) return
+        started = true
+        val app = c.applicationContext
+        loadEstimator(app)
+        exec.scheduleWithFixedDelay({ tick(app) }, 0, 30, TimeUnit.SECONDS)
+    }
+
+    fun refreshNow(c: Context) = exec.execute { tick(c.applicationContext) }
+
+    private fun tick(c: Context) {
+        runCatching { fetchShared(c) }.onFailure {
+            Log.w(TAG, "compartido", it)
+            sharedError = if (it is javax.crypto.AEADBadTagException || it is IllegalArgumentException)
+                "no se pudo descifrar el % (¿app de otra versión?)" else "no se pudo leer el % del papá"
+        }
+        runCatching { poll(c) }.onFailure { Log.w(TAG, "cargador", it) }
+        saveEstimator(c)
+        listener?.invoke(); serviceListener?.invoke()
+    }
+
+    private fun onWifi(c: Context): Boolean {
+        val cm = c.getSystemService(ConnectivityManager::class.java)
+        return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+    }
+
+    // ------------------------------------------------------------ cargador
+
+    private fun poll(c: Context) {
+        if (BuildConfig.CHARGER_KEY.isEmpty()) { error = "falta la clave del cargador"; return }
+        if (!onWifi(c)) { error = "fuera del Wi-Fi de la casa"; checkLost(c); return }
+        val st = try {
+            Status.parse(TuyaLocal(ip(c), BuildConfig.CHARGER_KEY).use { it.connect().status() })
+        } catch (e: Exception) {
+            failures++
+            error = "el cargador no responde"
+            if (failures % 4 == 3) rediscover(c)
+            checkLost(c)
+            return
+        }
+        failures = 0; error = null; lostNotified = false
+        val prev = last
+        estimator.onStatus(st)
+        last = st
+        events(c, prev, st)
+        checkTarget(c, st)
+    }
+
+    /** Avisos: empezó a cargar / se detuvo (por la meta, porque se llenó o por otro motivo). */
+    private fun events(c: Context, prev: Status?, st: Status) {
+        if (prev == null || !prev.fresh(st.atMs)) return
+        if (!prev.charging && st.charging) onEvent?.invoke("Empezó la carga", "Cargando %.1f kW · %d A".fmt(st.powerKw, st.amps) + socText())
+        if (prev.charging && !st.charging && st.state != "charger_pause") {
+            val now = System.currentTimeMillis()
+            when {
+                now - stoppedByMeMs < 5 * 60_000L -> {}   // ya se avisó al detenerla
+                st.state == "charger_end" -> onEvent?.invoke("La carga terminó", "El cargador cortó la carga" + socText() +
+                    ". Si el auto se llenó, el teléfono del papá lo confirma.")
+                else -> onEvent?.invoke("Se detuvo la carga", "Cargador: " + (Status.STATES[st.state] ?: st.state) + socText())
+            }
+        }
+    }
+
+    private fun socText() = soc()?.let { " · auto ≈ %.0f %%".fmt(it) } ?: ""
+
+    /** Estaba cargando y el cargador dejó de responder 5 min (¿saltó el automático?). */
+    private fun checkLost(c: Context) {
+        val st = last ?: return
+        if (st.charging && !lostNotified && System.currentTimeMillis() - st.atMs > 5 * 60_000L && onWifi(c)) {
+            lostNotified = true
+            onEvent?.invoke("Sin conexión con el cargador", "Estaba cargando y dejó de responder hace 5 min. ¿Saltó el automático?")
+        }
+    }
+
+    private fun checkTarget(c: Context, st: Status) {
+        val t = target(c)
+        val s = soc() ?: return
+        if (t !in 1..99 || !st.charging || s < t) return
+        command(c, false) { err ->
+            if (err == null) onEvent?.invoke("Meta alcanzada", "Detuve la carga: el auto llegó a ≈ %.0f %%".fmt(s))
+        }
+    }
+
+    /** Encender o apagar el cargador (DP 18). Al apagar se avisa al Moto para que no lo tome como "auto lleno". */
+    fun command(c: Context, on: Boolean, done: (String?) -> Unit) = exec.execute {
+        val app = c.applicationContext
+        val err = runCatching {
+            TuyaLocal(ip(app), BuildConfig.CHARGER_KEY).use { it.connect().set(18, if (on) "true" else "false") }; null
+        }.getOrElse { it.message ?: "error" }
+        if (err == null && !on) { stoppedByMeMs = System.currentTimeMillis(); announceStop(app, stoppedByMeMs) }
+        runCatching { poll(app) }
+        done(err)
+        listener?.invoke(); serviceListener?.invoke()
+    }
+
+    /** "minicat-stop <hora>" por UDP a toda la red de la casa (el router no deja pasar broadcasts). */
+    private fun announceStop(c: Context, t: Long) = Thread {
+        runCatching {
+            val base = localAddress(c) ?: return@Thread
+            val msg = "minicat-stop $t".toByteArray()
+            DatagramSocket().use { s ->
+                repeat(2) {
+                    for (i in 1..254) {
+                        val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], i.toByte()))
+                        runCatching { s.send(DatagramPacket(msg, msg.size, ip, MOTO_PORT)) }
+                    }
+                    Thread.sleep(500)
+                }
+            }
+        }
+    }.start()
+
+    private fun localAddress(c: Context): ByteArray? {
+        val cm = c.getSystemService(ConnectivityManager::class.java)
+        return cm.getLinkProperties(cm.activeNetwork)?.linkAddresses?.firstOrNull { it.address is Inet4Address }?.address?.address
+    }
+
+    /** ¿Cambió la IP del cargador? Se busca en la red de la casa. */
+    private fun rediscover(c: Context) {
+        val base = localAddress(c) ?: return
+        val pool = Executors.newFixedThreadPool(24)
+        val found = (1..254).map { i ->
+            val ip = "%d.%d.%d.%d".fmt(base[0].toInt() and 255, base[1].toInt() and 255, base[2].toInt() and 255, i)
+            pool.submit<String?> {
+                runCatching {
+                    Socket().use { it.connect(InetSocketAddress(ip, 6668), 400) }
+                    TuyaLocal(ip, BuildConfig.CHARGER_KEY).use { t -> t.connect().status() }
+                    ip
+                }.getOrNull()
+            }
+        }.firstNotNullOfOrNull { runCatching { it.get() }.getOrNull() }
+        pool.shutdownNow()
+        if (found != null) prefs(c).edit().putString("ip", found).apply()
+    }
+
+    // ------------------------------------------------------------ % compartido por el Moto
+
+    private fun fetchShared(c: Context) {
+        val id = sharedId(c) ?: return
+        val now = System.currentTimeMillis()
+        if (now - lastSharedFetch < 60_000L) return
+        lastSharedFetch = now
+        val conn = URL("https://drive.google.com/uc?export=download&id=$id").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000; conn.readTimeout = 10_000
+        conn.instanceFollowRedirects = true
+        val text = conn.inputStream.bufferedReader().use { it.readText() }
+        conn.disconnect()
+        val s = Shared.parse(ShareCrypto.decrypt(text))
+        shared = s
+        sharedError = null
+        estimator.onShared(s)
+    }
+
+    private fun loadEstimator(c: Context) = prefs(c).let { p ->
+        if (p.contains("base_soc")) estimator.baseSoc = p.getFloat("base_soc", 0f).toDouble()
+        estimator.baseMs = p.getLong("base_ms", 0L)
+        estimator.kwh = p.getFloat("kwh", 0f).toDouble()
+        estimator.efficiency = p.getFloat("eff", 0.9f).toDouble()
+    }
+
+    private fun saveEstimator(c: Context) = prefs(c).edit().apply {
+        estimator.baseSoc?.let { putFloat("base_soc", it.toFloat()) }
+        putLong("base_ms", estimator.baseMs).putFloat("kwh", estimator.kwh.toFloat()).putFloat("eff", estimator.efficiency.toFloat())
+    }.apply()
+
+    /** Tiempo para llegar a la meta (o 100 %) con la potencia actual; null si no carga. */
+    fun eta(c: Context): String? {
+        val st = last?.takeIf { it.fresh() && it.charging } ?: return null
+        val s = soc() ?: return null
+        val goal = target(c).takeIf { it in 1..99 } ?: 100
+        if (s >= goal || st.powerKw <= 0.3) return null
+        val min = ((goal - s) / 100 * SocEstimator.BATTERY_KWH / estimator.efficiency / st.powerKw * 60).toInt()
+        return "faltan ≈ " + (if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min") + " para $goal %"
+    }
+}
