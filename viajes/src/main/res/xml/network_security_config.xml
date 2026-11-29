@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- La cámara del tablero (XIAO) solo habla HTTP sin cifrar, en su red propia (192.168.4.1) o con la dirección que le
+     dé el router de la casa (cambia, no se puede listar). Por eso se permite HTTP en general: el resto de la app usa
+     solo direcciones https fijas (ABRP, Overpass), así que no cambia nada para ellas. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
