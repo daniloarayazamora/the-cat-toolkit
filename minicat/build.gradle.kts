@@ -19,8 +19,8 @@ android {
         minSdk = 26
         // 36: en Android 17 las apps que apuntan a 37 necesitan un permiso extra para la red local (el cargador)
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.3"
+        versionCode = 4
+        versionName = "1.4"
         buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // cifrado del % compartido
         buildConfigField("String", "CHARGER_IP", localProp("charger.ip"))
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))
@@ -36,6 +36,8 @@ android {
 }
 
 dependencies {
+    // Lector de QR de Google Play services (sin permiso de cámara: lo maneja el sistema) para vincular
+    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

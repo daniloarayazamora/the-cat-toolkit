@@ -111,12 +111,37 @@ object Mini {
         return true
     }
     private fun ip(c: Context) = prefs(c).getString("ip", null) ?: BuildConfig.CHARGER_IP
+    /** Clave local del cargador: la del QR de vinculación o, en versiones compiladas con datos, la de BuildConfig. */
+    fun chargerKey(c: Context) = prefs(c).getString("clave", null) ?: BuildConfig.CHARGER_KEY
+    fun paired(c: Context) = chargerKey(c).isNotEmpty()
+    fun carName(c: Context) = prefs(c).getString("auto", null) ?: "el auto"
+
+    /** Datos del QR que muestra The Cat Toolkit (☰ → Vincular Mini Cat). Devuelve null si está bien, o el error. */
+    fun pair(c: Context, text: String): String? {
+        val j = runCatching { org.json.JSONObject(text) }.getOrNull() ?: return "Ese código no es de The Cat Toolkit"
+        if (j.optString("app") != "minicat") return "Ese código no es de The Cat Toolkit"
+        val key = j.optString("clave"); val share = j.optString("cifrado")
+        if (key.length != 16) return "El código no trae la clave del cargador"
+        prefs(c).edit()
+            .putString("clave", key).putString("ip", j.optString("ip").ifEmpty { null })
+            .putString("cifrado", share.ifEmpty { null }).putString("auto", j.optString("auto").ifEmpty { null })
+            .apply { j.optString("compartido").takeIf { it.length >= 20 }?.let { putString("shared_id", it) } }
+            .apply()
+        applyKeys(c)
+        lastSharedFetch = 0; failures = 0; error = null
+        refreshNow(c)
+        return null
+    }
+
+    /** Clave del % compartido: la del QR o la de BuildConfig. */
+    fun applyKeys(c: Context) { ShareCrypto.keyB64 = prefs(c).getString("cifrado", null) ?: BuildConfig.SHARE_KEY }
     fun soc(): Double? = estimator.soc
 
     fun start(c: Context) {
         if (started) return
         started = true
         val app = c.applicationContext
+        applyKeys(app)
         loadEstimator(app)
         exec.scheduleWithFixedDelay({ tick(app) }, 0, 30, TimeUnit.SECONDS)
     }
@@ -127,7 +152,7 @@ object Mini {
         runCatching { fetchShared(c) }.onFailure {
             Log.w(TAG, "compartido", it)
             sharedError = if (it is javax.crypto.AEADBadTagException || it is IllegalArgumentException)
-                "no se pudo descifrar el % (¿app de otra versión?)" else "no se pudo leer el % del papá"
+                "no se pudo descifrar el % (¿app de otra versión?)" else "no se pudo leer el % del teléfono principal"
         }
         runCatching { poll(c) }.onFailure { Log.w(TAG, "cargador", it) }
         saveEstimator(c)
@@ -142,10 +167,10 @@ object Mini {
     // ------------------------------------------------------------ cargador
 
     private fun poll(c: Context) {
-        if (BuildConfig.CHARGER_KEY.isEmpty()) { error = "falta la clave del cargador"; return }
+        if (!paired(c)) { error = "falta vincular con el teléfono principal"; return }
         if (!onWifi(c)) { error = "fuera del Wi-Fi de la casa"; checkLost(c); return }
         val st = try {
-            Status.parse(TuyaLocal(ip(c), BuildConfig.CHARGER_KEY).use { it.connect().status() })
+            Status.parse(TuyaLocal(ip(c), chargerKey(c)).use { it.connect().status() })
         } catch (e: Exception) {
             failures++
             error = "el cargador no responde"
@@ -161,16 +186,32 @@ object Mini {
         checkTarget(c, st)
     }
 
-    /** Avisos: empezó a cargar / se detuvo (por la meta, porque se llenó o por otro motivo). */
+    /** Cuándo empezó la carga en curso y si ya se avisó (solo se avisa si dura al menos [MIN_CHARGE_MS]). */
+    private var chargeStartMs = 0L
+    private var startNotified = false
+    const val MIN_CHARGE_MS = 2 * 60_000L
+
+    /**
+     * Avisos: empezó a cargar / se detuvo (por la meta, porque se llenó o por otro motivo). Como en The Cat Toolkit,
+     * una carga de menos de 2 minutos no cuenta: no avisa que empezó ni que se detuvo.
+     */
     private fun events(c: Context, prev: Status?, st: Status) {
+        val now = System.currentTimeMillis()
+        if (st.charging && chargeStartMs == 0L) { chargeStartMs = now; startNotified = false }
+        if (st.charging && !startNotified && now - chargeStartMs >= MIN_CHARGE_MS) {
+            startNotified = true
+            onEvent?.invoke("Empezó la carga", "Cargando %.1f kW · %d A".fmt(st.powerKw, st.amps) + socText())
+        }
+        if (!st.charging && st.state != "charger_pause" && prev?.charging != true) chargeStartMs = 0L
         if (prev == null || !prev.fresh(st.atMs)) return
-        if (!prev.charging && st.charging) onEvent?.invoke("Empezó la carga", "Cargando %.1f kW · %d A".fmt(st.powerKw, st.amps) + socText())
         if (prev.charging && !st.charging && st.state != "charger_pause") {
-            val now = System.currentTimeMillis()
+            val short = now - chargeStartMs < MIN_CHARGE_MS
+            chargeStartMs = 0L
             when {
+                short -> {}                                // duró menos de 2 min: no se avisa nada
                 now - stoppedByMeMs < 5 * 60_000L -> {}   // ya se avisó al detenerla
                 st.state == "charger_end" -> onEvent?.invoke("La carga terminó", "El cargador cortó la carga" + socText() +
-                    ". Si el auto se llenó, el teléfono del papá lo confirma.")
+                    ". Si el auto se llenó, el teléfono principal lo confirma.")
                 else -> onEvent?.invoke("Se detuvo la carga", "Cargador: " + (Status.STATES[st.state] ?: st.state) + socText())
             }
         }
@@ -200,7 +241,7 @@ object Mini {
     fun command(c: Context, on: Boolean, done: (String?) -> Unit) = exec.execute {
         val app = c.applicationContext
         val err = runCatching {
-            TuyaLocal(ip(app), BuildConfig.CHARGER_KEY).use { it.connect().set(18, if (on) "true" else "false") }; null
+            TuyaLocal(ip(app), chargerKey(app)).use { it.connect().set(18, if (on) "true" else "false") }; null
         }.getOrElse { it.message ?: "error" }
         if (err == null && !on) { stoppedByMeMs = System.currentTimeMillis(); announceStop(app, stoppedByMeMs) }
         runCatching { poll(app) }

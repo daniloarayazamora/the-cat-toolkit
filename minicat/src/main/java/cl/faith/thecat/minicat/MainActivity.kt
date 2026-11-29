@@ -54,6 +54,7 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val st = Mini.last?.takeIf { it.fresh(now) }
         val soc = Mini.soc()
+        if (!Mini.paired(this)) { pairingCard(); return }
 
         list.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -73,7 +74,7 @@ class MainActivity : Activity() {
         if (soc == null) list.addView(TextView(this).apply {
             textSize = 14f; gravity = Gravity.CENTER
             text = if (Mini.sharedId(this@MainActivity) == null) "Falta el enlace del % (⚙)"
-                else Mini.sharedError ?: "Esperando el % del teléfono del papá…"
+                else Mini.sharedError ?: "Esperando el % del teléfono principal…"
         })
 
         // Estado e interruptor
@@ -120,20 +121,52 @@ class MainActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 13f; alpha = 0.7f; setPadding(0, (12 * d).toInt(), 0, 0)
             text = buildString {
-                append("La corriente queda fija (la elige el papá).")
+                append("La corriente queda fija (se elige en el teléfono principal).")
                 Mini.shared?.let { sh ->
                     val min = (now - sh.atMs) / 60_000
-                    append("\n% del teléfono del papá: hace ${if (min < 1) "menos de 1" else min} min")
+                    append("\n% del teléfono principal: hace ${if (min < 1) "menos de 1" else min} min")
                 }
             }
         })
     }
 
+    /** Sin vincular: explica y abre el lector de QR. */
+    private fun pairingCard() {
+        val d = resources.displayMetrics.density
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Mini Cat for Charge" })
+        list.addView(TextView(this).apply {
+            textSize = 16f; setPadding(0, (16 * d).toInt(), 0, (16 * d).toInt())
+            text = "Para usar Mini Cat hay que vincularla una vez con el teléfono principal (el que tiene The Cat Toolkit):\n\n" +
+                "1. En el teléfono principal abre The Cat Toolkit → ☰ → Vincular Mini Cat (QR).\n" +
+                "2. Aquí toca \"Escanear QR\" y apunta a ese código.\n\n" +
+                "Después Mini Cat funciona sola con el Wi‑Fi de la casa."
+        })
+        list.addView(Button(this).apply { text = "📷 Escanear QR"; textSize = 18f; isAllCaps = false; setOnClickListener { scan() } })
+    }
+
+    private fun scan() {
+        val opts = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(this, opts).startScan()
+            .addOnSuccessListener { code ->
+                val err = Mini.pair(this, code.rawValue ?: "")
+                Toast.makeText(this, err ?: "✔ Vinculada con ${Mini.carName(this)}", Toast.LENGTH_LONG).show()
+                render()
+            }
+            .addOnFailureListener { Toast.makeText(this, "No se pudo abrir el lector: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+
     private fun settings() {
+        AlertDialog.Builder(this).setTitle("Configuración")
+            .setItems(arrayOf("📷 Vincular de nuevo (escanear QR)", "🔗 Pegar el enlace del %")) { _, i -> if (i == 0) scan() else linkDialog() }
+            .show()
+    }
+
+    private fun linkDialog() {
         val input = EditText(this).apply { hint = "Enlace de Drive del %"; setText(Mini.sharedId(this@MainActivity)?.let { "https://drive.google.com/file/d/$it/view" } ?: "") }
         AlertDialog.Builder(this)
             .setTitle("Enlace del % del auto")
-            .setMessage("Pega el enlace que copia el teléfono del papá (☰ → Google → Copiar enlace para Mini Cat).")
+            .setMessage("Pega el enlace que copia el teléfono principal (☰ → Google → Copiar enlace para Mini Cat).")
             .setView(input)
             .setPositiveButton("Guardar") { _, _ ->
                 val ok = Mini.setSharedLink(this, input.text.toString())

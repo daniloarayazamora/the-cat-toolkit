@@ -53,7 +53,7 @@ class MiniService : Service() {
     private fun stateNotification(): Notification {
         val st = Mini.last?.takeIf { it.fresh() }
         val soc = Mini.soc()
-        val title = soc?.let { "Auto ≈ %.0f %%".fmt(it) } ?: "Mini Cat"
+        val title = soc?.let { (Mini.carName(this).takeIf { n -> n != "el auto" } ?: "Auto") + " ≈ %.0f %%".fmt(it) } ?: "Mini Cat"
         val text = listOfNotNull(
             when {
                 st == null -> Mini.error?.let { "Cargador: $it" } ?: "Leyendo el cargador…"
