@@ -1,0 +1,719 @@
+package cl.faith.thecat.toolkit
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.speech.tts.TextToSpeech
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+
+/**
+ * Modo manejo en el Moto: si sube o baja y la pendiente, en pantalla y ventanita flotante
+ * (con la montañita de 500 m atrás y 4 km adelante). Sin consejos: la voz solo avisa la calibración y
+ * "Máximo 50" al pasarse del límite de la calle (OpenStreetMap).
+ *
+ * - Se activa a mano (pantalla de manejo) o solo: con el GPS pasivo (los fixes que piden Uber o Maps, sin gasto
+ *   extra) y la red cada 1 min, si el teléfono va a más de ~20 km/h.
+ * - Se apaga solo tras 10 min detenido (el viaje se da por terminado a los 3 min).
+ * - Vive dentro de ReceiverService (servicio en primer plano), que lo inicia con [init].
+ */
+object Drive {
+    private const val TAG = "Drive"
+    private const val AUTO_STOP_MS = 10 * 60_000L
+    /** En casa el viaje termina tras 2 min detenido (el dongle de Android Auto queda encendido y no avisa). */
+    private const val HOME_STOP_MS = 2 * 60_000L
+    private const val HOME_RADIUS_M = 150.0
+    /** Casa inicial ("lat,lon" en local.properties: home.latlon), hasta que se aprende con el cargador (esa manda). */
+    private val HOME_SEED: Pair<Double, Double>? = BuildConfig.HOME_SEED.split(',').mapNotNull { it.trim().toDoubleOrNull() }
+        .takeIf { it.size == 2 }?.let { it[0] to it[1] }
+    private const val LEFT_HOME_M = 300.0
+    private val OVERPASS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
+
+    @Volatile var active = false; private set
+    @Volatile var state: DriveState? = null; private set
+    /** Pantalla de manejo abierta (la burbuja se oculta). */
+    @Volatile var screenVisible = false
+    /** Último envío a ABRP: true bien, false falló, null aún no se envía (o falta clave/token). */
+    @Volatile var abrpOk: Boolean? = null; private set
+    /** Montañita para la ventanita: (x m, altura m), el auto en x = 0; null si no hay mapa de esa zona. */
+    @Volatile var horizon: List<Pair<Double, Double>>? = null; private set
+    /** Por qué no hay montañita, para mostrarlo en la ventanita. */
+    @Volatile var horizonReason = "esperando GPS"; private set
+    /** Velocidades sugeridas para la franja bajo la montañita ([SpeedHints]); vacío fuera de ruta. */
+    @Volatile var hints: List<SpeedHints.Hint> = emptyList(); private set
+    private var lastSlowMs = 0L
+    /** Números fijos de la franja (ver [HintLock]) y metros del viaje donde se armó la montañita actual. */
+    private val hintLock = HintLock()
+    /** Caminos que sueles recorrer ([KnownRoutes]); null hasta que se cargan. */
+    @Volatile private var known: KnownRoutes? = null
+    private val knownWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    private fun knownDir() = app.getExternalFilesDir(null) ?: app.filesDir
+
+    private fun loadKnown() = knownWorker.execute {
+        runCatching {
+            val k = KnownRoutes()
+            k.load(File(knownDir(), KnownRoutes.HISTORY)); k.load(File(knownDir(), KnownRoutes.OWN))
+            known = k.takeIf { it.size > 0 }
+            Events.add("caminos conocidos: ${k.size} cuadritos")
+        }.onFailure { Log.w(TAG, "caminos conocidos: ${it.message}") }
+    }
+
+    /** Al terminar un viaje: su recorrido se suma a los caminos propios (y a los que ya están cargados). */
+    private fun learnRoute(f: File?) {
+        if (f == null) return
+        knownWorker.execute {
+            runCatching {
+                val pts = f.readLines().mapNotNull { line ->
+                    val c = line.split(',')
+                    val la = c.getOrNull(1)?.toDoubleOrNull(); val lo = c.getOrNull(2)?.toDoubleOrNull()
+                    val acc = c.getOrNull(5)?.toDoubleOrNull()
+                    if (la == null || lo == null || (acc != null && acc > 30)) null else la to lo
+                }
+                if (pts.size < 30) return@runCatching
+                val own = KnownRoutes().apply { load(File(knownDir(), KnownRoutes.OWN)); addTrack(pts) }
+                own.save(File(knownDir(), KnownRoutes.OWN))
+                // Instancia nueva (la actual la está leyendo la montañita en otro hilo)
+                known = KnownRoutes().apply { load(File(knownDir(), KnownRoutes.HISTORY)); load(File(knownDir(), KnownRoutes.OWN)) }
+            }.onFailure { Log.w(TAG, "aprender camino: ${it.message}") }
+        }
+    }
+    @Volatile private var horizonOdoM = 0.0
+    var listener: (() -> Unit)? = null           // pantalla de manejo
+    var onTrip: ((JSONObject) -> Unit)? = null   // resumen del viaje (lo guarda el servicio)
+
+    private lateinit var app: Context
+    private val main = Handler(Looper.getMainLooper())
+    private var engine: DriveEngine? = null
+    private var tts: TextToSpeech? = null
+    private var bubble: Bubble? = null
+    private var recorder: TripRecorder? = null
+    private var location: Location? = null
+    private var pressureAlt: Double? = null
+    private var lastSaved = 0L
+    private var savedEnd = false
+    private var lastMovingMs = 0L
+    /** En este viaje ya te alejaste de la casa (para no terminarlo mientras sales). */
+    private var leftHome = false
+    private var tripStartWall = 0L
+    /** Dónde quedó detenido el auto (para notar que te alejas caminando). */
+    private var stopPoint: Location? = null
+    private var walkSinceMs = 0L
+    private var manual = false
+    private var lastNetFix: Location? = null
+
+    fun prefs(c: Context) = c.getSharedPreferences("manejo", Context.MODE_PRIVATE)
+    fun voice(c: Context) = prefs(c).getBoolean("voz", true)
+    fun bubbleOn(c: Context) = prefs(c).getBoolean("burbuja", true)
+    fun autoOn(c: Context) = prefs(c).getBoolean("auto", true)
+    /** Pantalla siempre encendida durante el viaje. */
+    fun awakeOn(c: Context) = prefs(c).getBoolean("pantalla", true)
+    fun setAwake(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("pantalla", on).apply()
+        KeepAwake.set(c.applicationContext, active && on)
+    }
+
+    fun hasLocation(c: Context) = c.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+    fun hasBackgroundLocation(c: Context) =
+        c.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** Lo llama ReceiverService al crearse: queda atento para activarse solo. */
+    fun init(c: Context) {
+        app = c.applicationContext
+        Events.init(app)
+        loadKnown()
+        watchForDriving()
+        CarLink.watch(app) { on -> main.post { onCarLink(on) } }
+    }
+
+    /** Te desconectaste de Android Auto en este viaje: se termina apenas el auto esté detenido. */
+    private var carGone = false
+    /** % estimado al empezar el viaje (para sugerir el de llegada) y último resumen guardado. */
+    private var startSoc: Double? = null
+    private var startLoc: Location? = null
+    private var lastTrip: JSONObject? = null
+    private var carSeen = false
+
+    // ------------------------------------------------------------ viento y temperatura
+    /** Último clima consultado (null hasta la primera respuesta). */
+    @Volatile var wx: Wx? = null; private set
+    private var wxTrip = WxTrip()
+    private var wxBusy = false
+    private var wxAt: Location? = null
+    private var wxLastLoc: Location? = null
+    private val wxWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** Última posición GPS (de menos de 30 s) o null. */
+    fun lastFix(): Location? = location?.takeIf { System.currentTimeMillis() - it.time < 30_000 }
+
+    /** Rumbo actual si vas andando. */
+    fun headingNow(): Double? = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f &&
+        System.currentTimeMillis() - it.time < 10_000 }?.bearing?.toDouble()
+
+    private fun updateWeather(loc: Location?, wall: Long) {
+        loc ?: return
+        // Distancia recorrida desde el segundo anterior, para los promedios del viaje
+        wx?.let { w ->
+            val prev = wxLastLoc
+            if (prev != null) {
+                val m = prev.distanceTo(loc).toDouble()
+                if (m in 0.5..200.0) wxTrip.add(w, m, loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble())
+            }
+        }
+        wxLastLoc = loc
+        val w = wx; val at = wxAt
+        val due = w == null || wall - w.tMs > Weather.REFRESH_MS || (at != null && at.distanceTo(loc) > Weather.REFRESH_KM * 1000)
+        if (!due || wxBusy) return
+        if (w == null && at != null && wall - at.time < 60_000) return   // falló hace poco: esperar un minuto
+        wxBusy = true; wxAt = Location(loc).apply { time = wall }
+        wxWorker.execute {
+            val r = Weather.fetch(loc.latitude, loc.longitude)
+            main.post {
+                wxBusy = false
+                if (r != null) { if (wx == null) Events.add("clima: ${r.text()}"); wx = r }
+            }
+        }
+    }
+
+    private fun onCarLink(on: Boolean) {
+        if (on) {
+            TripEndPrompt.dismissAsGlitch()
+            if (active) { carSeen = true; carGone = false; Events.add("Android Auto conectado: el viaje sigue"); return }
+            // Subiste al auto: Android Auto conectado → preguntar 15 s si empieza el viaje (si no contestas, empieza)
+            if (!autoOn(app)) { Events.add("Android Auto conectado: Automático apagado, no se pregunta"); return }
+            Events.add("Android Auto conectado: ¿empieza el viaje?")
+            TripEndPrompt.showStart(app) {
+                if (active) return@showStart
+                Events.add("viaje iniciado por Android Auto")
+                start(app, manual = false)
+                if (!active) Events.add("el viaje no pudo empezar (¿falta el permiso de ubicación?)")
+            }
+            return
+        }
+        TripEndPrompt.cancelStart()
+        if (!active) return
+        if (!carSeen) { Events.add("Android Auto desconectado (no estaba conectado en este viaje)"); return }
+        // El dongle no es confiable: la desconexión sola no termina el viaje; cuenta junto con estar detenido
+        // o alejarse caminando (ver endReason)
+        Events.add("Android Auto desconectado: termina si quedas 1 min detenido o te alejas caminando")
+    }
+
+
+    // ------------------------------------------------------------ activación automática
+
+    private val watchListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) {
+            if (active || !autoOn(app)) return
+            val fast = when {
+                l.hasSpeed() && l.provider == LocationManager.GPS_PROVIDER -> l.speed > 5.5f
+                l.provider == LocationManager.NETWORK_PROVIDER -> {
+                    val prev = lastNetFix
+                    lastNetFix = l
+                    prev != null && l.accuracy < 150 && prev.accuracy < 150 &&
+                        l.distanceTo(prev) / ((l.elapsedRealtimeNanos - prev.elapsedRealtimeNanos) / 1e9).coerceAtLeast(1.0) > 6.0 &&
+                        l.distanceTo(prev) > 300
+                }
+                else -> false
+            }
+            if (!fast) return
+            if (l.provider == LocationManager.GPS_PROVIDER) {
+                Log.i(TAG, "manejo detectado (gps)"); Events.add("manejo detectado por GPS"); start(app, manual = false)
+            } else confirmWithGps()
+        }
+        @Deprecated("Android < 10") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+
+    // La ubicación por Wi-Fi/antenas salta cientos de metros estando quieto: solo es una sospecha.
+    // Se prende el GPS hasta 2 min y el viaje empieza solo si el GPS confirma velocidad de auto.
+    private var confirming = false
+    private val confirmListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) {
+            if (active) { endConfirm(null); return }
+            if (l.hasSpeed() && l.speed > 5.5f && l.accuracy < 50) {
+                endConfirm("manejo confirmado por GPS (%.0f km/h)".format(l.speed * 3.6))
+                start(app, manual = false)
+            }
+        }
+        @Deprecated("Android < 10") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+    private val confirmTimeout = Runnable { endConfirm("salto de ubicación por red descartado: el GPS no vio movimiento") }
+
+    @Suppress("MissingPermission")
+    private fun confirmWithGps() {
+        if (confirming) return
+        confirming = true
+        Events.add("posible manejo (ubicación por red): confirmando con GPS…")
+        val lm = app.getSystemService(LocationManager::class.java)
+        if (runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, confirmListener, main.looper) }.isFailure)
+            return endConfirm("no se pudo prender el GPS para confirmar")
+        main.postDelayed(confirmTimeout, 120_000L)
+    }
+
+    private fun endConfirm(msg: String?) {
+        if (!confirming) return
+        confirming = false
+        main.removeCallbacks(confirmTimeout)
+        app.getSystemService(LocationManager::class.java).removeUpdates(confirmListener)
+        lastNetFix = null
+        msg?.let { Log.i(TAG, it); Events.add(it) }
+    }
+
+    @Suppress("MissingPermission")
+    fun watchForDriving() {
+        if (!::app.isInitialized || !hasLocation(app)) return
+        val lm = app.getSystemService(LocationManager::class.java)
+        lm.removeUpdates(watchListener)
+        if (!autoOn(app)) { endConfirm(null); return }
+        runCatching { lm.requestLocationUpdates(LocationManager.PASSIVE_PROVIDER, 0L, 0f, watchListener, main.looper) }
+        runCatching { lm.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 60_000L, 0f, watchListener, main.looper) }
+    }
+
+    // ------------------------------------------------------------ inicio y fin
+
+    @Suppress("MissingPermission")
+    fun start(c: Context, manual: Boolean) {
+        if (!::app.isInitialized) app = c.applicationContext
+        if (active || !hasLocation(app)) return
+        active = true
+        this.manual = manual
+        val p = prefs(app)
+        engine = DriveEngine(decodeVec(p.getString("up", null)), decodeVec(p.getString("forward", null)),
+            p.getFloat("bias", 0f).toDouble(), p.getInt("bias_n", 0))
+        savedEnd = false
+        carSeen = CarLink.connected == true; carGone = false
+        wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null
+        startSoc = Charger.endExternal(app) ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
+        lastMovingMs = SystemClock.elapsedRealtime()
+        leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
+        val dir = app.getExternalFilesDir(null) ?: app.filesDir
+        recorder = TripRecorder(File(dir, "viajes_moto"))
+        val lm = app.getSystemService(LocationManager::class.java)
+        runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1_000L, 0f, gpsListener, main.looper) }
+        val sm = app.getSystemService(SensorManager::class.java)
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensors, it, SensorManager.SENSOR_DELAY_GAME, main) }
+        sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sm.registerListener(sensors, it, SensorManager.SENSOR_DELAY_NORMAL, main) }
+        if (voice(app)) initTts()
+        main.post(tick)
+        Log.i(TAG, "inicio (manual=$manual)")
+        Events.add("viaje empezó (${if (manual) "a mano" else "automático"})")
+        notifyListeners()
+    }
+
+    fun stop(c: Context) {
+        if (!active) return
+        saveTrip(ended = true)
+        // Al bajarte: panel para indicar con cuánto llegó el auto
+        // (si ya leíste el % hace poco, por ejemplo antes de bajarte, no se vuelve a preguntar)
+        lastTrip?.takeIf { it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
+            val s = Arrival.suggest(startSoc, t.optDouble("km"), t.optDouble("wh_km", 130.0), Charger.lastConfirmed(app))
+            ArrivalPanel.show(app, s, t.optLong("id"))
+        }
+        active = false
+        main.removeCallbacks(tick)
+        app.getSystemService(LocationManager::class.java).removeUpdates(gpsListener)
+        app.getSystemService(SensorManager::class.java).unregisterListener(sensors)
+        val recFile = recorder?.currentFile
+        recorder?.close(); recorder = null
+        learnRoute(recFile)
+        bubble?.hide()
+        KeepAwake.set(app, false)
+        tts?.shutdown(); tts = null
+        saveCalibration()
+        engine = null
+        state = null
+        horizon = null; hints = emptyList(); hintLock.clear(); horizonOdoM = 0.0; horizonGapM = null; horizonReason = "esperando GPS"; lastAhead = emptyList(); recent.clear(); abrpOk = null
+        Log.i(TAG, "fin")
+        Events.add("viaje terminó")
+        notifyListeners()
+    }
+
+    fun recalibrate() { engine?.recalibrate(); saveCalibration() }
+
+    // ------------------------------------------------------------ sensores
+
+    private val gpsListener = object : LocationListener {
+        override fun onLocationChanged(l: Location) {
+            location = l
+            if (startLoc == null && l.accuracy < 50) startLoc = l
+            val alt = pressureAlt ?: l.takeIf { it.hasAltitude() && (!it.hasVerticalAccuracy() || it.verticalAccuracyMeters < 20) }?.altitude
+            engine?.onLocation(l.elapsedRealtimeNanos / 1_000_000, l.takeIf { it.hasSpeed() }?.speed?.toDouble(), alt,
+                l.latitude, l.longitude, l.takeIf { it.hasBearing() }?.bearing?.toDouble())
+            remember(l)
+            updateRoads(l)
+        }
+        @Deprecated("Android < 10") override fun onStatusChanged(p: String?, s: Int, e: Bundle?) {}
+        override fun onProviderEnabled(p: String) {}
+        override fun onProviderDisabled(p: String) {}
+    }
+
+    private val sensors = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            when (e.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER -> engine?.onAccel(e.timestamp / 1_000_000,
+                    vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
+                Sensor.TYPE_PRESSURE -> pressureAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble()
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+
+    // ------------------------------------------------------------ calles (OpenStreetMap): límite y camino que viene
+
+    private val roads = SpeedLimits()
+    private val roadWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val pendingTiles = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val failedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private var lastAhead: List<Triple<Double, Double, Double>> = emptyList()
+
+    private fun updateRoads(l: Location) {
+        val e = engine ?: return
+        for (key in SpeedLimits.neighborKeys(l.latitude, l.longitude)) ensureTile(key)
+        val bearing = l.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble()
+        e.limit = roads.limitAt(l.latitude, l.longitude, bearing)
+        prefetchDem(l, bearing)
+        updateHorizon(l, bearing)
+    }
+
+    /** Pide por adelantado las alturas que faltan alrededor y por delante. */
+    private fun prefetchDem(l: Location, bearing: Double?) {
+        val f = demFetch ?: DemFetch(demDir(app)).also { demFetch = it }
+        val p = demPrefetch ?: DemPrefetch(f) { dem?.forgetMissing(); main.post { lastHorizonMs = 0L } }.also { demPrefetch = it }
+        p.update(l.latitude, l.longitude, bearing, System.currentTimeMillis())
+    }
+
+    /** Texto para un bloque sin alturas: bajándose o no hay datos. */
+    private fun missingText(key: String): String = when {
+        demFetch?.isSea(key) == true -> "no hay datos de altura"
+        demPrefetch?.downloading(key) == true -> "bajando alturas…"
+        else -> "sin datos de altura" + (demPrefetch?.lastError?.let { " (sin conexión)" } ?: "")
+    }
+
+    // ------------------------------------------------------------ montañita (mapa de alturas)
+
+    private var dem: Dem? = null
+    private var demPrefetch: DemPrefetch? = null
+    private var demFetch: DemFetch? = null
+    /** Desde dónde (m adelante) falta la altura en la montañita, y qué decir ahí; null si no falta. */
+    @Volatile var horizonGapM: Double? = null; private set
+    @Volatile var horizonGapText = ""; private set
+    private var lastHorizonMs = 0L
+    private val horizonWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    /** Recorrido reciente (distancia acumulada m, lat, lon) para los 500 m de atrás. */
+    private val recent = ArrayDeque<Triple<Double, Double, Double>>()
+
+    /** Carpeta con la altura del terreno (bloques copiados desde el computador). */
+    fun demDir(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "dem")
+
+    private fun remember(l: Location) {
+        if (l.hasAccuracy() && l.accuracy > 30) return
+        val last = recent.lastOrNull()
+        val d = if (last == null) 0.0 else {
+            val r = FloatArray(1)
+            Location.distanceBetween(last.second, last.third, l.latitude, l.longitude, r)
+            if (r[0] < 5) return   // detenido: no llenar de puntos repetidos
+            last.first + r[0]
+        }
+        recent.addLast(Triple(d, l.latitude, l.longitude))
+        while (recent.size > 2 && d - recent.first().first > Horizon.BACK_M + 100) recent.removeFirst()
+    }
+
+    /** Cada 3 s (en movimiento): camino de los próximos 4 km y su perfil; pide los cuadros de calles que falten. */
+    private fun updateHorizon(l: Location, bearing: Double?) {
+        if (SystemClock.elapsedRealtime() - lastHorizonMs < 3_000) return
+        val d = dem ?: Dem(demDir(app).apply { mkdirs() }).also { dem = it }
+        lastHorizonMs = SystemClock.elapsedRealtime()
+        // Si el camino que viene se corta antes de 4 km, faltan calles más allá: pedir los cuadros de su final
+        lastAhead.lastOrNull()?.takeIf { it.first < Horizon.AHEAD_M - 100 }?.let { (_, la, lo) ->
+            for (key in SpeedLimits.neighborKeys(la, lo)) ensureTile(key)
+        }
+        val near = roads.roadsAround(l.latitude, l.longitude, 5)   // copia hecha aquí: los cuadros cambian en este hilo
+        val back = recent.toList()
+        val odo = back.lastOrNull()?.first ?: 0.0
+        val prevAhead = lastAhead
+        horizonWorker.execute {
+            runCatching {
+                // Detenido (sin rumbo) se mantiene el camino anterior, corrido según lo avanzado
+                val ahead = if (bearing != null && near.isNotEmpty())
+                    RoadAhead.pathAhead(near, l.latitude, l.longitude, bearing, maxM = Horizon.AHEAD_M, known = known)
+                else prevAhead
+                // Donde se acaban las alturas por delante, la montañita se corta y lo dice (no se inventa la línea)
+                val gap = ahead.firstOrNull { (dd, la, lo) -> dd > 0 && d.elevation(la, lo) == null }
+                val h = Horizon.build(back, if (gap == null) ahead else ahead.filter { it.first < gap.first }) { la, lo -> d.elevation(la, lo) }
+                val gapText = gap?.let { missingText(DemFetch.blockKey(it.second, it.third)) } ?: ""
+                val why = when {
+                    h != null -> ""
+                    ahead.isEmpty() && bearing == null -> "esperando que avances"
+                    ahead.isEmpty() -> "cargando calles…"
+                    d.elevation(l.latitude, l.longitude) == null -> missingText(DemFetch.blockKey(l.latitude, l.longitude)).replaceFirstChar { it.uppercase() } + " en esta zona"
+                    gap != null -> gapText.replaceFirstChar { it.uppercase() }
+                    else -> "sin mapa de esta calle"
+                }
+                main.post { if (active) { lastAhead = ahead; horizon = h; horizonOdoM = odo; horizonReason = why; horizonGapM = gap?.first?.takeIf { h != null }; horizonGapText = gapText } }
+            }.onFailure { Log.w(TAG, "montañita: ${it.message}") }
+        }
+    }
+
+    /** Carga un cuadro de calles: del teléfono si está guardado (vale 60 días); si no, lo pide a OpenStreetMap. */
+    private fun ensureTile(key: String) {
+        if (roads.hasTile(key) || !pendingTiles.add(key)) return
+        if ((failedUntil[key] ?: 0L) > System.currentTimeMillis()) { pendingTiles.remove(key); return }
+        roadWorker.execute {
+            try {
+                // En la carpeta externa de la app: así también se pueden copiar desde el computador (zonas precargadas)
+                val dir = File(app.getExternalFilesDir(null) ?: app.filesDir, "velocidades").apply { mkdirs() }
+                val f = File(dir, "$key.json")
+                val list = if (f.exists() && System.currentTimeMillis() - f.lastModified() < 60L * 86_400_000) {
+                    SpeedLimits.fromJson(f.readText())
+                } else {
+                    val body = "data=" + java.net.URLEncoder.encode(SpeedLimits.overpassQuery(key), "UTF-8")
+                    // Servidor principal y uno de respaldo (el gratuito a veces responde "ocupado")
+                    val text = OVERPASS.firstNotNullOfOrNull { url ->
+                        runCatching {
+                            val conn = java.net.URL(url).openConnection() as java.net.HttpURLConnection
+                            conn.connectTimeout = 15_000; conn.readTimeout = 60_000
+                            conn.requestMethod = "POST"; conn.doOutput = true
+                            conn.setRequestProperty("User-Agent", "TheCatToolkit/1.0 (uso personal)")
+                            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                            conn.outputStream.use { it.write(body.toByteArray()) }
+                            if (conn.responseCode != 200) error("HTTP ${conn.responseCode}")
+                            conn.inputStream.bufferedReader().readText()
+                        }.onFailure { Log.w(TAG, "$url: ${it.message}") }.getOrNull()
+                    } ?: error("sin respuesta")
+                    val r = SpeedLimits.parseOverpass(text)
+                    f.writeText(SpeedLimits.toJson(r))
+                    Thread.sleep(2_000)   // no saturar el servicio gratuito
+                    r
+                }
+                main.post { roads.putTile(key, list) }
+            } catch (t: Throwable) {
+                Log.w(TAG, "calles $key: ${t.message}")
+                failedUntil[key] = System.currentTimeMillis() + 60_000
+            } finally {
+                pendingTiles.remove(key)
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ cada segundo
+
+    private val tick = object : Runnable {
+        override fun run() {
+            val e = engine ?: return
+            val now = SystemClock.elapsedRealtime()
+            val wall = System.currentTimeMillis()
+            val s = e.tick(now, wall, voice(app))
+            state = s
+            while (e.speech.isNotEmpty()) speak(e.speech.removeFirst())
+            if (e.calibrationDirty) { e.calibrationDirty = false; saveCalibration() }
+            if ((s.speedKmh ?: 0) >= 3) lastMovingMs = now
+            if ((s.speedKmh ?: 0) < SpeedHints.SLOW_KMH) lastSlowMs = now
+            val head = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) } ?: 0.0
+            hints = runCatching {
+                val road = SpeedHints.onRoad(s.speedKmh, now - lastSlowMs)
+                when {
+                    !road -> { hintLock.clear(); emptyList() }   // en ciudad no hay números
+                    horizon == null -> emptyList()               // sin montañita por un momento: se guardan los fijados
+                    else -> hintLock.update(horizonOdoM, SpeedHints.compute(horizon, true, head), head)
+                }
+            }.getOrDefault(emptyList())
+            val loc = location?.takeIf { wall - it.time < 10_000 }
+            recorder?.write(TripRecorder.Row(
+                utcMs = wall, lat = loc?.latitude, lon = loc?.longitude,
+                gpsAlt = loc?.takeIf { it.hasAltitude() }?.altitude,
+                gpsSpeedKmh = loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
+                gpsAccuracy = loc?.takeIf { it.hasAccuracy() }?.accuracy,
+                dashSpeed = null, soc = e.soc, odometer = null, range = null, charging = false,
+                gradePercent = e.estimator.gradePercent()?.let { e.gradeBias.correct(it) },
+                pressureHpa = null, cruise = false,
+                tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
+                headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) }))
+            updateWeather(loc, wall)
+            // Resumen cada minuto y al terminar; viaje terminado tras 3 min detenido
+            if (s.ended && !savedEnd) { saveTrip(ended = true); savedEnd = true }
+            else if (!s.ended) { savedEnd = false; if (wall - lastSaved > 60_000) saveTrip(ended = false) }
+            updateBubble(s)
+            sendAbrp(e, loc, wall)
+            notifyListeners()
+            if (now - lastMovingMs > AUTO_STOP_MS) { stop(app); return }
+            endReason(s, loc, now)?.let { why -> Events.add("viaje terminado: $why"); stop(app); return }
+            // Desconectado de Android Auto (el cable se soltó andando no cuenta hasta que el auto se detenga)
+            if (carGone && (s.speedKmh ?: 0) < 8) { stop(app); return }
+            main.postDelayed(this, 1_000)
+        }
+    }
+
+    // ------------------------------------------------------------ fin del viaje (varias señales)
+
+    /**
+     * ¿Terminó el viaje? El dongle de Android Auto queda encendido un rato (o siempre), así que su desconexión sola
+     * no basta (pedido del usuario, 28-nov). Señales, de la más segura a la menos:
+     *  - En casa (≤ [HOME_RADIUS_M] m, habiendo salido > [LEFT_HOME_M] m en este viaje):
+     *    enchufaste el auto (el cargador responde y no está libre) → al tiro, detenido;
+     *    el Moto ve el cargador por el Wi‑Fi de la casa (Android Auto inalámbrico ya lo soltó) → 30 s detenido;
+     *    si no, 2 min detenido.
+     *  - En cualquier parte: te alejas caminando del auto (GPS a 2–8 km/h por 20 s, > 40 m de donde se detuvo,
+     *    sin Android Auto conectado) → terminó.
+     *  - Android Auto se desconectó y llevas 1 min detenido → terminó (andando, la desconexión se ignora).
+     *  - Y siempre: 10 min detenido ([AUTO_STOP_MS]).
+     */
+    private fun endReason(s: DriveState, loc: Location?, now: Long): String? {
+        val kmh = s.speedKmh ?: 0
+        val stoppedMs = now - lastMovingMs
+        val aaOff = carSeen && CarLink.connected != true
+        val home = Charger.home(app) ?: HOME_SEED
+        if (loc != null && home != null) {
+            val dist = Charger.distanceM(home.first, home.second, loc.latitude, loc.longitude)
+            if (dist > LEFT_HOME_M) leftHome = true
+            if (leftHome && dist <= HOME_RADIUS_M && kmh < 3) {
+                // Dato del cargador recibido durante este viaje (antes de salir no cuenta)
+                val st = Charger.last?.takeIf { it.fresh() && it.atMs > tripStartWall }
+                if (st != null && st.state != "charger_free") return "llegaste a casa y enchufaste el auto"
+                if (st != null && stoppedMs > 30_000) return "llegaste a casa (el Moto ve el cargador)"
+                if (stoppedMs > HOME_STOP_MS) return "llegaste a casa: 2 min detenido"
+            }
+        }
+        // Caminando lejos del auto
+        if (kmh >= 10) { stopPoint = null; walkSinceMs = 0L }
+        else if (kmh < 3 && stopPoint == null && loc != null) stopPoint = loc
+        val sp = stopPoint
+        val walking = sp != null && loc != null && loc.hasSpeed() && loc.speed * 3.6 in 2.0..8.0 &&
+            (!loc.hasAccuracy() || loc.accuracy <= 25) && sp.distanceTo(loc) > 40 && (aaOff || !carSeen)
+        if (walking) { if (walkSinceMs == 0L) walkSinceMs = now; if (now - walkSinceMs > 20_000) return "te bajaste y vas caminando" }
+        else walkSinceMs = 0L
+        if (aaOff && kmh < 3 && stoppedMs > 60_000) return "Android Auto desconectado y 1 min detenido"
+        return null
+    }
+
+    // ------------------------------------------------------------ ABRP
+
+    private val abrpWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var lastAbrpMs = 0L
+    @Volatile private var abrpBusy = false
+
+    /** Cada 10 s con GPS reciente: ubicación, velocidad, altura y rumbo (y el % cuando exista) a ABRP. */
+    private fun sendAbrp(e: DriveEngine, loc: Location?, wall: Long) {
+        if (loc == null || !Abrp.configured() || abrpBusy || wall - lastAbrpMs < Abrp.EVERY_MS) return
+        lastAbrpMs = wall
+        val tlm = Abrp.buildTlm(loc.time / 1000, loc.latitude, loc.longitude,
+            loc.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
+            pressureAlt ?: loc.takeIf { it.hasAltitude() }?.altitude,
+            loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble(),
+            e.soc, extTempC = wx?.tempC)
+        abrpBusy = true
+        abrpWorker.execute {
+            val r = Abrp.send(tlm)
+            if (r != "ok") Log.w(TAG, "ABRP: $r")
+            abrpOk = r == "ok"
+            abrpBusy = false
+        }
+    }
+
+    private fun saveTrip(ended: Boolean) {
+        val e = engine ?: return
+        if (e.trip.km() < 0.3) return
+        lastSaved = System.currentTimeMillis()
+        runCatching { e.tripJson(lastSaved, ended, LearnedConsumption(prefs(app)).whPerKm())
+            .put("soc_salida", startSoc?.let { Math.round(it).toInt() } ?: JSONObject.NULL)
+            .let { wxTrip.toJson(it) }
+            .apply {
+                startLoc?.let { put("ini_lat", Places.round(it.latitude)).put("ini_lon", Places.round(it.longitude)) }
+                location?.let { put("fin_lat", Places.round(it.latitude)).put("fin_lon", Places.round(it.longitude)) }
+            }
+            .also { lastTrip = it; onTrip?.invoke(it) } }
+            .onFailure { Log.w(TAG, "no se pudo guardar el viaje", it) }
+    }
+
+    private fun saveCalibration() {
+        val e = engine ?: return
+        prefs(app).edit().apply {
+            e.estimator.up?.let { putString("up", it.encode()) } ?: remove("up")
+            e.estimator.forward?.let { putString("forward", it.encode()) } ?: remove("forward")
+            putFloat("bias", e.gradeBias.bias.toFloat()); putInt("bias_n", e.gradeBias.segments)
+        }.apply()
+    }
+
+    // ------------------------------------------------------------ voz, burbuja y avisos
+
+    private fun initTts() {
+        if (tts != null) return
+        tts = TextToSpeech(app) { st ->
+            if (st == TextToSpeech.SUCCESS) {
+                tts?.language = Locale("es", "CL")
+                // Como las indicaciones del navegador: baja el volumen de la música mientras habla
+                tts?.setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            }
+        }
+    }
+
+    private fun speak(text: String) {
+        if (!voice(app)) return
+        initTts()
+        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, text.hashCode().toString())
+    }
+
+    fun setVoice(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("voz", on).apply()
+        if (on && active) { initTts(); main.postDelayed({ speak("avisos por voz activados") }, 800) }
+    }
+
+    fun setBubble(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("burbuja", on).apply()
+        state?.let { updateBubble(it) }
+    }
+
+    fun setAuto(c: Context, on: Boolean) {
+        prefs(c).edit().putBoolean("auto", on).apply()
+        watchForDriving()
+    }
+
+    private var lastBubbleWhy = ""
+
+    private fun updateBubble(s: DriveState) {
+        KeepAwake.set(app, active && awakeOn(app))
+        val overlay = android.provider.Settings.canDrawOverlays(app)
+        val show = active && bubbleOn(app) && !screenVisible && overlay
+        val why = when { !bubbleOn(app) -> "apagada en Manejo"; !overlay -> "falta permiso Mostrar sobre otras apps"; screenVisible -> "pantalla de Manejo abierta"; else -> "visible" }
+        if (why != lastBubbleWhy) { lastBubbleWhy = why; Events.add("ventanita: $why") }
+        if (!show) { bubble?.hide(); return }
+        val b = bubble ?: Bubble(app).also { bubble = it }
+        b.show(s)
+    }
+
+    /** Texto corto (botón de la pantalla principal): "↘ BAJA 6.2 %". */
+    fun notificationText(): String? {
+        val s = state ?: return if (active) "Iniciando…" else null
+        return if (s.big == "—") s.advice else "${arrow(s.terrain)} ${word(s.terrain)} ${s.big}"
+    }
+
+    fun arrow(t: Terrain?) = terrainArrow(t)
+    fun word(t: Terrain?) = terrainWord(t)
+
+    private fun notifyListeners() { listener?.invoke() }
+
+    /** Color por tipo de tramo (el mismo de la app del tablero). */
+    fun color(t: Terrain?): Int = when (t) {
+        Terrain.BAJADA -> android.graphics.Color.rgb(80, 200, 120)
+        Terrain.SUBIDA -> android.graphics.Color.rgb(240, 170, 60)
+        else -> android.graphics.Color.WHITE
+    }
+}
