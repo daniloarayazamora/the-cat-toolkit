@@ -1,0 +1,128 @@
+// Cámara del tablero: XIAO ESP32-S3 Sense (OV3660).
+// Crea su propio WiFi "JAC-Cam" y sirve:
+//   http://192.168.4.1/        página con video en vivo
+//   http://192.168.4.1/stream  video MJPEG
+//   http://192.168.4.1/jpg     una foto
+//   http://192.168.4.1/set     ajustes (tamaño, calidad, exposición)
+#include "esp_camera.h"
+#include <WiFi.h>
+#include "esp_http_server.h"
+#include "JacCam/secrets.h"   // AP_PASS (archivo local)
+#include "ESP32_OV5640_AF.h"   // autoenfoque del OV5640
+
+OV5640 af;
+
+const char* SSID = "JAC-Cam";
+const char* PASS = AP_PASS;   // en secrets.h (mínimo 8 caracteres)
+const int LED = 21;                // LED naranjo, se enciende con LOW
+
+static camera_config_t cfg() {
+  camera_config_t c = {};
+  c.pin_pwdn = -1; c.pin_reset = -1; c.pin_xclk = 10;
+  c.pin_sccb_sda = 40; c.pin_sccb_scl = 39;
+  c.pin_d7 = 48; c.pin_d6 = 11; c.pin_d5 = 12; c.pin_d4 = 14;
+  c.pin_d3 = 16; c.pin_d2 = 18; c.pin_d1 = 17; c.pin_d0 = 15;
+  c.pin_vsync = 38; c.pin_href = 47; c.pin_pclk = 13;
+  c.xclk_freq_hz = 20000000; c.ledc_timer = LEDC_TIMER_0; c.ledc_channel = LEDC_CHANNEL_0;
+  c.pixel_format = PIXFORMAT_JPEG; c.frame_size = FRAMESIZE_QXGA; c.jpeg_quality = 12;  // reserva memoria para fotos grandes
+  c.fb_count = 2; c.fb_location = CAMERA_FB_IN_PSRAM; c.grab_mode = CAMERA_GRAB_LATEST;
+  return c;
+}
+
+static esp_err_t page(httpd_req_t* r) {
+  static const char html[] =
+    "<!doctype html><meta name=viewport content='width=device-width'>"
+    "<title>JAC-Cam</title><body style='margin:0;background:#000'>"
+    "<img src='/stream' style='width:100%'>";
+  httpd_resp_set_type(r, "text/html");
+  return httpd_resp_send(r, html, HTTPD_RESP_USE_STRLEN);
+}
+
+static esp_err_t jpg(httpd_req_t* r) {
+  camera_fb_t* fb = esp_camera_fb_get();
+  if (!fb) { httpd_resp_send_500(r); return ESP_FAIL; }
+  httpd_resp_set_type(r, "image/jpeg");
+  esp_err_t e = httpd_resp_send(r, (const char*)fb->buf, fb->len);
+  esp_camera_fb_return(fb);
+  return e;
+}
+
+static esp_err_t stream(httpd_req_t* r) {
+  httpd_resp_set_type(r, "multipart/x-mixed-replace;boundary=frame");
+  char head[64];
+  while (true) {
+    camera_fb_t* fb = esp_camera_fb_get();
+    if (!fb) return ESP_FAIL;
+    int n = snprintf(head, sizeof head, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", fb->len);
+    esp_err_t e = httpd_resp_send_chunk(r, head, n);
+    if (e == ESP_OK) e = httpd_resp_send_chunk(r, (const char*)fb->buf, fb->len);
+    if (e == ESP_OK) e = httpd_resp_send_chunk(r, "\r\n", 2);
+    esp_camera_fb_return(fb);
+    if (e != ESP_OK) return e;   // se cerró la página
+  }
+}
+
+// Ajustes en vivo: /set?ae=-2&q=10&size=10&gain=0 ...  (responde con el valor actual)
+static esp_err_t setp(httpd_req_t* r) {
+  char q[160] = "", v[16];
+  httpd_req_get_url_query_str(r, q, sizeof q);
+  sensor_t* s = esp_camera_sensor_get();
+  auto get = [&](const char* k, int& out) { if (httpd_query_key_value(q, k, v, sizeof v) == ESP_OK) { out = atoi(v); return true; } return false; };
+  int x, n0;
+  if (get("size", x)) s->set_framesize(s, (framesize_t)x);   // 9 SVGA, 10 XGA, 11 HD, 13 UXGA, 17 QXGA (5 MP)
+  if (get("q", x)) s->set_quality(s, x);                     // 4 mejor … 30 peor
+  if (get("ae", x)) s->set_ae_level(s, x);                   // −2 … 2
+  if (get("aec", x)) s->set_exposure_ctrl(s, x);             // 0 exposición manual
+  if (get("exp", x)) s->set_aec_value(s, x);                 // 0 … 1200 con aec=0
+  if (get("agc", x)) s->set_gain_ctrl(s, x);
+  if (get("gain", x)) s->set_agc_gain(s, x);
+  if (get("bright", x)) s->set_brightness(s, x);
+  if (get("contrast", x)) s->set_contrast(s, x);
+  if (get("sharp", x)) s->set_sharpness(s, x);
+  if (get("af", x)) {
+    if (x == 1) { af.focusInit(); af.autoFocusMode(); }      // continuo
+    else if (x == 2) s->set_reg(s, 0x3022, 0xff, 0x03);     // enfocar una vez
+    else if (x == 3) s->set_reg(s, 0x3022, 0xff, 0x06);     // pausar
+    else s->set_reg(s, 0x3022, 0xff, 0x08);                  // soltar (lente a reposo)
+  }
+  if (get("reg", x) && get("val", n0)) s->set_reg(s, x, 0xff, n0);
+  char out[220];
+  int n = snprintf(out, sizeof out, "af=0x%x size=%d q=%d ae=%d aec=%d exp=%d agc=%d gain=%d bright=%d contrast=%d\n",
+    af.getFWStatus(), s->status.framesize, s->status.quality, s->status.ae_level, s->status.aec, s->status.aec_value,
+    s->status.agc, s->status.agc_gain, s->status.brightness, s->status.contrast);
+  httpd_resp_set_type(r, "text/plain");
+  return httpd_resp_send(r, out, n);
+}
+
+void setup() {
+  Serial.begin(115200);
+  pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
+  camera_config_t c = cfg();
+  esp_err_t e = esp_camera_init(&c);
+  if (e != ESP_OK) {
+    Serial.printf("Cámara no responde (0x%x): revisa la placa de la cámara\n", e);
+    while (true) { digitalWrite(LED, !digitalRead(LED)); delay(150); }  // parpadeo rápido = error
+  }
+  sensor_t* s = esp_camera_sensor_get();
+  Serial.printf("Sensor PID 0x%x\n", s->id.PID);
+  s->set_framesize(s, FRAMESIZE_SVGA);   // el video parte en 800×600
+  af.start(s);   // el autoenfoque se enciende con /set?af=1 (aún en prueba)
+  WiFi.softAP(SSID, PASS);
+  Serial.printf("WiFi %s listo en http://%s/\n", SSID, WiFi.softAPIP().toString().c_str());
+
+  httpd_config_t hc = HTTPD_DEFAULT_CONFIG();
+  httpd_handle_t srv;
+  if (httpd_start(&srv, &hc) == ESP_OK) {
+    httpd_uri_t u1 = {"/", HTTP_GET, page, nullptr};
+    httpd_uri_t u2 = {"/jpg", HTTP_GET, jpg, nullptr};
+    httpd_uri_t u3 = {"/stream", HTTP_GET, stream, nullptr};
+    httpd_register_uri_handler(srv, &u1);
+    httpd_register_uri_handler(srv, &u2);
+    httpd_register_uri_handler(srv, &u3);
+    httpd_uri_t u4 = {"/set", HTTP_GET, setp, nullptr};
+    httpd_register_uri_handler(srv, &u4);
+  }
+  digitalWrite(LED, LOW);  // LED fijo = todo bien
+}
+
+void loop() { delay(1000); }
