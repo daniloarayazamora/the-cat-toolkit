@@ -1,0 +1,17 @@
+{
+  "scriptId": "ID_DE_TU_SCRIPT",
+  "rootDir": "",
+  "parentId": "ID_DE_TU_PLANILLA",
+  "scriptExtensions": [
+    ".js",
+    ".gs"
+  ],
+  "htmlExtensions": [
+    ".html"
+  ],
+  "jsonExtensions": [
+    ".json"
+  ],
+  "filePushOrder": [],
+  "skipSubdirectories": false
+}
