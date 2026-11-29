@@ -1,0 +1,186 @@
+package cl.faith.thecat.toolkit
+
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Velocidades sugeridas para las subidas y bajadas de lo que viene (pedido del usuario, 29-nov).
+ * NINGÚN número depende de tu velocidad del momento: salen de la física del auto ([EcoAdvisor]) y del viento.
+ *  - Solo en ruta: ≥ [MIN_KMH] km/h y al menos [STEADY_MS] sin bajar de [SLOW_KMH] (descarta semáforos).
+ *  - Solo tramos LARGOS (pedido del usuario: "no espero una sugerencia de una cuadra"): pendiente de ≥ [MIN_LEN_M] m,
+ *    ≥ [MIN_DEG]° y ≥ [MIN_RISE_M] m de desnivel. La sección empieza donde empieza la pendiente; dura al menos 1 km
+ *    y, si la pendiente es más larga, es UNA sola sección.
+ *  - En plano no se sugiere nada (máximo 4 números en los 4 km).
+ *  - Subida: la velocidad con la que el auto entrega [CLIMB_KW] kW (potencia razonable), entre 40 y [CRUISE_MAX].
+ *    Si la subida es tan suave que eso da ≥ [CRUISE_MAX], no hace falta número.
+ *  - Bajada: la velocidad a la que se estabiliza sin acelerar. Si es ≤ [CRUISE_MAX] → crucero a esa velocidad;
+ *    si es más, déjalo correr sin crucero hasta [CAR_MAX]. Si la bajada es tan suave que eso da < [MIN_DOWN_KMH], nada.
+ *  - El viento en contra/a favor entra en el aire que empuja: es lo único que cambia un número ya fijado ([HintLock]).
+ * Lógica sin Android para poder probarla.
+ */
+object SpeedHints {
+    data class Hint(val startM: Double, val endM: Double, val kmh: Int, val cruise: Boolean, val up: Boolean)
+
+    const val MIN_KMH = 50
+    const val SLOW_KMH = 20
+    const val STEADY_MS = 60_000L
+    const val MIN_LEN_M = 800.0
+    const val MIN_RISE_M = 15.0
+    const val SECTION_M = 1_000.0
+    const val MIN_DEG = 1.0
+    const val CRUISE_MAX = 100
+    const val CAR_MAX = 110
+    const val MIN_DOWN_KMH = 60
+    /** Potencia en las ruedas que se considera razonable en subida (el motor da ~50 kW). */
+    const val CLIMB_KW = 20.0
+    private const val STEP_M = 50.0
+    /** Un plano más corto que esto entre dos tramos del mismo tipo no los separa. */
+    private const val JOIN_FLAT_M = 300.0
+    private const val RHO = 1.2
+
+    /** ¿Vas por ruta? [speedKmh] ahora y [slowAgoMs] = hace cuánto fuiste a menos de [SLOW_KMH]. */
+    fun onRoad(speedKmh: Int?, slowAgoMs: Long) = (speedKmh ?: 0) >= MIN_KMH && slowAgoMs >= STEADY_MS
+
+    /** Velocidad (km/h) con la que subir esa pendiente cuesta [CLIMB_KW] kW, con [headwindKmh] en contra (negativo = a favor). */
+    fun climbKmh(gradePct: Double, headwindKmh: Double = 0.0): Double {
+        val th = Math.atan(gradePct / 100)
+        val m = EcoAdvisor.massKg; val g = SlopeEstimator.G
+        val w = headwindKmh / 3.6
+        fun power(v: Double) = m * g * v * (sin(th) + EcoAdvisor.crr * cos(th)) + 0.5 * RHO * EcoAdvisor.cdA * (v + w) * abs(v + w) * v
+        var lo = 0.5; var hi = 60.0
+        if (power(hi) < CLIMB_KW * 1000) return hi * 3.6
+        repeat(40) { val mid = (lo + hi) / 2; if (power(mid) < CLIMB_KW * 1000) lo = mid else hi = mid }
+        return lo * 3.6
+    }
+
+    /** Velocidad (km/h) a la que el auto se estabiliza solo en esa bajada (pendiente negativa), o null si no avanza solo. */
+    fun coastKmh(gradePct: Double, headwindKmh: Double = 0.0): Double? {
+        val th = Math.atan(-gradePct / 100)
+        val net = EcoAdvisor.massKg * SlopeEstimator.G * (sin(th) - EcoAdvisor.crr * cos(th))
+        if (net <= 0) return null
+        return (sqrt(2 * net / (RHO * EcoAdvisor.cdA)) * 3.6 - headwindKmh).takeIf { it > 0 }
+    }
+
+    fun compute(profile: List<Pair<Double, Double>>?, onRoad: Boolean, headwindKmh: Double = 0.0): List<Hint> {
+        if (!onRoad || profile == null) return emptyList()
+        val minPct = Math.tan(Math.toRadians(MIN_DEG)) * 100
+        val slopes = runs(profile).filter { it.kind != 0 }.let(::join)
+            .filter { it.len >= MIN_LEN_M && abs(it.gradePct) >= minPct && abs(it.dh) >= MIN_RISE_M }
+        val out = ArrayList<Hint>()
+        for ((i, r) in slopes.withIndex()) {
+            val nextStart = slopes.getOrNull(i + 1)?.start ?: Double.MAX_VALUE
+            val end = minOf(maxOf(r.end, r.start + SECTION_M), nextStart)
+            if (out.isNotEmpty() && r.start < out.last().endM) continue
+            hintFor(r, end, headwindKmh)?.let { out += it }
+        }
+        return out
+    }
+
+    private fun hintFor(r: Run, end: Double, headwindKmh: Double): Hint? = if (r.kind > 0) {
+        val v = climbKmh(r.gradePct, headwindKmh)
+        if (v >= CRUISE_MAX) null
+        // Subida de 1 km o más: crucero a ese número; más corta: deja que baje a ese número sin acelerar
+        else Hint(r.start, end, round5(v).coerceIn(40, CRUISE_MAX), cruise = r.len >= SECTION_M, up = true)
+    } else {
+        val v = coastKmh(r.gradePct, headwindKmh)
+        when {
+            v == null || v < MIN_DOWN_KMH -> null
+            v <= CRUISE_MAX -> Hint(r.start, end, round5(v).coerceAtMost(CRUISE_MAX), cruise = true, up = false)
+            else -> Hint(r.start, end, minOf(CAR_MAX, round5(v)), cruise = false, up = false)
+        }
+    }
+
+    private fun round5(v: Double) = (v / 5).roundToInt() * 5
+
+    internal class Run(val kind: Int, val start: Double, var end: Double, var dh: Double) {
+        val len get() = end - start
+        val gradePct get() = if (len > 0) dh / len * 100 else 0.0
+    }
+
+    /** Une subidas (o bajadas) separadas por un plano corto: es la misma cuesta. */
+    private fun join(slopes: List<Run>): List<Run> {
+        val out = ArrayList<Run>()
+        for (r in slopes) {
+            val last = out.lastOrNull()
+            if (last != null && last.kind == r.kind && r.start - last.end < JOIN_FLAT_M) { last.dh += r.dh; last.end = r.end }
+            else out += Run(r.kind, r.start, r.end, r.dh)
+        }
+        return out
+    }
+
+    /** Lo que viene (x ≥ 0) en pasos de 50 m, agrupado en subidas (+1), bajadas (−1) y plano (0). */
+    internal fun runs(p: List<Pair<Double, Double>>): List<Run> {
+        val ahead = p.filter { it.first >= -STEP_M }
+        if (ahead.size < 3) return emptyList()
+        val end = ahead.last().first
+        val minPct = Math.tan(Math.toRadians(MIN_DEG)) * 100
+        val steps = ArrayList<Triple<Double, Double, Int>>()   // (x, pendiente %, tipo)
+        var x = 0.0
+        while (x + STEP_M <= end) {
+            val g = (heightAt(ahead, x + STEP_M) - heightAt(ahead, x)) / STEP_M * 100
+            steps += Triple(x, g, if (g >= minPct) 1 else if (g <= -minPct) -1 else 0)
+            x += STEP_M
+        }
+        // Un paso suelto distinto entre dos iguales es ruido: se une a sus vecinos
+        for (k in 1 until steps.size - 1)
+            if (steps[k - 1].third == steps[k + 1].third && steps[k].third != steps[k - 1].third)
+                steps[k] = steps[k].copy(third = steps[k - 1].third)
+        val out = ArrayList<Run>()
+        for ((sx, g, kind) in steps) {
+            val last = out.lastOrNull()
+            if (last != null && last.kind == kind) { last.end = sx + STEP_M; last.dh += g / 100 * STEP_M }
+            else out += Run(kind, sx, sx + STEP_M, g / 100 * STEP_M)
+        }
+        return out
+    }
+
+    private fun heightAt(p: List<Pair<Double, Double>>, x: Double): Double {
+        val i = p.indexOfFirst { it.first >= x }
+        if (i <= 0) return p[if (i < 0) p.size - 1 else 0].second
+        val (x0, h0) = p[i - 1]; val (x1, h1) = p[i]
+        return h0 + (h1 - h0) * (x - x0) / (x1 - x0)
+    }
+}
+
+/**
+ * Fija los números: una sección, una vez calculada, queda con su número y solo avanza con el auto (no salta cada vez
+ * que se recalcula la montañita). Trabaja en metros recorridos del viaje ([odoM]); entrega posiciones relativas al auto.
+ *  - Una sección nueva solo se agrega más allá de las ya fijadas.
+ *  - Si el camino cambió (doblaste) y una sección fijada por delante ya no aparece en [MISSES] cálculos seguidos, se borra.
+ *  - El número de una sección fijada solo cambia si el viento en contra cambió más de [WIND_KMH] km/h.
+ */
+class HintLock {
+    private class Locked(var startAbs: Double, var endAbs: Double, var kmh: Int, var cruise: Boolean, val up: Boolean,
+                         var windAt: Double, var misses: Int = 0)
+    private val locked = ArrayList<Locked>()
+
+    fun clear() = locked.clear()
+
+    fun update(odoM: Double, fresh: List<SpeedHints.Hint>, headwindKmh: Double): List<SpeedHints.Hint> {
+        locked.removeAll { it.endAbs <= odoM }
+        val freshAbs = fresh.map { Triple(odoM + it.startM, odoM + it.endM, it) }
+        for (l in locked) {
+            val match = freshAbs.firstOrNull { (s, e, h) -> h.up == l.up && s < l.endAbs && e > l.startAbs }
+            if (match == null) { if (l.startAbs > odoM + 200) l.misses++ } else {
+                l.misses = 0
+                if (abs(headwindKmh - l.windAt) > WIND_KMH) { l.kmh = match.third.kmh; l.cruise = match.third.cruise; l.windAt = headwindKmh }
+            }
+        }
+        locked.removeAll { it.misses >= MISSES }
+        for ((s, e, h) in freshAbs) {
+            val lastEnd = locked.maxOfOrNull { it.endAbs } ?: Double.NEGATIVE_INFINITY
+            if (s < lastEnd - OVERLAP_M) continue
+            locked += Locked(maxOf(s, lastEnd), e, h.kmh, h.cruise, h.up, headwindKmh)
+        }
+        return locked.sortedBy { it.startAbs }.map { SpeedHints.Hint(it.startAbs - odoM, it.endAbs - odoM, it.kmh, it.cruise, it.up) }
+    }
+
+    companion object {
+        const val MISSES = 3
+        const val WIND_KMH = 10.0
+        private const val OVERLAP_M = 100.0
+    }
+}
