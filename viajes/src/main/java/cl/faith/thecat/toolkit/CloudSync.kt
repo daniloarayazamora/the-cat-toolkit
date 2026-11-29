@@ -1,0 +1,449 @@
+package cl.faith.thecat.toolkit
+
+import android.content.Context
+import android.util.Log
+import com.google.android.gms.auth.api.identity.AuthorizationRequest
+import com.google.android.gms.auth.api.identity.Identity
+import com.google.android.gms.common.api.Scope
+import com.google.android.gms.tasks.Tasks
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/**
+ * Datos en el Google Drive del usuario (cuenta elegida al "Conectar con Google"):
+ *  - Carpeta "The Cat Toolkit" con la planilla "The Cat Toolkit – datos" (pestañas Viajes y Cargas, se reescriben
+ *    enteras cuando termina un viaje o una carga) y respaldos diarios "respaldo-AAAA-MM-DD.zip" (se guardan 7).
+ *  - Permiso drive.file: la app solo ve los archivos que ella misma creó.
+ * Proyecto de Google Cloud con cliente OAuth Android (paquete + SHA-1 del certificado); no lleva claves en la app.
+ */
+object CloudSync {
+    private const val TAG = "Viajes"
+    const val DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
+    private const val BACKUP_EVERY_MS = 24 * 3600_000L
+    private const val KEEP_BACKUPS = 7
+    private val exec = Executors.newSingleThreadExecutor()
+    @Volatile private var busy = false
+    @Volatile var status: String? = null; private set
+    var listener: (() -> Unit)? = null
+
+    fun request() = AuthorizationRequest.builder()
+        .setRequestedScopes(listOf(Scope(DRIVE_FILE), Scope("email")))
+        .build()
+
+    private fun prefs(c: Context) = c.getSharedPreferences("nube", Context.MODE_PRIVATE)
+    fun connected(c: Context) = prefs(c).getBoolean("conectado", false)
+    fun account(c: Context) = prefs(c).getString("cuenta", null)
+    fun sheetUrl(c: Context) = prefs(c).getString("planilla", null)?.let { "https://docs.google.com/spreadsheets/d/$it/edit" }
+    fun folderUrl(c: Context) = prefs(c).getString("carpeta", null)?.let { "https://drive.google.com/drive/folders/$it" }
+    fun lastSheetMs(c: Context) = prefs(c).getLong("planilla_ms", 0L)
+    fun lastBackupMs(c: Context) = prefs(c).getLong("respaldo_ms", 0L)
+
+    /** Recién autorizado desde la pantalla (con token en mano): guarda la cuenta y sube todo. */
+    fun onConnected(c: Context, token: String) = exec.execute {
+        val app = c.applicationContext
+        runCatching {
+            val email = http("GET", "https://www.googleapis.com/oauth2/v3/userinfo", token).optString("email", null)
+            prefs(app).edit().putBoolean("conectado", true).putString("cuenta", email).apply()
+            Events.add("Google conectado: ${email ?: "cuenta"}")
+        }.onFailure { status = "no se pudo leer la cuenta: ${it.message}" }
+        work(app, forceSheet = true, forceBackup = lastBackupMs(app) == 0L)
+    }
+
+    fun disconnect(c: Context) {
+        prefs(c).edit().clear().apply()
+        status = null
+        Events.add("Google desconectado")
+    }
+
+    /** Lo llama el servicio cada 30 s: sube la planilla si terminó un viaje/carga y el respaldo si toca. */
+    fun tick(c: Context) {
+        if (!connected(c) || busy) return
+        exec.execute { work(c.applicationContext, false, false) }
+    }
+
+    fun syncNow(c: Context, backup: Boolean) = exec.execute { work(c.applicationContext, forceSheet = true, forceBackup = backup) }
+
+    private fun work(c: Context, forceSheet: Boolean, forceBackup: Boolean) {
+        if (!connected(c)) return
+        val sig = signature(c)
+        val p = prefs(c)
+        val now = System.currentTimeMillis()
+        val needSheet = forceSheet || sig != p.getString("firma", null)
+        val needBackup = forceBackup || now - lastBackupMs(c) > BACKUP_EVERY_MS
+        val shared = sharedState(c)
+        val needShare = shared.toString() != p.getString("minicat_ultimo", null) &&
+            now - p.getLong("minicat_ms", 0L) >= 60_000L
+        if (!needSheet && !needBackup && !needShare) return
+        // Después de un error no se insiste más que cada 10 min
+        if (!forceSheet && !forceBackup && now - p.getLong("error_ms", 0L) < 10 * 60_000L) return
+        busy = true
+        try {
+            val token = token(c) ?: return
+            val folder = ensureFolder(c, token)
+            if (needShare) {
+                publishShared(c, token, folder, shared)
+                p.edit().putString("minicat_ultimo", shared.toString()).putLong("minicat_ms", now).apply()
+            }
+            if (needSheet) {
+                writeSheet(c, token, folder)
+                p.edit().putString("firma", sig).putLong("planilla_ms", System.currentTimeMillis()).apply()
+            }
+            if (needBackup) {
+                backup(c, token, folder)
+                p.edit().putLong("respaldo_ms", System.currentTimeMillis()).apply()
+            }
+            status = null
+            p.edit().remove("error_ms").apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "nube", e)
+            status = "error: ${e.message}"
+            p.edit().putLong("error_ms", System.currentTimeMillis()).apply()
+        } finally {
+            busy = false
+            listener?.invoke()
+        }
+    }
+
+    /** Token sin mostrar nada; si Google pide volver a autorizar, queda el aviso para la pantalla Google. */
+    private fun token(c: Context): String? {
+        val r = Tasks.await(Identity.getAuthorizationClient(c).authorize(request()), 30, TimeUnit.SECONDS)
+        if (r.hasResolution() || r.accessToken == null) {
+            status = "hay que volver a conectar con Google (☰ → Google)"
+            return null
+        }
+        return r.accessToken
+    }
+
+    /** Cambia cuando un viaje o una carga termina (o se corrige uno terminado). */
+    private fun signature(c: Context): String {
+        val trips = Store(c).all().filter { it.optBoolean("terminado") }
+        val charges = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }
+        return (trips + charges).joinToString("|") { it.toString().hashCode().toString() }.hashCode().toString() + "/${trips.size}/${charges.size}"
+    }
+
+    // ------------------------------------------------------------ Drive
+
+    private fun ensureFolder(c: Context, token: String): String {
+        val p = prefs(c)
+        p.getString("carpeta", null)?.let { if (exists(token, it)) return it }
+        val id = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
+            JSONObject().put("name", "The Cat Toolkit").put("mimeType", "application/vnd.google-apps.folder")).getString("id")
+        p.edit().putString("carpeta", id).remove("planilla").apply()
+        return id
+    }
+
+    private fun exists(token: String, id: String): Boolean = runCatching {
+        !http("GET", "https://www.googleapis.com/drive/v3/files/$id?fields=id,trashed", token).optBoolean("trashed")
+    }.getOrDefault(false)
+
+    // ------------------------------------------------------------ planilla
+
+    private val TABS = listOf("Viajes", "Cargas")
+
+    private fun ensureSheet(c: Context, token: String, folder: String): String {
+        val p = prefs(c)
+        p.getString("planilla", null)?.let { if (exists(token, it)) return it }
+        val id = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
+            JSONObject().put("name", "The Cat Toolkit – datos").put("mimeType", "application/vnd.google-apps.spreadsheet")
+                .put("parents", JSONArray().put(folder))).getString("id")
+        // Pestañas Viajes y Cargas (la "Hoja 1" de la planilla nueva pasa a ser Viajes) con encabezado fijo
+        val first = http("GET", "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets.properties", token)
+            .getJSONArray("sheets").getJSONObject(0).getJSONObject("properties").getInt("sheetId")
+        val reqs = JSONArray()
+            .put(JSONObject().put("updateSheetProperties", JSONObject()
+                .put("properties", JSONObject().put("sheetId", first).put("title", TABS[0]).put("gridProperties", JSONObject().put("frozenRowCount", 1)))
+                .put("fields", "title,gridProperties.frozenRowCount")))
+            .put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", TABS[1])
+                .put("gridProperties", JSONObject().put("frozenRowCount", 1)))))
+        http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests", reqs))
+        p.edit().putString("planilla", id).apply()
+        return id
+    }
+
+    private fun writeSheet(c: Context, token: String, folder: String) {
+        val id = ensureSheet(c, token, folder)
+        val props = http("GET", "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=properties.locale,sheets(properties(sheetId,title),bandedRanges(bandedRangeId),conditionalFormats)", token)
+        // Separador de argumentos de las fórmulas según el idioma de la planilla (inglés "," y español ";")
+        linkSep = if (props.optJSONObject("properties")?.optString("locale", "")?.startsWith("en") == true) "," else ";"
+        putTab(token, id, TABS[0], tripRows(c))
+        putTab(token, id, TABS[1], chargeRows(c))
+        if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
+            formatSheet(token, id, props)
+            prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
+        }
+    }
+
+    // ------------------------------------------------------------ formato de la planilla (una vez por versión)
+
+    private const val FORMAT_VERSION = 1
+    @Volatile private var linkSep = ";"
+
+    /** Link de Maps como texto corto "🗺 Ver" (fórmula HYPERLINK). */
+    private fun link(url: String?, label: String) = url?.let { "=HYPERLINK(\"$it\"$linkSep\"$label\")" }
+
+    /**
+     * Encabezado naranjo (color del gato) en negrita, filas alternadas, formatos de fecha y números, anchos de
+     * columna, colores por valor (Wh/km y kW) y pestañas de color. Los valores se reescriben sin tocar el formato.
+     */
+    private fun formatSheet(token: String, id: String, props: JSONObject) {
+        val sheets = props.optJSONArray("sheets") ?: return
+        val reqs = JSONArray()
+        fun rgb(hex: String) = JSONObject().put("red", Integer.parseInt(hex.substring(0, 2), 16) / 255.0)
+            .put("green", Integer.parseInt(hex.substring(2, 4), 16) / 255.0).put("blue", Integer.parseInt(hex.substring(4, 6), 16) / 255.0)
+        fun range(sid: Int, c0: Int, c1: Int, r0: Int = 1) = JSONObject().put("sheetId", sid).put("startRowIndex", r0)
+            .put("startColumnIndex", c0).put("endColumnIndex", c1)
+        fun numFmt(sid: Int, c0: Int, c1: Int, type: String, pattern: String, align: String = "RIGHT") = reqs.put(JSONObject().put("repeatCell", JSONObject()
+            .put("range", range(sid, c0, c1))
+            .put("cell", JSONObject().put("userEnteredFormat", JSONObject()
+                .put("numberFormat", JSONObject().put("type", type).put("pattern", pattern)).put("horizontalAlignment", align)))
+            .put("fields", "userEnteredFormat(numberFormat,horizontalAlignment)")))
+        fun center(sid: Int, c0: Int, c1: Int) = reqs.put(JSONObject().put("repeatCell", JSONObject()
+            .put("range", range(sid, c0, c1)).put("cell", JSONObject().put("userEnteredFormat", JSONObject().put("horizontalAlignment", "CENTER")))
+            .put("fields", "userEnteredFormat.horizontalAlignment")))
+        fun width(sid: Int, c0: Int, c1: Int, px: Int) = reqs.put(JSONObject().put("updateDimensionProperties", JSONObject()
+            .put("range", JSONObject().put("sheetId", sid).put("dimension", "COLUMNS").put("startIndex", c0).put("endIndex", c1))
+            .put("properties", JSONObject().put("pixelSize", px)).put("fields", "pixelSize")))
+        fun scale(sid: Int, col: Int, lowGood: Boolean) = reqs.put(JSONObject().put("addConditionalFormatRule", JSONObject().put("index", 0)
+            .put("rule", JSONObject().put("ranges", JSONArray().put(range(sid, col, col + 1)))
+                .put("gradientRule", JSONObject()
+                    .put("minpoint", JSONObject().put("type", "MIN").put("color", rgb(if (lowGood) "B7E1CD" else "F4C7C3")))
+                    .put("midpoint", JSONObject().put("type", "PERCENTILE").put("value", "50").put("color", rgb("FFFFFF")))
+                    .put("maxpoint", JSONObject().put("type", "MAX").put("color", rgb(if (lowGood) "F4C7C3" else "B7E1CD")))))))
+        fun textRule(sid: Int, c0: Int, c1: Int, text: String, fg: String, bg: String?) = reqs.put(JSONObject().put("addConditionalFormatRule", JSONObject().put("index", 0)
+            .put("rule", JSONObject().put("ranges", JSONArray().put(range(sid, c0, c1)))
+                .put("booleanRule", JSONObject()
+                    .put("condition", JSONObject().put("type", "TEXT_EQ").put("values", JSONArray().put(JSONObject().put("userEnteredValue", text))))
+                    .put("format", JSONObject().put("textFormat", JSONObject().put("foregroundColor", rgb(fg))).apply { bg?.let { put("backgroundColor", rgb(it)) } })))))
+
+        for (i in 0 until sheets.length()) {
+            val sh = sheets.getJSONObject(i)
+            val p = sh.getJSONObject("properties")
+            val sid = p.getInt("sheetId"); val title = p.getString("title")
+            val cols = if (title == TABS[0]) 15 else 10
+            // Se borra lo aplicado antes (para poder volver a aplicar una versión nueva)
+            sh.optJSONArray("bandedRanges")?.let { b -> for (k in 0 until b.length())
+                reqs.put(JSONObject().put("deleteBanding", JSONObject().put("bandedRangeId", b.getJSONObject(k).getInt("bandedRangeId")))) }
+            val nCond = sh.optJSONArray("conditionalFormats")?.length() ?: 0
+            repeat(nCond) { reqs.put(JSONObject().put("deleteConditionalFormatRule", JSONObject().put("sheetId", sid).put("index", 0))) }
+            // Pestaña de color, encabezado fijo y alto
+            reqs.put(JSONObject().put("updateSheetProperties", JSONObject()
+                .put("properties", JSONObject().put("sheetId", sid).put("tabColorStyle", JSONObject().put("rgbColor", rgb(if (title == TABS[0]) "1A73E8" else "34A853")))
+                    .put("gridProperties", JSONObject().put("frozenRowCount", 1)))
+                .put("fields", "tabColorStyle,gridProperties.frozenRowCount")))
+            // Filas alternadas con encabezado naranjo
+            reqs.put(JSONObject().put("addBanding", JSONObject().put("bandedRange", JSONObject()
+                .put("range", JSONObject().put("sheetId", sid).put("startRowIndex", 0).put("endRowIndex", 2000).put("startColumnIndex", 0).put("endColumnIndex", cols))
+                .put("rowProperties", JSONObject().put("headerColor", rgb("E8710A")).put("firstBandColor", rgb("FFFFFF")).put("secondBandColor", rgb("FDF1E7"))))))
+            reqs.put(JSONObject().put("repeatCell", JSONObject()
+                .put("range", JSONObject().put("sheetId", sid).put("startRowIndex", 0).put("endRowIndex", 1).put("startColumnIndex", 0).put("endColumnIndex", cols))
+                .put("cell", JSONObject().put("userEnteredFormat", JSONObject()
+                    .put("textFormat", JSONObject().put("bold", true).put("foregroundColor", rgb("FFFFFF")))
+                    .put("horizontalAlignment", "CENTER").put("verticalAlignment", "MIDDLE").put("wrapStrategy", "WRAP")))
+                .put("fields", "userEnteredFormat(textFormat,horizontalAlignment,verticalAlignment,wrapStrategy)")))
+            reqs.put(JSONObject().put("updateDimensionProperties", JSONObject()
+                .put("range", JSONObject().put("sheetId", sid).put("dimension", "ROWS").put("startIndex", 0).put("endIndex", 1))
+                .put("properties", JSONObject().put("pixelSize", 42)).put("fields", "pixelSize")))
+            // Fechas, números y anchos
+            numFmt(sid, 0, 2, "DATE_TIME", "ddd dd-mm-yyyy hh:mm", "LEFT"); width(sid, 0, 2, 150)
+            if (title == TABS[0]) {
+                numFmt(sid, 2, 3, "NUMBER", "0"); numFmt(sid, 3, 4, "NUMBER", "0.0")
+                numFmt(sid, 4, 6, "NUMBER", "0\" %\""); numFmt(sid, 6, 7, "NUMBER", "0.0\" %\""); numFmt(sid, 7, 8, "NUMBER", "0.00")
+                center(sid, 8, 9); numFmt(sid, 9, 10, "NUMBER", "0"); numFmt(sid, 10, 11, "NUMBER", "0.0\" °C\"")
+                numFmt(sid, 11, 13, "NUMBER", "0.0"); center(sid, 13, 15)
+                width(sid, 2, 8, 78); width(sid, 8, 9, 82); width(sid, 9, 13, 78); width(sid, 13, 14, 70); width(sid, 14, 15, 95)
+                scale(sid, 9, lowGood = true)                                   // Wh/km: verde bajo, rojo alto
+                textRule(sid, 8, 9, "estimado", "9E9E9E", null)                  // estimado en gris
+                textRule(sid, 8, 9, "sí", "137333", "E6F4EA")                    // medido en verde
+            } else {
+                numFmt(sid, 2, 3, "NUMBER", "0.0\" h\""); center(sid, 3, 4); numFmt(sid, 4, 5, "NUMBER", "0.00")
+                numFmt(sid, 5, 8, "NUMBER", "0\" %\""); numFmt(sid, 7, 8, "NUMBER", "+0.0\" %\""); numFmt(sid, 8, 9, "NUMBER", "0.00\" kW\"")
+                center(sid, 9, 10)
+                width(sid, 2, 9, 82); width(sid, 9, 10, 95)
+                scale(sid, 8, lowGood = false)                                  // kW promedio: verde alto
+                textRule(sid, 3, 4, "fuera", "B06000", "FEF7E0")                 // cargas fuera en ámbar
+            }
+        }
+        http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests", reqs))
+        Events.add("formato aplicado a la planilla (versión $FORMAT_VERSION)")
+    }
+
+    private fun putTab(token: String, id: String, tab: String, rows: List<List<Any?>>) {
+        val range = URLEncoder.encode("'$tab'", "UTF-8")
+        http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range:clear", token, JSONObject())
+        val values = JSONArray()
+        rows.forEach { r -> values.put(JSONArray().apply { r.forEach { put(it ?: "") } }) }
+        http("PUT", "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueInputOption=USER_ENTERED", token,
+            JSONObject().put("range", "'$tab'").put("majorDimension", "ROWS").put("values", values))
+    }
+
+    private val fmt get() = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+    private fun time(ms: Long) = if (ms > 0) fmt.format(Date(ms)) else ""
+    private fun num(j: JSONObject, k: String): Any? = if (j.has(k) && !j.isNull(k)) j.get(k) else null
+    private fun r1(v: Double) = Math.round(v * 10) / 10.0
+    private fun r2(v: Double) = Math.round(v * 100) / 100.0
+
+    fun tripRows(c: Context): List<List<Any?>> {
+        val head = listOf("Inicio", "Fin", "Minutos", "Km", "% salida", "% llegada", "% usado", "kWh", "Medido", "Wh/km",
+            "Temp °C", "Viento km/h", "Viento de frente km/h", "Origen", "Mapa")
+        val rows = Store(c).all().filter { it.optBoolean("terminado") }.sortedBy { it.optLong("inicio", it.optLong("id")) }.map { t ->
+            val use = TripUseCalc.of(t)
+            val km = t.optDouble("km", 0.0)
+            val route = Places.latLon(t, "ini_lat", "ini_lon")?.let { a -> Places.latLon(t, "fin_lat", "fin_lon")?.let { b -> Places.routeUrl(a.first, a.second, b.first, b.second) } }
+            listOf(time(t.optLong("inicio", t.optLong("id"))), time(t.optLong("fin")), num(t, "minutos"), km,
+                num(t, "soc_salida") ?: num(t, "carga_inicial"), num(t, "soc_llegada") ?: num(t, "carga_final"),
+                use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else "estimado" },
+                use?.takeIf { km > 0 }?.let { Math.round(it.kwh * 1000 / km) }, num(t, "temp_c"), num(t, "viento_kmh"),
+                num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"))
+        }
+        return listOf(head) + rows
+    }
+
+    fun chargeRows(c: Context): List<List<Any?>> {
+        val head = listOf("Inicio", "Fin", "Horas", "Lugar", "kWh", "% inicio", "% fin", "% cargado", "kW promedio", "Mapa")
+        val rows = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }.map { j ->
+            val h = (j.optLong("fin") - j.optLong("inicio")) / 3_600_000.0
+            val kwh = j.optDouble("kwh", 0.0)
+            listOf(time(j.optLong("inicio")), time(j.optLong("fin")), r2(h), j.optString("lugar"), kwh,
+                num(j, "pct_inicio"), num(j, "pct_fin"), num(j, "pct_cargado"),
+                if (h > 0.05) r2(kwh / h) else null,
+                link(Places.latLon(j, "lat", "lon")?.let { Places.pointUrl(it.first, it.second) }, "📍 Ver"))
+        }
+        return listOf(head) + rows
+    }
+
+    // ------------------------------------------------------------ % compartido con Mini Cat for Charge
+
+    /** Enlace público (solo lectura) del estado para Mini Cat; null hasta la primera publicación. */
+    fun sharedId(c: Context) = prefs(c).getString("minicat_id", null)
+
+    /** Lo que ve Mini Cat: % estimado, si carga, meta y eficiencia (sin hora: cambia solo si cambia algo). */
+    private fun sharedState(c: Context): JSONObject {
+        val st = Charger.last?.takeIf { it.fresh() }
+        val soc = Charger.estimatedSoc
+        return JSONObject()
+            .put("v", 1)
+            .put("soc", soc?.let { Math.round(it * 10) / 10.0 } ?: JSONObject.NULL)
+            .put("cargando", st?.charging == true)
+            .put("estado", st?.state ?: JSONObject.NULL)
+            .put("meta", Charger.target(c))
+            .put("eficiencia", Math.round(Charger.efficiency(c) * 1000) / 1000.0)
+            .put("lleno_sin_validar", Charger.fullUnverified(c))
+            .put("llegada", Charger.arrivalSoc(c) ?: JSONObject.NULL)
+    }
+
+    private fun publishShared(c: Context, token: String, folder: String, state: JSONObject) {
+        // Cifrado: el archivo es público por enlace, pero solo Mini Cat (con la clave) puede leerlo
+        val body = ShareCrypto.encrypt(JSONObject(state.toString()).put("hora", System.currentTimeMillis()).toString())
+        val p = prefs(c)
+        var id = p.getString("minicat_id", null)?.takeIf { exists(token, it) }
+        if (id == null) {
+            val f = File(c.cacheDir, "minicat_estado.json").apply { writeText(body) }
+            upload(token, folder, "minicat_estado.json", f, "application/json")
+            id = list(token, folder).firstOrNull { it.second == "minicat_estado.json" }?.first ?: return
+            // Cualquiera con el enlace puede leerlo (decisión del usuario): Mini Cat lo lee sin iniciar sesión
+            http("POST", "https://www.googleapis.com/drive/v3/files/$id/permissions", token,
+                JSONObject().put("role", "reader").put("type", "anyone"))
+            p.edit().putString("minicat_id", id).apply()
+            Events.add("estado para Mini Cat publicado en Drive")
+            return
+        }
+        val conn = URL("https://www.googleapis.com/upload/drive/v3/files/$id?uploadType=media").openConnection() as HttpURLConnection
+        conn.requestMethod = "PATCH"; conn.doOutput = true
+        conn.connectTimeout = 15_000; conn.readTimeout = 30_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.setRequestProperty("Content-Type", "application/json")
+        conn.outputStream.use { it.write(body.toByteArray()) }
+        val code = conn.responseCode
+        conn.disconnect()
+        if (code !in 200..299) throw IllegalStateException("estado Mini Cat: $code")
+    }
+
+    // ------------------------------------------------------------ respaldo
+
+    /** Zip con los datos de la app (viajes, cargas, ajustes, registros); sin las alturas (dem, ~800 MB). */
+    private fun backup(c: Context, token: String, folder: String) {
+        val zip = File(c.cacheDir, "respaldo.zip")
+        ZipOutputStream(zip.outputStream().buffered()).use { z ->
+            fun add(dir: File?, prefix: String, skip: Set<String> = emptySet()) {
+                dir?.walkTopDown()?.filter { it.isFile }?.forEach { f ->
+                    val rel = f.relativeTo(dir).path
+                    if (skip.any { rel == it || rel.startsWith("$it/") }) return@forEach
+                    z.putNextEntry(ZipEntry("$prefix/$rel")); f.inputStream().use { it.copyTo(z) }; z.closeEntry()
+                }
+            }
+            add(c.filesDir, "files")
+            add(File(c.applicationInfo.dataDir, "shared_prefs"), "shared_prefs")
+            add(c.getExternalFilesDir(null), "externos", setOf("dem"))
+        }
+        val name = "respaldo-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) + ".zip"
+        // Si ya hay uno de hoy se reemplaza
+        val existing = list(token, folder).filter { it.second.startsWith("respaldo-") }
+        existing.filter { it.second == name }.forEach { delete(token, it.first) }
+        upload(token, folder, name, zip)
+        zip.delete()
+        // Se guardan los últimos 7
+        list(token, folder).filter { it.second.startsWith("respaldo-") }.sortedByDescending { it.second }
+            .drop(KEEP_BACKUPS).forEach { delete(token, it.first) }
+        Events.add("respaldo subido a Google Drive: $name")
+    }
+
+    private fun list(token: String, folder: String): List<Pair<String, String>> {
+        val q = URLEncoder.encode("'$folder' in parents and trashed=false", "UTF-8")
+        val arr = http("GET", "https://www.googleapis.com/drive/v3/files?q=$q&fields=files(id,name)&pageSize=100", token).optJSONArray("files") ?: JSONArray()
+        return (0 until arr.length()).map { arr.getJSONObject(it).let { f -> f.getString("id") to f.getString("name") } }
+    }
+
+    private fun delete(token: String, id: String) = runCatching { http("DELETE", "https://www.googleapis.com/drive/v3/files/$id", token) }
+
+    private fun upload(token: String, folder: String, name: String, file: File, type: String = "application/zip") {
+        val boundary = "gatito" + System.currentTimeMillis()
+        val meta = JSONObject().put("name", name).put("parents", JSONArray().put(folder)).toString()
+        val conn = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection
+        conn.requestMethod = "POST"; conn.doOutput = true
+        conn.connectTimeout = 20_000; conn.readTimeout = 120_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        conn.setRequestProperty("Content-Type", "multipart/related; boundary=$boundary")
+        conn.setChunkedStreamingMode(64 * 1024)
+        conn.outputStream.use { o ->
+            o.write("--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$meta\r\n--$boundary\r\nContent-Type: $type\r\n\r\n".toByteArray())
+            file.inputStream().use { it.copyTo(o) }
+            o.write("\r\n--$boundary--\r\n".toByteArray())
+        }
+        val code = conn.responseCode
+        if (code !in 200..299) throw IllegalStateException("subida $code: " + conn.errorStream?.bufferedReader()?.readText()?.take(200))
+        conn.disconnect()
+    }
+
+    // ------------------------------------------------------------ HTTP
+
+    private fun http(method: String, url: String, token: String, body: JSONObject? = null): JSONObject {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.requestMethod = method
+        conn.connectTimeout = 15_000; conn.readTimeout = 30_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        if (body != null) {
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            conn.outputStream.use { it.write(body.toString().toByteArray()) }
+        }
+        val code = conn.responseCode
+        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
+        conn.disconnect()
+        if (code !in 200..299) {
+            val msg = runCatching { JSONObject(text).getJSONObject("error").getString("message") }.getOrDefault(text.take(200))
+            throw IllegalStateException("$code $msg")
+        }
+        return if (text.isBlank()) JSONObject() else JSONObject(text)
+    }
+}
