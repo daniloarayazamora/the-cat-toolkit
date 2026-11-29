@@ -1,0 +1,41 @@
+package cl.faith.thecat.toolkit
+
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.view.View
+import android.widget.RemoteViews
+
+/** Widget de pantalla de inicio: % estimado del auto con barra de progreso, potencia y tiempo restante. */
+class ChargeWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        runCatching { ReceiverService.start(context) }   // el servicio es el que lee el cargador
+        render(context, manager, ids)
+    }
+
+    companion object {
+        /** Lo llama el servicio en cada lectura del cargador. */
+        fun updateAll(c: Context) {
+            val m = AppWidgetManager.getInstance(c)
+            val ids = m.getAppWidgetIds(ComponentName(c, ChargeWidget::class.java))
+            if (ids.isNotEmpty()) render(c, m, ids)
+        }
+
+        private fun render(c: Context, m: AppWidgetManager, ids: IntArray) {
+            val s = ChargeSummary.from(c)
+            val v = RemoteViews(c.packageName, R.layout.widget_carga)
+            v.setTextViewText(R.id.w_soc, s.soc?.let { "≈ $it %" } ?: "— %")
+            v.setTextViewText(R.id.w_title, if (s.active) "Cargando" else s.title.substringAfter(" · ", s.title))
+            v.setProgressBar(R.id.w_bar, 100, s.soc ?: 0, false)
+            v.setViewVisibility(R.id.w_bar, if (s.soc != null) View.VISIBLE else View.INVISIBLE)
+            v.setTextViewText(R.id.w_detail, s.detail)
+            v.setTextViewText(R.id.w_eta, s.eta ?: if (s.goal < 100) "meta ${s.goal} %" else "")
+            v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            m.updateAppWidget(ids, v)
+        }
+    }
+}
