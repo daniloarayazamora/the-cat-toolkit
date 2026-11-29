@@ -196,7 +196,7 @@ class CamSetupActivity : Activity() {
         host = "192.168.4.1"
         status.text = "Conectando a la red JAC-Cam… (si Android pregunta, toca Conectar)"
         val cm = getSystemService(ConnectivityManager::class.java)
-        val spec = WifiNetworkSpecifier.Builder().setSsid(SSID).setWpa2Passphrase(PASS).build()
+        val spec = WifiNetworkSpecifier.Builder().setSsid(SSID).setWpa2Passphrase(Config.camPass(this)).build()
         val req = NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
         val cb = object : ConnectivityManager.NetworkCallback() {
@@ -379,6 +379,5 @@ class CamSetupActivity : Activity() {
 
     companion object {
         const val SSID = "JAC-Cam"
-        const val PASS = BuildConfig.JACCAM_PASS
     }
 }

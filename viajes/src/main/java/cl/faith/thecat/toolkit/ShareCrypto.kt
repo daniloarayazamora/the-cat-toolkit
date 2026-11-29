@@ -14,7 +14,7 @@ import javax.crypto.spec.SecretKeySpec
  */
 object ShareCrypto {
     /** Clave en base64 (32 bytes); se puede cambiar en las pruebas. */
-    var keyB64: String = BuildConfig.SHARE_KEY
+    var keyB64: String = ""
     private fun key() = SecretKeySpec(Base64.getDecoder().decode(keyB64), "AES")
 
     fun encrypt(plain: String): String {

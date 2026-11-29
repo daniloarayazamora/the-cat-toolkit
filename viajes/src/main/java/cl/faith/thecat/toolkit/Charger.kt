@@ -49,7 +49,8 @@ data class ChargerStatus(
  * The Cat eye for ABRP lee el % real y se compara con lo estimado.
  */
 object Charger {
-    const val BATTERY_KWH = 31.4
+    /** Capacidad de la batería (kWh): la pone [Config.apply] según el auto configurado. */
+    @Volatile var BATTERY_KWH = 31.4
     /** Una lectura del % de hace menos de esto vale como % de llegada del viaje que termina. */
     const val RECENT_READING_MS = 20 * 60_000L
     private const val VOLTS_UNDER_LOAD = 205.0
@@ -802,11 +803,19 @@ object Charger {
     // ------------------------------------------------------------ si cambia la IP del cargador
 
     private fun rediscover(c: Context) {
+        val found = scan(c, prefs(c).getString("key", "")!!)
+        if (found != null) {
+            prefs(c).edit().putString("ip", found).apply()
+            Log.i(TAG, "cargador encontrado en $found")
+        }
+    }
+
+    /** Busca en la red Wi‑Fi actual (/24) el cargador que responde con esa clave local. Bloqueante (~10 s). */
+    fun scan(c: Context, key: String): String? {
         val cm = c.getSystemService(ConnectivityManager::class.java)
-        val la = cm.getLinkProperties(cm.activeNetwork)?.linkAddresses?.firstOrNull { it.address is Inet4Address } ?: return
-        if (la.prefixLength < 24) return
+        val la = cm.getLinkProperties(cm.activeNetwork)?.linkAddresses?.firstOrNull { it.address is Inet4Address } ?: return null
+        if (la.prefixLength < 24) return null
         val base = la.address.address
-        val key = prefs(c).getString("key", "")!!
         val pool = Executors.newFixedThreadPool(24)
         val found = (1..254).map { i ->
             val ip = "%d.%d.%d.%d".format(base[0].toInt() and 255, base[1].toInt() and 255, base[2].toInt() and 255, i)
@@ -819,9 +828,6 @@ object Charger {
             }
         }.firstNotNullOfOrNull { runCatching { it.get() }.getOrNull() }
         pool.shutdownNow()
-        if (found != null) {
-            prefs(c).edit().putString("ip", found).apply()
-            Log.i(TAG, "cargador encontrado en $found")
-        }
+        return found
     }
 }

@@ -37,9 +37,6 @@ object Drive {
     /** En casa el viaje termina tras 2 min detenido (el dongle de Android Auto queda encendido y no avisa). */
     private const val HOME_STOP_MS = 2 * 60_000L
     private const val HOME_RADIUS_M = 150.0
-    /** Casa inicial ("lat,lon" en local.properties: home.latlon), hasta que se aprende con el cargador (esa manda). */
-    private val HOME_SEED: Pair<Double, Double>? = BuildConfig.HOME_SEED.split(',').mapNotNull { it.trim().toDoubleOrNull() }
-        .takeIf { it.size == 2 }?.let { it[0] to it[1] }
     private const val LEFT_HOME_M = 300.0
     private val OVERPASS = listOf("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter")
 
@@ -578,7 +575,7 @@ object Drive {
         val kmh = s.speedKmh ?: 0
         val stoppedMs = now - lastMovingMs
         val aaOff = carSeen && CarLink.connected != true
-        val home = Charger.home(app) ?: HOME_SEED
+        val home = Charger.home(app) ?: Config.home(app)
         if (loc != null && home != null) {
             val dist = Charger.distanceM(home.first, home.second, loc.latitude, loc.longitude)
             if (dist > LEFT_HOME_M) leftHome = true

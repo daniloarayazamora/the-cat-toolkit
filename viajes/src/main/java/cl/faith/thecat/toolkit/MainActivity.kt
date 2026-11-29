@@ -24,6 +24,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Config.init(this)
+        // Primera vez (y la app no vino configurada): asistente
+        if (!Config.wizardDone(this)) { startActivity(Intent(this, WizardActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
         ReceiverService.start(this)
         val pad = (16 * resources.displayMetrics.density).toInt()
@@ -140,7 +143,7 @@ class MainActivity : Activity() {
         list.addView(LinearLayout(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(TextView(context).apply {
-                textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "The Cat Toolkit"
+                textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = Config.carName(this@MainActivity)
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(context).apply {
                 text = "☰"; textSize = 22f
@@ -194,6 +197,8 @@ class MainActivity : Activity() {
             menu.add(0, 7, 5, "Calibrar cámara")
             menu.add(0, 6, 6, "Cámara BLE (prueba)")
             menu.add(0, 9, 7, "Google (planilla y respaldo)")
+            menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
+            menu.add(0, 10, 9, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     8 -> startActivity(Intent(this@MainActivity, ChargerActivity::class.java))
@@ -205,6 +210,8 @@ class MainActivity : Activity() {
                     6 -> startActivity(Intent(this@MainActivity, CamTestActivity::class.java))
                     7 -> startActivity(Intent(this@MainActivity, CamSetupActivity::class.java))
                     9 -> startActivity(Intent(this@MainActivity, CloudActivity::class.java))
+                    10 -> startActivity(Intent(this@MainActivity, WizardActivity::class.java))
+                    11 -> PairingQr.show(this@MainActivity)
                 }
                 true
             }

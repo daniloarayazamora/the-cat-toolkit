@@ -343,6 +343,7 @@ object CloudSync {
     }
 
     private fun publishShared(c: Context, token: String, folder: String, state: JSONObject) {
+        if (ShareCrypto.keyB64.isEmpty()) return   // Mini Cat no configurado: no se publica nada
         // Cifrado: el archivo es público por enlace, pero solo Mini Cat (con la clave) puede leerlo
         val body = ShareCrypto.encrypt(JSONObject(state.toString()).put("hora", System.currentTimeMillis()).toString())
         val p = prefs(c)

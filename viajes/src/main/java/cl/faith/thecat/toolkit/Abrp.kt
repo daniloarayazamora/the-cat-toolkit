@@ -28,14 +28,17 @@ object Abrp {
         extTempC?.let { put("ext_temp", Math.round(it * 10) / 10.0) }
     }
 
-    fun configured() = BuildConfig.ABRP_API_KEY.isNotEmpty() && BuildConfig.ABRP_TOKEN.isNotEmpty()
+    /** Clave de la app y token del auto: los pone [Config.apply]. */
+    @Volatile var apiKey = ""
+    @Volatile var token = ""
+    fun configured() = apiKey.isNotEmpty() && token.isNotEmpty()
 
     /** Devuelve "ok" o un mensaje de error legible. Bloqueante: llamar fuera del hilo principal. */
     fun send(tlm: JSONObject): String {
         if (!configured()) return "falta la clave o el token"
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-        val url = URL("https://api.iternio.com/1/tlm/send?api_key=${enc(BuildConfig.ABRP_API_KEY)}" +
-            "&token=${enc(BuildConfig.ABRP_TOKEN)}&tlm=${enc(tlm.toString())}")
+        val url = URL("https://api.iternio.com/1/tlm/send?api_key=${enc(apiKey)}" +
+            "&token=${enc(token)}&tlm=${enc(tlm.toString())}")
         val c = url.openConnection() as HttpURLConnection
         return try {
             c.connectTimeout = 10_000; c.readTimeout = 10_000

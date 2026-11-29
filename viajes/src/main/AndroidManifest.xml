@@ -45,6 +45,8 @@
         <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" />
         <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" />
         <activity android:name=".CloudActivity" android:exported="false" android:label="Google" />
+        <activity android:name=".WizardActivity" android:exported="false" android:label="Configuración"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
         <activity android:name=".CamTestActivity" android:exported="false" android:label="Cámara BLE" />
         <activity android:name=".CamSetupActivity" android:exported="false" android:label="Calibrar cámara"

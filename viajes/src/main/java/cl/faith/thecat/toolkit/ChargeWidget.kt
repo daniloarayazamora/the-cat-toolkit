@@ -12,6 +12,7 @@ import android.widget.RemoteViews
 /** Widget de pantalla de inicio: % estimado del auto con barra de progreso, potencia y tiempo restante. */
 class ChargeWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        Config.init(context)
         runCatching { ReceiverService.start(context) }   // el servicio es el que lee el cargador
         render(context, manager, ids)
     }
