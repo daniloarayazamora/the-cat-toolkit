@@ -1,0 +1,85 @@
+{
+ "result": {
+  "category": "qccdz",
+  "functions": [
+   {
+    "code": "charge_cur_set",
+    "dp_id": 4,
+    "type": "Integer",
+    "values": "{\"unit\":\"A\",\"min\":1,\"max\":255,\"scale\":0,\"step\":1}"
+   },
+   {
+    "code": "work_mode",
+    "dp_id": 14,
+    "type": "Enum",
+    "values": "{\"range\":[\"charge_now\",\"charge_pct\",\"charge_energy\",\"charge_schedule\"]}"
+   },
+   {
+    "code": "switch",
+    "dp_id": 18,
+    "type": "Boolean",
+    "values": "{}"
+   }
+  ],
+  "lang_config": {},
+  "status": [
+   {
+    "code": "forward_energy_total",
+    "dp_id": 1,
+    "type": "Integer",
+    "values": "{\"unit\":\"kW·h\",\"min\":0,\"max\":99999999,\"scale\":2,\"step\":1}"
+   },
+   {
+    "code": "work_state",
+    "dp_id": 3,
+    "type": "Enum",
+    "values": "{\"range\":[\"charger_free\",\"charger_insert\",\"charger_free_fault\",\"charger_wait\",\"charger_charging\",\"charger_pause\",\"charger_end\",\"charger_fault\"]}"
+   },
+   {
+    "code": "charge_cur_set",
+    "dp_id": 4,
+    "type": "Integer",
+    "values": "{\"unit\":\"A\",\"min\":1,\"max\":255,\"scale\":0,\"step\":1}"
+   },
+   {
+    "code": "sigle_phase_power",
+    "dp_id": 5,
+    "type": "Integer",
+    "values": "{\"unit\":\"kW\",\"min\":0,\"max\":99999999,\"scale\":3,\"step\":1}"
+   },
+   {
+    "code": "power_total",
+    "dp_id": 9,
+    "type": "Integer",
+    "values": "{\"unit\":\"kW\",\"min\":0,\"max\":99999999,\"scale\":3,\"step\":1}"
+   },
+   {
+    "code": "work_mode",
+    "dp_id": 14,
+    "type": "Enum",
+    "values": "{\"range\":[\"charge_now\",\"charge_pct\",\"charge_energy\",\"charge_schedule\"]}"
+   },
+   {
+    "code": "switch",
+    "dp_id": 18,
+    "type": "Boolean",
+    "values": "{}"
+   },
+   {
+    "code": "temp_current",
+    "dp_id": 24,
+    "type": "Integer",
+    "values": "{\"unit\":\"℃\",\"min\":-40,\"max\":200,\"scale\":0,\"step\":1}"
+   },
+   {
+    "code": "charge_energy_once",
+    "dp_id": 25,
+    "type": "Integer",
+    "values": "{\"unit\":\"kW·h\",\"min\":0,\"max\":999999,\"scale\":2,\"step\":1}"
+   }
+  ]
+ },
+ "success": true,
+ "t": 1795483444653,
+ "tid": "bcab5ccee7a511f1bc56ae10dba0f2fa"
+}

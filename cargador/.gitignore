@@ -1,0 +1,6 @@
+venv/
+tinytuya.json
+devices.json
+cloud_devices.json
+snapshot.json
+monitor.csv
