@@ -650,6 +650,44 @@ object Charger {
         }
     }, "abrp-soc").apply { isDaemon = true; start() }
 
+    /**
+     * Carga registrada a mano (sin cargador conectado a la app, o en una electrolinera): queda en Cargas y en la planilla,
+     * su % final pasa a ser el punto de partida del próximo viaje y se envía a ABRP. [kwh] null = se calcula con la batería.
+     * Devuelve null si quedó guardada, o por qué no.
+     */
+    fun registerManualCharge(c: Context, fromSoc: Int, toSoc: Int, startMs: Long, endMs: Long, kwh: Double?): String? {
+        if (toSoc !in 1..100 || fromSoc !in 0..99 || toSoc <= fromSoc) return "El % final tiene que ser mayor que el inicial"
+        if (endMs - startMs < TooShort.MIN_MS) return "Las cargas de menos de 2 minutos no se registran"
+        val pct = (toSoc - fromSoc).toDouble()
+        val energy = kwh ?: (pct / 100 * BATTERY_KWH)
+        val loc = Places.lastKnown(c)?.takeIf { System.currentTimeMillis() - it.time < 60 * 60_000L }
+        val home = loc?.let { l -> (home(c) ?: Config.home(c))?.let { h -> distanceM(h.first, h.second, l.latitude, l.longitude) < 150 } } == true
+        ChargeLog(c).save(ChargeLog.record(startMs, startMs, endMs, if (home) "casa" else "fuera", energy, pct, toSoc.toDouble(),
+            open = false, lat = loc?.latitude, lon = loc?.longitude).put("fuente", "manual"))
+        // Potencia que llegó a la batería en ese lugar (para estimar la próxima vez que cargues ahí)
+        if (loc != null && !home) runCatching {
+            ChargerSpots(c).record(loc.latitude, loc.longitude, pct / 100 * BATTERY_KWH / ((endMs - startMs) / 3_600_000.0), endMs)
+        }
+        // Si la carga terminó ahora (o hace poco), su % final es el punto de partida
+        if (System.currentTimeMillis() - endMs < 6 * 3_600_000L) {
+            val st = last?.takeIf { it.fresh() }
+            if (st == null || !st.charging) {
+                resetSession(c)
+                prefs(c).edit().putInt("arrival_soc", toSoc).putBoolean("arrival_est", false).putInt("confirmed_soc", toSoc)
+                    .putLong("ext_t0", 0L).putLong("arrival_ms", endMs)
+                    .putFloat("baseline_total", -1f).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f).apply()
+                estimatedSoc = toSoc.toDouble()
+                notifyListeners()
+                sendSoc(toSoc, charging = false, label = "carga manual")
+            }
+        }
+        Events.add("carga registrada a mano: $fromSoc → $toSoc %")
+        return null
+    }
+
+    /** ¿Hay algún % del auto conocido (estimado, indicado a mano o leído)? Sirve para mostrar la pila sin cargador. */
+    fun socKnown(c: Context) = estimatedSoc != null || external(c) != null || lastConfirmed(c) != null
+
     /** Último % que confirmaste (o 100 si el auto se llenó). */
     fun lastConfirmed(c: Context) = prefs(c).getInt("confirmed_soc", -1).takeIf { it >= 0 }
 

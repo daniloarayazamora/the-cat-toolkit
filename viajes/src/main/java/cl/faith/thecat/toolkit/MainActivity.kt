@@ -58,9 +58,11 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------ tarjeta del cargador
 
     private fun chargerCard() {
-        if (!Charger.configured(this)) return
+        // La pila aparece con cargador o si hay algún % conocido (indicado a mano, leído o de una carga registrada)
+        val hasCharger = Charger.configured(this)
+        if (!hasCharger && !Charger.socKnown(this)) return
         val st = Charger.last
-        val soc = Charger.estimatedSoc
+        val soc = Charger.estimatedSoc ?: (if (hasCharger) null else Charger.lastConfirmed(this)?.toDouble())
         // Pila con el % del auto
         val ext = Charger.external(this)?.takeIf { it.showing(System.currentTimeMillis()) }
         list.addView(BatteryView(this).apply {
@@ -69,9 +71,8 @@ class MainActivity : Activity() {
             target = Charger.target(this@MainActivity)
             blink = soc != null && Charger.fullUnverified(this@MainActivity)
             setPadding(0, 16, 0, 0)
-            // Tocar la pila abre la pantalla completa del cargador
-            isClickable = true
-            setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) }
+            // Tocar la pila abre la pantalla completa del cargador (si hay)
+            if (hasCharger) { isClickable = true; setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
         ChargeSummary.from(this).eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
         Charger.external(this)?.let { e -> list.addView(Button(this).apply {
@@ -79,7 +80,7 @@ class MainActivity : Activity() {
             text = "⏹ Terminé de cargar aquí"
             setOnClickListener { finishExternalDialog(e) }
         }) }
-        switchRow()
+        if (hasCharger) switchRow()
     }
 
     // ------------------------------------------------------------ interruptor del cargador (pantalla principal)
@@ -155,15 +156,22 @@ class MainActivity : Activity() {
             text = if (Drive.active) "🐱 Manejando: " + (Drive.notificationText() ?: "ver pendiente") else "🐱 Manejo (sube o baja)"
             setOnClickListener { startActivity(Intent(this@MainActivity, DriveActivity::class.java)) }
         })
-        list.addView(Button(this).apply {
-            isAllCaps = false; textSize = 18f
-            text = "🔋 Indicar % del auto"
-            setOnClickListener {
-                if (!android.provider.Settings.canDrawOverlays(this@MainActivity))
-                    Toast.makeText(this@MainActivity, "Falta el permiso \"Mostrar sobre otras apps\"", Toast.LENGTH_LONG).show()
-                val now = Charger.estimatedSoc?.let { Math.round(it).toInt() } ?: Charger.lastConfirmed(this@MainActivity) ?: 50
-                ArrivalPanel.show(this@MainActivity, now, System.currentTimeMillis())
-            }
+        list.addView(LinearLayout(this).apply {
+            addView(Button(context).apply {
+                isAllCaps = false; textSize = 17f
+                text = "🔋 Indicar %"
+                setOnClickListener {
+                    if (!android.provider.Settings.canDrawOverlays(this@MainActivity))
+                        Toast.makeText(this@MainActivity, "Falta el permiso \"Mostrar sobre otras apps\"", Toast.LENGTH_LONG).show()
+                    val now = Charger.estimatedSoc?.let { Math.round(it).toInt() } ?: Charger.lastConfirmed(this@MainActivity) ?: 50
+                    ArrivalPanel.show(this@MainActivity, now, System.currentTimeMillis())
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(context).apply {
+                isAllCaps = false; textSize = 17f
+                text = "➕ Registrar carga"
+                setOnClickListener { ManualCharge.show(this@MainActivity) { render() } }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         })
         chargerCard()
     }
@@ -188,16 +196,20 @@ class MainActivity : Activity() {
 
     private fun menu(anchor: android.view.View) {
         android.widget.PopupMenu(this, anchor).apply {
-            menu.add(0, 8, 0, "Cargador")
+            val c = this@MainActivity
+            // Solo lo que está configurado (ver Config / asistente)
+            if (Charger.configured(c)) menu.add(0, 8, 0, "Cargador")
             menu.add(0, 1, 0, "Viajes")
             menu.add(0, 3, 1, "Cargas")
             menu.add(0, 2, 2, "Manejo")
             menu.add(0, 5, 3, "Fotos")
             menu.add(0, 4, 4, "Registro")
-            menu.add(0, 7, 5, "Calibrar cámara")
-            menu.add(0, 6, 6, "Cámara BLE (prueba)")
+            if (Config.camPass(c).isNotEmpty()) {
+                menu.add(0, 7, 5, "Calibrar cámara")
+                menu.add(0, 6, 6, "Cámara BLE (prueba)")
+            }
             menu.add(0, 9, 7, "Google (planilla y respaldo)")
-            menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
+            if (Charger.configured(c) && Config.shareKey(c).isNotEmpty()) menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
             menu.add(0, 10, 9, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {

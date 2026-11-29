@@ -176,7 +176,7 @@ class DriveActivity : Activity() {
                 if (s.gpsOk) "GPS ●" else "GPS ○",
                 s.speedKmh?.let { "$it km/h" },
                 if (s.calibrated) "calibrada" else "calibrando",
-                when (Drive.abrpOk) { true -> "ABRP ✔"; false -> "ABRP ✖"; null -> null },
+                if (!Abrp.configured()) null else when (Drive.abrpOk) { true -> "ABRP ✔"; false -> "ABRP ✖"; null -> null },
             ).joinToString("   ") + (Drive.wx?.let { w ->
                 "\n" + Weather.short(w.tempC, Drive.headingNow()?.let { w.headwindKmh(it) })
             } ?: "")

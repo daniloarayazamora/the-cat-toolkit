@@ -315,16 +315,17 @@ class ReceiverService : Service() {
 
     /** Pila de [BatteryView] como imagen (sin parpadeo: en la notificación no hay animación). */
     private fun batteryBitmap(compact: Boolean = false): android.graphics.Bitmap? = runCatching {
-        if (!Charger.configured(this)) return null
+        val hasCharger = Charger.configured(this)
+        if (!hasCharger && !Charger.socKnown(this)) return null
         val st = Charger.last
         val now = System.currentTimeMillis()
         val ext = Charger.external(this)?.takeIf { it.showing(now) }
         val v = BatteryView(this).apply {
-            soc = Charger.estimatedSoc ?: ext?.socAt(now)
+            soc = Charger.estimatedSoc ?: ext?.socAt(now) ?: (if (hasCharger) null else Charger.lastConfirmed(this@ReceiverService)?.toDouble())
             charging = (st != null && st.fresh(now) && st.charging) || ext != null
             target = Charger.target(this@ReceiverService)
             this.compact = compact
-            link = when {
+            link = if (!hasCharger) null else when {
                 st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
                 st != null && st.fresh(now) -> BatteryView.Link.CLOUD
                 else -> BatteryView.Link.NONE

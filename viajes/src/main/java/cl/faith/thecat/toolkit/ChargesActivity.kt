@@ -71,12 +71,18 @@ class ChargesActivity : Activity() {
     private fun render() {
         list.removeAllViews()
         list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Cargas" })
-        healthSection()
+        list.addView(android.widget.Button(this).apply {
+            isAllCaps = false; textSize = 16f; text = "➕ Registrar carga a mano"
+            setOnClickListener { ManualCharge.show(this@ChargesActivity) { render() } }
+        })
+        // La salud de la batería se mide con cargas en casa: solo con cargador
+        if (Charger.configured(this)) healthSection()
         val all = ChargeLog(this).all()
         if (all.isEmpty()) {
             list.addView(TextView(this).apply {
                 textSize = 15f; setPadding(0, 24, 0, 0)
-                text = "Todavía no hay cargas.\n\nSe registran solas al cargar en casa, y fuera de casa cuando lees el tablero con la cámara."
+                text = "Todavía no hay cargas.\n\nSe registran solas al cargar en casa (con el cargador configurado) y fuera de casa cuando lees el " +
+                    "tablero con la cámara. También puedes registrarlas a mano con el botón de arriba."
             })
             return
         }

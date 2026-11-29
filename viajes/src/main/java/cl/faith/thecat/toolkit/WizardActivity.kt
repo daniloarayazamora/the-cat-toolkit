@@ -27,7 +27,10 @@ import android.widget.Toast
  */
 class WizardActivity : Activity() {
     private class Page(val title: String, val help: String, val optional: Boolean,
-                       val build: (LinearLayout) -> Unit, val save: () -> String?)
+                       val build: (LinearLayout) -> Unit, val save: () -> String?, val needsCharger: Boolean = false)
+
+    /** ¿Se muestra esta pantalla? La nube de Tuya y Mini Cat solo tienen sentido con el cargador configurado. */
+    private fun visible(i: Int) = !pages[i].needsCharger || Config.chargerKey(this) != null
 
     private lateinit var pages: List<Page>
     private var index = 0
@@ -63,7 +66,8 @@ class WizardActivity : Activity() {
     private fun show() {
         root.removeAllViews()
         val p = pages[index]
-        root.addView(TextView(this).apply { textSize = 13f; alpha = 0.6f; text = "Paso ${index + 1} de ${pages.size}" })
+        val shown = pages.indices.filter(::visible)
+        root.addView(TextView(this).apply { textSize = 13f; alpha = 0.6f; text = "Paso ${shown.indexOf(index) + 1} de ${shown.size}" })
         root.addView(TextView(this).apply { textSize = 24f; setTypeface(typeface, Typeface.BOLD); text = p.title })
         root.addView(TextView(this).apply {
             textSize = 15f; setPadding(0, (8 * d).toInt(), 0, (12 * d).toInt())
@@ -73,7 +77,7 @@ class WizardActivity : Activity() {
         p.build(root)
         root.addView(LinearLayout(this).apply {
             setPadding(0, (20 * d).toInt(), 0, 0)
-            if (index > 0) addView(button("← Atrás") { index--; show() }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (index > 0) addView(button("← Atrás") { do index-- while (index > 0 && !visible(index)); show() }, LinearLayout.LayoutParams(0, -2, 1f))
             if (p.optional) addView(button("Omitir") { next() }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(button(if (index == pages.size - 1) "Terminar" else "Siguiente →") {
                 val err = p.save()
@@ -84,7 +88,7 @@ class WizardActivity : Activity() {
 
     private fun next() {
         Config.apply(this)
-        if (index < pages.size - 1) { index++; show(); return }
+        if (index < pages.size - 1) { do index++ while (index < pages.size - 1 && !visible(index)); show(); return }
         Config.setWizardDone(this)
         ReceiverService.start(this)
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
@@ -228,7 +232,7 @@ class WizardActivity : Activity() {
             "La región es la del centro de datos del proyecto.<br><br>" +
             "El plan gratis de Tuya tiene un límite de consultas al mes: la app consulta cada 1 min solo mientras carga " +
             "y cada 5 min si no. Necesita el <b>ID del dispositivo</b> del paso anterior.",
-            optional = true,
+            optional = true, needsCharger = true,
             build = { v ->
                 key = field(v, "Access ID", Config.cloudKey(this))
                 secret = secret(v, "Access Secret", Config.cloudSecret(this))
@@ -292,7 +296,7 @@ class WizardActivity : Activity() {
             "tienen la clave. Para vincular uno: instala Mini Cat en él y escanea el código QR que muestra este teléfono " +
             "(aquí abajo o en ☰ → Vincular Mini Cat).<br><br>" +
             "El QR contiene la clave del cargador: muéstralo solo a quien quieras darle el control.",
-            optional = true,
+            optional = true, needsCharger = true,
             build = { v ->
                 val out = result(v)
                 val has = Config.shareKey(this).isNotEmpty()
