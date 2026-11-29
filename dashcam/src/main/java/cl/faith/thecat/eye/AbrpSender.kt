@@ -8,7 +8,7 @@ import java.net.URLEncoder
 /**
  * Envía telemetría a ABRP (Iternio Telemetry API):
  *   https://api.iternio.com/1/tlm/send?api_key=…&token=…&tlm={"utc":…,"soc":…,…}
- * api_key: clave de aplicación que entrega Iternio (contact@iternio.com).
+ * api_key: clave de telemetría que se crea en abetterrouteplanner.com (cuenta → API keys).
  * token:   token del auto, desde ABRP → ajustes del auto → Live Data → Generic.
  */
 object AbrpSender {

@@ -104,18 +104,33 @@ What the app needs from a charger:
 - **Language:** UI strings are Spanish and hard-coded. Translating means moving them to resources.
 
 ## Building
-1. Put your own values in `local.properties`, which is not versioned:
-   - **Charger:** `charger.ip`, `charger.key`
-   - **ABRP:** `abrp.apiKey`, `abrp.token`
-   - **Mini Cat:** `minicat.shareKey`, `minicat.sharedId`
-   - **Camera:** `jaccam.pass`
-   - **Optional:** `home.latlon`
-2. For the camera firmware, copy `xiao_cam/JacCam/secrets.h.example` to `secrets.h`.
-3. Build and test:
-   ```
-   ./gradlew :viajes:assembleDebug :minicat:assembleDebug
-   ./gradlew :viajes:testDebugUnitTest
-   ```
+Requirements: **Android Studio** (or the Android SDK + JDK 17). Gradle comes with the repo through the wrapper, so it doesn't need to be installed.
+
+```
+git clone https://github.com/daniloarayazamora/the-cat-toolkit.git
+cd the-cat-toolkit
+./gradlew :viajes:assembleDebug        # The Cat Toolkit → viajes/build/outputs/apk/debug/
+./gradlew :minicat:assembleDebug       # Mini Cat for Charge
+./gradlew :viajes:testDebugUnitTest    # unit tests
+```
+
+Or open the folder in Android Studio and press Run.
+
+**No keys are needed to build.** On first launch a **setup wizard** asks for everything: car, charger keys, Tuya Cloud, Google, ABRP, dashboard camera and home. Each step explains how to obtain the values, with links. For example, the ABRP telemetry API key is created on abetterrouteplanner.com (account → API keys). Everything is stored only on the phone, and the wizard can be reopened from ☰ → Configuración.
+
+Mini Cat is paired by scanning a QR code shown by The Cat Toolkit (☰ → Vincular Mini Cat).
+
+**Google Drive** only works if the app is registered under your own Google Cloud project. The wizard's Google step explains how: OAuth client for your package name and signing SHA‑1.
+
+**Optional:** values in `local.properties` (not versioned) pre-fill the wizard, so your own builds start already configured:
+- **Charger:** `charger.ip`, `charger.key`, `charger.id`
+- **ABRP:** `abrp.apiKey`, `abrp.token`
+- **Mini Cat:** `minicat.shareKey`, `minicat.sharedId`
+- **Other:** `jaccam.pass`, `home.latlon`
+
+`./gradlew -Plimpio :viajes:assembleDebug` ignores them and builds a separate test package, to try the wizard as a new user would.
+
+For the camera firmware, copy `xiao_cam/JacCam/secrets.h.example` to `secrets.h`.
 
 ## Privacy
 - **No server of mine.** Data stays on the phone and in **your own** Google Drive.

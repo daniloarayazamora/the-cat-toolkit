@@ -836,7 +836,7 @@ class MainActivity : ComponentActivity() {
             • ABRP en tu celular recibe los datos desde internet: los teléfonos no necesitan conectarse entre sí.
 
             1. CLAVES (una sola vez)
-            • Clave API: pídela gratis a Iternio (contact@iternio.com), indicando que es para enviar telemetría de tu propio auto.
+            • Clave API: créala en abetterrouteplanner.com (inicia sesión → cuenta → API keys).
             • Token: en ABRP → ajustes de tu auto → Live Data / Datos en vivo → Generic. Copia el token.
             • Escribe ambos en ⚙ (configuración). Quedan guardados.
 

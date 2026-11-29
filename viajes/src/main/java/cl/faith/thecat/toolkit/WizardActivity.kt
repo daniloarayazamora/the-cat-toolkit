@@ -315,8 +315,9 @@ class WizardActivity : Activity() {
             "altura y el % del auto mientras manejas, para que recalcule tu llegada con datos reales.<br><br>" +
             "• <b>Token del auto</b>: en ABRP abre tu auto → <i>Configuración → Datos en vivo → Generic</i>, toca " +
             "<i>Link</i> y copia el token.<br>" +
-            "• <b>Clave de la aplicación</b> (API key): la entrega Iternio, la empresa de ABRP, a los desarrolladores; se pide " +
-            "escribiendo a <a href=\"mailto:contact@iternio.com\">contact@iternio.com</a>.",
+            "• <b>Clave de la aplicación</b> (API key): créala tú mismo en el sitio de " +
+            "<a href=\"https://abetterrouteplanner.com\">ABRP</a>: inicia sesión con tu cuenta → menú → <i>Account</i> " +
+            "(\"Manage your ABRP account and developer tools\") → <i>API keys</i> → crear una clave de telemetría.",
             optional = true,
             build = { v ->
                 key = secret(v, "Clave de la aplicación (API key)", Config.abrpKey(this).ifEmpty { null })
