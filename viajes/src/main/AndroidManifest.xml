@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Modo manejo: GPS, detección automática, ventanita sobre otras apps -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <queries>
+        <provider android:authorities="androidx.car.app.connection" />
+    </queries>
+
+    <application
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:label="The Cat Toolkit"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name=".MainActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" />
+        <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" />
+        <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" />
+        <activity android:name=".CloudActivity" android:exported="false" android:label="Google" />
+        <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
+        <activity android:name=".CamTestActivity" android:exported="false" android:label="Cámara BLE" />
+        <activity android:name=".CamSetupActivity" android:exported="false" android:label="Calibrar cámara"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
+        <activity android:name=".GalleryActivity" android:exported="false" android:label="Fotos" />
+        <activity android:name=".PhotoActivity" android:exported="false" android:label="Foto" />
+        <activity android:name=".SnapActivity" android:exported="false" android:label="Foto"
+            android:excludeFromRecents="true" android:taskAffinity=".foto"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name=".TripSummaryActivity" android:exported="false"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar"
+            android:taskAffinity="cl.faith.thecat.toolkit.resumen" android:excludeFromRecents="true"
+            android:launchMode="singleTop" />
+        <!-- Descargar el lector de texto al instalar (Google Play services) -->
+        <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
+        <activity android:name=".ReadDashActivity" android:exported="false"
+            android:label="Leer tablero" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name=".DriveActivity" android:exported="false"
+            android:label="Manejo" android:launchMode="singleTask" />
+        <service
+            android:name=".ReceiverService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse|location">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Recibe por Bluetooth (red compartida) los resúmenes de viaje del teléfono instalado en el auto" />
+        </service>
+        <receiver android:name=".BootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".ChargeWidget" android:exported="true" android:label="Carga del auto">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_carga_info" />
+        </receiver>
+    </application>
+</manifest>

@@ -1,0 +1,118 @@
+package cl.faith.thecat.toolkit
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.util.TypedValue
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Viajes: un renglón por viaje (fecha, horas, duración, km, consumo en kWh y %); al tocarlo se abre el detalle. */
+class HistoryActivity : Activity() {
+    private val es = Locale("es", "CL")
+    private fun duration(min: Int) = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
+    private fun socRange(t: org.json.JSONObject): String {
+        val a = t.opt("soc_salida")?.takeIf { it != org.json.JSONObject.NULL }
+        val b = t.opt("soc_llegada")?.takeIf { it != org.json.JSONObject.NULL }
+        return if (a != null || b != null) " · ${a ?: "?"} % → ${b ?: "?"} %" else ""
+    }
+    private lateinit var list: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val pad = (16 * resources.displayMetrics.density).toInt()
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        val scroll = ScrollView(this).apply { addView(list) }
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            }
+            insets
+        }
+        setContentView(scroll)
+    }
+
+    override fun onResume() { super.onResume(); render() }
+
+    private fun render() {
+        list.removeAllViews()
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Viajes" })
+        val trips = Store(this).all()
+        if (trips.isEmpty()) {
+            list.addView(TextView(this).apply {
+                textSize = 15f; setPadding(0, 24, 0, 0)
+                text = "Todavía no hay viajes.\n\nCon el modo manejo activo, aquí aparece cada viaje."
+            })
+            return
+        }
+        val uses = trips.map { TripUseCalc.of(it) }
+        val km = trips.sumOf { it.optDouble("km", 0.0) }
+        val min = trips.sumOf { it.optInt("minutos") }
+        val kwh = uses.sumOf { it?.kwh ?: 0.0 }
+        list.addView(TextView(this).apply {
+            textSize = 14f; alpha = 0.8f; setPadding(0, 8, 0, 16)
+            text = String.format(es, "%d viajes · %.0f km · %s · %.1f kWh (%.0f %% de batería)%s",
+                trips.size, km, duration(min), kwh, kwh / Charger.BATTERY_KWH * 100,
+                if (km > 0) String.format(es, " · %.0f Wh/km", kwh * 1000 / km) else "")
+        })
+        val day = SimpleDateFormat("EEE d MMM", es)
+        val hour = SimpleDateFormat("HH:mm", Locale.US)
+        val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
+        for ((t, use) in trips.zip(uses)) {
+            val ended = t.optBoolean("terminado")
+            list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(8, 20, 8, 20)
+                setBackgroundResource(ripple)
+                isClickable = true
+                addView(TextView(context).apply {
+                    textSize = 17f; setTypeface(typeface, Typeface.BOLD)
+                    text = day.format(Date(t.optLong("inicio"))).replaceFirstChar { it.uppercase() } + "  " +
+                        hour.format(Date(t.optLong("inicio"))) + " – " + (if (ended) hour.format(Date(t.optLong("fin"))) else "en curso")
+                })
+                addView(TextView(context).apply {
+                    textSize = 14f; alpha = 0.8f
+                    text = String.format(es, "%s · %.1f km", duration(t.optInt("minutos")), t.optDouble("km")) +
+                        (use?.let { u -> String.format(es, " · %s%.1f kWh · %s%.0f %%", if (u.measured) "" else "≈", u.kwh, if (u.measured) "−" else "≈ −", u.pct) } ?: "") +
+                        socRange(t)
+                })
+                if (t.has("temp_c")) addView(TextView(context).apply {
+                    textSize = 14f; alpha = 0.8f
+                    text = Weather.short(t.getDouble("temp_c"), t.optDouble("viento_frente_kmh").takeIf { !it.isNaN() }) +
+                        (if (t.has("viento_frente_kmh")) " (promedio)" else "")
+                })
+                val a = Places.latLon(t, "ini_lat", "ini_lon"); val b = Places.latLon(t, "fin_lat", "fin_lon")
+                if (a != null && b != null) addView(TextView(context).apply {
+                    textSize = 15f; setTextColor(android.graphics.Color.rgb(90, 160, 255)); setPadding(0, 6, 0, 0)
+                    text = "🗺 Ver recorrido en Maps"
+                    setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Places.routeUrl(a.first, a.second, b.first, b.second)))) }
+                })
+                setOnClickListener {
+                    startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java)
+                        .putExtra(TripSummaryActivity.EXTRA_ID, t.optLong("id")))
+                }
+            })
+        }
+        list.addView(Button(this).apply {
+            text = "Borrar historial"; isAllCaps = false
+            setOnClickListener {
+                AlertDialog.Builder(this@HistoryActivity).setMessage("¿Borrar todos los viajes guardados?")
+                    .setPositiveButton("Borrar") { _, _ -> Store(this@HistoryActivity).clear(); render() }
+                    .setNegativeButton("Cancelar", null).show()
+            }
+        })
+        list.addView(TextView(this).apply {
+            textSize = 12f; alpha = 0.7f
+            text = "\n≈ = estimado con los km y el consumo aprendido. Sin ≈ = medido con el % de salida y de llegada."
+        })
+    }
+}

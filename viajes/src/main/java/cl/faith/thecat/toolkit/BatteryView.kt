@@ -1,0 +1,154 @@
+package cl.faith.thecat.toolkit
+
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.view.View
+
+/**
+ * Pila de la pantalla principal: se llena según el % del auto (rojo ≤ 20, amarillo ≤ 40, verde), con el número
+ * al centro, un rayo si está cargando y una raya en la meta de "Detener al X %". Sin % conocido: vacía con "?".
+ * [blink]: el 100 % es solo estimado (aún no se valida con los 2 encendidos del cargador): relleno y número parpadean.
+ */
+class BatteryView(context: Context) : View(context) {
+    var soc: Double? = null; set(v) { field = v; invalidate() }
+    var charging = false; set(v) { field = v; invalidate() }
+    var target = 0; set(v) { field = v; invalidate() }
+    var blink = false; set(v) { field = v; invalidate() }
+    /** Cómo se ve el cargador: Wi-Fi local (manda), nube de Tuya, o ninguna (nube con ✕ roja); null = sin ícono. */
+    enum class Link { WIFI, CLOUD, NONE }
+    var link: Link? = null; set(v) { field = v; invalidate() }
+    /**
+     * Versión chica para el ícono de la notificación (Android la muestra ~80×43 dp y recorta al centro lo que sobra):
+     * proporción 1,8:1, número grande sin sombra ni "≈", rayo y conexión arriba en pequeño.
+     */
+    var compact = false
+    private val slash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; color = Color.rgb(230, 60, 50)
+    }
+
+    private val d = context.resources.displayMetrics.density
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3 * d; color = Color.LTGRAY }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; textAlign = Paint.Align.CENTER; isFakeBoldText = true; setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
+    }
+    private val goal = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 2 * d; color = Color.WHITE; pathEffect = DashPathEffect(floatArrayOf(5 * d, 4 * d), 0f)
+    }
+
+    override fun onMeasure(w: Int, h: Int) {
+        val width = MeasureSpec.getSize(w)
+        setMeasuredDimension(width, (width * 0.24f).toInt().coerceAtMost((100 * d).toInt()))
+    }
+
+    override fun onDraw(c: Canvas) {
+        if (compact) { drawCompact(c); return }
+        val h = height.toFloat(); val w = width.toFloat()
+        val capW = 10 * d
+        val body = RectF(4 * d, 4 * d, w - capW - 6 * d, h - 4 * d)
+        val r = 18 * d
+        // Relleno
+        val v = soc
+        // Parpadeo suave (pulso de 1,2 s) mientras el 100 % sea solo estimación
+        val alpha = if (blink) {
+            if (isAttachedToWindow) postInvalidateDelayed(50)
+            val t = (android.os.SystemClock.uptimeMillis() % 1200) / 1200.0
+            (40 + 215 * (0.5 + 0.5 * kotlin.math.cos(t * 2 * Math.PI))).toInt()
+        } else 255
+        if (v != null) {
+            fill.color = when { v <= 20 -> Color.rgb(230, 80, 70); v <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
+            val inner = RectF(body.left + 6 * d, body.top + 6 * d, body.right - 6 * d, body.bottom - 6 * d)
+            c.save()
+            c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
+            fill.alpha = alpha
+            c.drawRoundRect(inner, r - 6 * d, r - 6 * d, fill)
+            fill.alpha = 255
+            c.restore()
+            if (target in 1..99) {
+                val x = inner.left + inner.width() * target / 100f
+                c.drawLine(x, inner.top - 2 * d, x, inner.bottom + 2 * d, goal)
+            }
+        }
+        // Contorno y polo
+        c.drawRoundRect(body, r, r, outline)
+        fill.color = Color.LTGRAY
+        c.drawRoundRect(RectF(body.right + 2 * d, h * 0.32f, body.right + capW, h * 0.68f), 4 * d, 4 * d, fill)
+        // Número (y rayo si carga)
+        text.textSize = body.height() * 0.42f
+        val label = (if (charging) "⚡ " else "") + (v?.let { "≈ %.0f %%".format(it) } ?: "? %")
+        text.alpha = maxOf(alpha, 90)
+        c.drawText(label, body.centerX(), body.centerY() + text.textSize * 0.35f, text)
+        text.alpha = 255
+        link?.let { lk ->
+            val t = text.textSize
+            val sz = body.height() * 0.26f
+            text.textSize = sz
+            text.textAlign = Paint.Align.LEFT
+            val x = body.left + 12 * d; val base = body.top + 8 * d + sz
+            c.drawText(if (lk == Link.WIFI) "🛜" else "☁️", x, base, text)
+            if (lk == Link.NONE) {
+                // Sin conexión con el cargador: círculo rojo con ✕ blanca en la esquina de la nube
+                val r = sz * 0.36f
+                val cx = x + sz * 0.95f; val cy = base - sz * 0.05f
+                slash.style = Paint.Style.FILL; slash.color = Color.rgb(220, 40, 40)
+                c.drawCircle(cx, cy, r, slash)
+                slash.style = Paint.Style.STROKE; slash.color = Color.WHITE; slash.strokeWidth = r * 0.28f
+                val k = r * 0.45f
+                c.drawLine(cx - k, cy - k, cx + k, cy + k, slash)
+                c.drawLine(cx - k, cy + k, cx + k, cy - k, slash)
+            }
+            text.textAlign = Paint.Align.CENTER
+            text.textSize = t
+        }
+    }
+
+    private fun drawCompact(c: Canvas) {
+        val h = height.toFloat(); val w = width.toFloat()
+        val u = h / 100f   // unidades relativas al alto
+        val capW = 7 * u
+        val body = RectF(3 * u, 3 * u, w - capW - 3 * u, h - 3 * u)
+        val r = 14 * u
+        val v = soc
+        val inner = RectF(body.left + 6 * u, body.top + 6 * u, body.right - 6 * u, body.bottom - 6 * u)
+        if (v != null) {
+            fill.color = when { v <= 20 -> Color.rgb(230, 80, 70); v <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
+            c.save()
+            c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
+            c.drawRoundRect(inner, r - 6 * u, r - 6 * u, fill)
+            c.restore()
+        }
+        val edge = Paint(outline).apply { strokeWidth = 5 * u; color = Color.GRAY }
+        c.drawRoundRect(body, r, r, edge)
+        fill.color = Color.GRAY
+        c.drawRoundRect(RectF(body.right + 1.5f * u, h * 0.33f, body.right + capW, h * 0.67f), 3 * u, 3 * u, fill)
+        // Número grande, oscuro y sin sombra (nítido en tamaño chico)
+        val t = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER; isFakeBoldText = true; textSize = 44 * u
+            color = if (v != null) Color.rgb(25, 25, 25) else Color.GRAY
+        }
+        c.drawText(v?.let { "%.0f%%".format(it) } ?: "?", body.centerX(), body.bottom - 14 * u, t)
+        // Arriba: conexión a la izquierda y rayo a la derecha, en pequeño
+        val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26 * u }
+        val top = body.top + 8 * u + 26 * u
+        link?.let { lk ->
+            val x = inner.left + 2 * u
+            c.drawText(if (lk == Link.WIFI) "🛜" else "☁️", x, top, small)
+            if (lk == Link.NONE) {
+                val rr = 9 * u; val cx = x + 26 * u; val cy = top - 2 * u
+                slash.style = Paint.Style.FILL; slash.color = Color.rgb(220, 40, 40); c.drawCircle(cx, cy, rr, slash)
+                slash.style = Paint.Style.STROKE; slash.color = Color.WHITE; slash.strokeWidth = rr * 0.3f
+                val k = rr * 0.45f
+                c.drawLine(cx - k, cy - k, cx + k, cy + k, slash); c.drawLine(cx - k, cy + k, cx + k, cy - k, slash)
+            }
+        }
+        if (charging) {
+            small.textAlign = Paint.Align.RIGHT
+            c.drawText("⚡", inner.right - 2 * u, top, small)
+        }
+    }
+}
