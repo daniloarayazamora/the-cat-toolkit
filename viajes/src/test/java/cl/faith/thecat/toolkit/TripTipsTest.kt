@@ -33,6 +33,12 @@ class TripTipsTest {
         assertTrue(TripTips.analyze(trip(600, null, { 110.0 }) { 0.0 }).isEmpty())
     }
 
+    /** Más lento que el máximo pero con tirones (tráfico): el gasto extra no es por la velocidad → sin tip. */
+    @Test fun stopAndGoBelowLimitGivesNoExtraTip() {
+        val jerky = TripTips.analyze(trip(400, 120, { t -> if (t % 40 < 20) 50.0 + t % 20 * 4 else 130.0 - t % 20 * 4 }) { 0.0 })
+        assertTrue(jerky.none { it.avgKmh < it.refKmh && it.wh < 0 })
+    }
+
     @Test fun cityIsIgnored() {
         assertTrue(TripTips.analyze(trip(900, 50, { if (it % 60 < 20) 0.0 else 40.0 }) { 0.0 }).isEmpty())
     }

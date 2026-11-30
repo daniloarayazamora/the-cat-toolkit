@@ -205,7 +205,9 @@ const TIPS_POR_DIA = 6;
  * solo, con tope el máximo; plano: el máximo de la calle). Devuelve {html, nota} o null si no hubo tramos.
  */
 function seccionTips(tips, cargas, desde, hasta, tz) {
-  const fs = tips.filter(f => entre(fechaDe(f['Inicio']), desde, hasta) && num(f['Wh']) !== 0)
+  // Solo los que calzan con la velocidad (más lento → ahorro, más rápido → gasto); al revés es por el tráfico
+  const fs = tips.filter(f => entre(fechaDe(f['Inicio']), desde, hasta) && num(f['Wh']) !== 0 &&
+      !(num(f['Vel. media']) < num(f['Vel. referencia']) && num(f['Wh']) < 0) && !(num(f['Vel. media']) > num(f['Vel. referencia']) && num(f['Wh']) > 0))
     .sort((a, b) => fechaDe(a['Inicio']) - fechaDe(b['Inicio']));
   const ahorro = fs.filter(f => num(f['Wh']) > 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
   const extra = -fs.filter(f => num(f['Wh']) < 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;

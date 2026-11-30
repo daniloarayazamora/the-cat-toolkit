@@ -116,6 +116,10 @@ object TripTips {
             actual -= 0.5 * EcoAdvisor.massKg * (v[r.i1] * v[r.i1] - v[r.i0] * v[r.i0])
             val wh = (refE - actual) / 3600
             if (abs(wh) < MIN_WH) continue
+            // El tip es sobre la velocidad elegida: más lento que la referencia debe dar ahorro y más rápido, gasto.
+            // Si sale al revés, la diferencia viene de acelerar y frenar (tráfico), no de la velocidad: no hay tip.
+            val avg = if (secs0(samples, r) > 0) len / secs0(samples, r) * 3.6 else v[r.i0] * 3.6
+            if ((avg < ref && wh < 0) || (avg > ref && wh > 0)) continue
             val s0 = samples.subList(r.i0, r.i1 + 1).firstOrNull { it.lat != null } ?: samples[r.i0]
             val road = samples.subList(r.i0, r.i1 + 1).mapNotNull { it.road }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key
             val secs = (samples[r.i1].ms - samples[r.i0].ms) / 1000.0
@@ -124,6 +128,8 @@ object TripTips {
         }
         return out
     }
+
+    private fun secs0(s: List<Sample>, r: Run) = (s[r.i1].ms - s[r.i0].ms) / 1000.0
 
     /** Joules de batería para pasar de [v0] a [v1] (m/s) en [ds] m con esa pendiente (fracción). */
     fun battery(v0: Double, v1: Double, grade: Double, ds: Double): Double {

@@ -102,13 +102,19 @@ function doPost(e) {
         if (i >= 0) conf.getRange(i + 2, 2).setNumberFormat('@').setValue(v); else { conf.appendRow([k, v]); conf.getRange(conf.getLastRow(), 2).setNumberFormat('@').setValue(v); }
       }
       r = { config: d.config };
-    } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta (reemplaza el del mismo nombre)
+    } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta
+      // Si ya existe uno con ese nombre se le cambia el contenido (mismo archivo: el enlace compartido sigue sirviendo)
       const a = d.archivo;
       const it = DriveApp.getRootFolder().getFoldersByName(a.carpeta);
       const carpeta = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(a.carpeta);
-      const viejos = carpeta.getFilesByName(a.nombre);
-      while (viejos.hasNext()) viejos.next().setTrashed(true);
-      const f = carpeta.createFile(Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre));
+      const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre);
+      let f = a.id ? DriveApp.getFileById(a.id) : (() => { const v = carpeta.getFilesByName(a.nombre); return v.hasNext() ? v.next() : null; })();
+      if (f) {
+        if (f.isTrashed()) f.setTrashed(false);
+        Drive.Files.update({}, f.getId(), blob);
+        if (a.id) { const otros = carpeta.getFilesByName(a.nombre); while (otros.hasNext()) { const o = otros.next(); if (o.getId() !== f.getId()) o.setTrashed(true); } }
+        f = DriveApp.getFileById(f.getId());
+      } else f = carpeta.createFile(blob);
       r = { id: f.getId(), url: f.getUrl(), carpeta: carpeta.getUrl(), bytes: f.getSize() };
     } else if (d.precios || d.historia) {        // historia de bencina equivalente (tools/bencina_historia.py)
       r = cargarHistoriaBencina(d);
