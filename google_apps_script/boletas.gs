@@ -23,8 +23,9 @@ const MESES_CORTOS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 's
 // ------------------------------------------------------------ instalación y entrada
 
 function instalarBoletas() {
-  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'actualizarBoletas').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.getProjectTriggers().filter(t => /^(actualizarBoletas|ingresosDelMes)$/.test(t.getHandlerFunction())).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('actualizarBoletas').timeBased().everyDays(1).atHour(6).create();
+  ScriptApp.newTrigger('ingresosDelMes').timeBased().onMonthDay(1).atHour(7).create();
   const libro = SpreadsheetApp.getActiveSpreadsheet();
   hoja(libro, 'Boletas', COLUMNAS);
   // Consumo de la casa ANTES del auto, por mes de término de la boleta (sale del gráfico de 13 meses de una boleta
@@ -54,6 +55,8 @@ function doGet(e) {
     if (conf) conf.getRange(2, 2).setValue(ScriptApp.getService().getUrl());
   }
   const accion = ok && e.parameter.accion;
+  if (accion === 'instalarIngresos')
+    return ContentService.createTextOutput(JSON.stringify({ disparadores: instalarIngresos() })).setMimeType(ContentService.MimeType.JSON);
   if (accion === 'cartolas') {
     // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
     const out = [], it = carpeta('Cartolas', 'Banco').getFiles();
@@ -97,6 +100,20 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/** Día 1 de cada mes: relee todas las cartolas de Drive (revisión completa de la pestaña Ingresos). */
+function ingresosDelMes() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(60000)) return;
+  try { console.log(JSON.stringify(actualizarIngresos())); } finally { lock.releaseLock(); }
+}
+
+/** Instala solo la revisión mensual de ingresos (sin tocar los demás disparadores). */
+function instalarIngresos() {
+  ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'ingresosDelMes').forEach(t => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('ingresosDelMes').timeBased().onMonthDay(1).atHour(7).create();
+  return ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());
+}
+
 /** Busca boletas nuevas (Gmail y carpeta de Chilquinta) y las agrega a la pestaña Boletas. */
 function actualizarBoletas() {
   const lock = LockService.getScriptLock();
@@ -104,7 +121,10 @@ function actualizarBoletas() {
   try {
     const r = actualizarBoletasSinLock();
     // Con las boletas al día, los ingresos de las cartolas (Uber, DiDi) → pestaña Ingresos
-    if (!r.pendientes) { try { r.ingresos = actualizarIngresos(); } catch (e) { r.ingresos = { error: String(e) }; } }
+    const props = PropertiesService.getScriptProperties();
+    if (!r.pendientes && props.getProperty('CARTOLA_NUEVA')) {
+      try { r.ingresos = actualizarIngresos(); props.deleteProperty('CARTOLA_NUEVA'); } catch (e) { r.ingresos = { error: String(e) }; }
+    }
     return r;
   } finally { lock.releaseLock(); }
 }
@@ -302,7 +322,10 @@ function cartola(m) {
   if (!pdf) return;
   const dir = carpeta('Cartolas', 'Banco');
   const nombre = `Cartola CuentaRUT ${m.fecha}.pdf`;
-  if (!dir.getFilesByName(nombre).hasNext()) dir.createFile(pdf.copyBlob().setName(nombre));
+  if (!dir.getFilesByName(nombre).hasNext()) {
+    dir.createFile(pdf.copyBlob().setName(nombre));
+    PropertiesService.getScriptProperties().setProperty('CARTOLA_NUEVA', '1');   // leer ingresos al terminar
+  }
 }
 
 /** Si Gmail dice que se excedió la cuota por minuto, espera y reintenta (hasta 3 veces). */
