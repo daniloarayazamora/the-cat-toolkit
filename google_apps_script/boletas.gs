@@ -109,6 +109,14 @@ function doPost(e) {
     } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta
       // Si ya existe uno con ese nombre se le cambia el contenido (mismo archivo: el enlace compartido sigue sirviendo)
       const a = d.archivo;
+      // Con id: se actualiza ese archivo donde esté (y con su nombre nuevo), sin tocar carpetas
+      if (a.id) {
+        Drive.Files.update({ name: a.nombre }, a.id, Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre));
+        const g = DriveApp.getFileById(a.id);
+        if (g.isTrashed()) g.setTrashed(false);
+        r = { id: g.getId(), url: g.getUrl(), nombre: g.getName(), bytes: g.getSize() };
+        return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+      }
       const it = DriveApp.getRootFolder().getFoldersByName(a.carpeta);
       const carpeta = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(a.carpeta);
       const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre);
