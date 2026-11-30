@@ -41,12 +41,15 @@ object DashParser {
     private val hours = Regex("""(\d{1,2})\s*h(?![a-z])""", RegexOption.IGNORE_CASE)
     private val mins = Regex("""(\d{1,3})\s*min""", RegexOption.IGNORE_CASE)
     private val number = Regex("""^\d{1,3}$""")
+    // Tableros con números de segmentos: "6 1%" (el lector separa los dígitos) → "61%"
+    private val spaced = Regex("""(?<![\d.,])(\d{1,2})\s(\d)(?=\s*%)""")
+    fun joinDigits(t: String) = spaced.replace(t) { it.groupValues[1] + it.groupValues[2] }
 
     fun parse(lines: List<TextLine>): DashReading {
         val all = lines.joinToString("\n") { it.text }
 
         // Carga: los "NN%" que no son la etiqueta fija 100%. Un 100% solo cuenta si aparece dos veces.
-        val pcts = lines.flatMap { l -> percent.findAll(l.text).map { it.groupValues[1].toInt() } }.filter { it in 0..100 }
+        val pcts = lines.flatMap { l -> percent.findAll(joinDigits(l.text)).map { it.groupValues[1].toInt() } }.filter { it in 0..100 }
         val soc = pcts.firstOrNull { it != 100 } ?: if (pcts.count { it == 100 } >= 2) 100 else null
 
         // Velocidad: la línea solo-número más alta, y claramente más alta que el texto normal

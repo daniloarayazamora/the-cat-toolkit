@@ -108,7 +108,8 @@ class ReadDashActivity : ComponentActivity() {
         done = true
         status.text = "Guardado: $soc %" + (lastMinutes?.let { " · cargando, faltan $it min" } ?: "")
         boxes.sure = true
-        ArrivalPanel.setReading(applicationContext, soc, lastMinutes, lastRange)
+        if (intent.getBooleanExtra(EXTRA_RESULT, false)) setResult(RESULT_OK, android.content.Intent().putExtra(EXTRA_SOC, soc))
+        else ArrivalPanel.setReading(applicationContext, soc, lastMinutes, lastRange)
         status.postDelayed({ finish() }, 500)
     }
 
@@ -133,10 +134,10 @@ class ReadDashActivity : ComponentActivity() {
                 if (reading.range != null && soc != null) lastRange = reading.range
                 reading.minutesToFull?.let { lastMinutes = it }
                 // Dónde está el % leído: la línea con ese "NN%"
-                val box = reading.soc?.let { v -> all.firstOrNull { l -> Regex("""(?<!\d)$v\s*%""").containsMatchIn(l.text) }?.boundingBox }
+                val box = reading.soc?.let { v -> all.firstOrNull { l -> Regex("""(?<!\d)$v\s*%""").containsMatchIn(DashParser.joinDigits(l.text)) }?.boundingBox }
                 val min = stable.push("min", reading.minutesToFull)
                 // De paso, el odómetro (para ajustar los km del ahorro vs bencina): solo si se leyó igual varias veces
-                stable.push("odo", reading.odometer, bigJump = 0)?.takeIf { reading.odometer == it }?.let { km ->
+                if (!Edition.amigos) stable.push("odo", reading.odometer, bigJump = 0)?.takeIf { reading.odometer == it }?.let { km ->
                     if (km != lastOdo) { lastOdo = km; Odometer.record(this, km) }
                 }
                 val ok = stable.push("soc", soc)
@@ -161,7 +162,13 @@ class ReadDashActivity : ComponentActivity() {
         super.onDestroy()
         exec.shutdown(); recognizer.close()
         // Si no se guardó nada, vuelve el panel de llegada
-        if (!done) ArrivalPanel.resumeAfterCamera()
+        if (!done && !intent.getBooleanExtra(EXTRA_RESULT, false)) ArrivalPanel.resumeAfterCamera()
+    }
+
+    companion object {
+        /** Devolver el % a quien abrió la cámara (setResult) en vez de dejarlo en el panel de llegada. */
+        const val EXTRA_RESULT = "devolver"
+        const val EXTRA_SOC = "soc"
     }
 }
 

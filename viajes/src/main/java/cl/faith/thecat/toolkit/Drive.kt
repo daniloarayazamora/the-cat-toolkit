@@ -115,8 +115,8 @@ object Drive {
 
     fun prefs(c: Context) = c.getSharedPreferences("manejo", Context.MODE_PRIVATE)
     fun voice(c: Context) = prefs(c).getBoolean("voz", true)
-    fun bubbleOn(c: Context) = prefs(c).getBoolean("burbuja", true)
-    fun autoOn(c: Context) = prefs(c).getBoolean("auto", true)
+    fun bubbleOn(c: Context) = prefs(c).getBoolean("burbuja", !Edition.amigos)
+    fun autoOn(c: Context) = !Edition.amigos && prefs(c).getBoolean("auto", true)
     /** Pantalla siempre encendida durante el viaje. */
     fun awakeOn(c: Context) = prefs(c).getBoolean("pantalla", true)
     fun setAwake(c: Context, on: Boolean) {
@@ -141,6 +141,11 @@ object Drive {
     private var carGone = false
     /** % estimado al empezar el viaje (para sugerir el de llegada) y último resumen guardado. */
     private var startSoc: Double? = null
+
+    /** % leído en el tablero al empezar (edición amigos): reemplaza la estimación. */
+    fun setStartSoc(soc: Int) { startSoc = soc.toDouble() }
+    /** Id del último viaje guardado (para anotarle el % de llegada). */
+    val lastTripId: Long? get() = lastTrip?.optLong("id")
     private var startLoc: Location? = null
     private var lastTrip: JSONObject? = null
     private var carSeen = false
@@ -323,7 +328,7 @@ object Drive {
         saveTrip(ended = true)
         // Al bajarte: panel para indicar con cuánto llegó el auto
         // (si ya leíste el % hace poco, por ejemplo antes de bajarte, no se vuelve a preguntar)
-        lastTrip?.takeIf { it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
+        lastTrip?.takeIf { !Edition.amigos && it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
             val s = Arrival.suggest(startSoc, t.optDouble("km"), t.optDouble("wh_km", 130.0), Charger.lastConfirmed(app))
             ArrivalPanel.show(app, s, t.optLong("id"))
         }

@@ -33,6 +33,36 @@ android {
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))
         buildConfigField("String", "CHARGER_ID", localProp("charger.id"))
         ndk { abiFilters += "arm64-v8a" }   // solo el Moto: el lector de texto pesa mucho por arquitectura
+        manifestPlaceholders["appLabel"] = "The Cat Toolkit"
+    }
+
+    // Dos ediciones del mismo código: la completa (tuya) y "amigos" (solo viajes y batería, sin carga ni datos personales)
+    flavorDimensions += "edicion"
+    productFlavors {
+        create("completa") { dimension = "edicion" }
+        create("amigos") {
+            dimension = "edicion"
+            applicationId = "cl.faith.thecat.viajes"
+            versionNameSuffix = "-amigos"
+            manifestPlaceholders["appLabel"] = "Viajes EV"
+            // Nada de local.properties: ni claves, ni casa, ni cargador
+            for (k in listOf("SHARE_KEY", "ABRP_API_KEY", "ABRP_TOKEN", "JACCAM_PASS", "HOME_SEED", "CHARGER_IP", "CHARGER_KEY", "CHARGER_ID"))
+                buildConfigField("String", k, "\"\"")
+            ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a") }   // teléfonos de los amigos
+        }
+    }
+
+    // Firma de la APK para los amigos (archivo fuera del repositorio; las actualizaciones deben ir con la misma)
+    val amigosKs = File(System.getProperty("user.home"), ".config/thecat/amigos.jks")
+    signingConfigs {
+        if (amigosKs.exists()) create("amigos") {
+            storeFile = amigosKs
+            storePassword = localProps.getProperty("amigos.pass") ?: ""
+            keyAlias = "amigos"; keyPassword = localProps.getProperty("amigos.pass") ?: ""
+        }
+    }
+    buildTypes {
+        getByName("release") { signingConfigs.findByName("amigos")?.let { signingConfig = it } }
     }
 
     buildFeatures { buildConfig = true }

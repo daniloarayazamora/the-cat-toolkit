@@ -34,7 +34,7 @@ object CloudSync {
     private const val RECEIPTS_EVERY_MS = 6 * 3600_000L
     private const val KEEP_BACKUPS = 7
     private val exec = Executors.newSingleThreadExecutor()
-    @Volatile private var busy = false
+    @Volatile var busy = false; private set
     @Volatile var status: String? = null; private set
     var listener: (() -> Unit)? = null
 
@@ -83,8 +83,8 @@ object CloudSync {
         // También cada 6 h: así entran las boletas nuevas que el script de Google agrega a la pestaña Boletas
         val needSheet = forceSheet || sig != p.getString("firma", null) || now - lastSheetMs(c) > RECEIPTS_EVERY_MS
         val needBackup = forceBackup || now - lastBackupMs(c) > BACKUP_EVERY_MS
-        val shared = sharedState(c)
-        val needShare = shared.toString() != p.getString("minicat_ultimo", null) &&
+        val shared = if (Edition.amigos) JSONObject() else sharedState(c)
+        val needShare = !Edition.amigos && shared.toString() != p.getString("minicat_ultimo", null) &&
             now - p.getLong("minicat_ms", 0L) >= 60_000L
         if (!needSheet && !needBackup && !needShare) return
         // Después de un error no se insiste más que cada 10 min
@@ -142,7 +142,7 @@ object CloudSync {
         val p = prefs(c)
         p.getString("carpeta", null)?.let { if (exists(token, it)) return it }
         val id = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
-            JSONObject().put("name", "The Cat Toolkit").put("mimeType", "application/vnd.google-apps.folder")).getString("id")
+            JSONObject().put("name", if (Edition.amigos) "Viajes EV" else "The Cat Toolkit").put("mimeType", "application/vnd.google-apps.folder")).getString("id")
         p.edit().putString("carpeta", id).remove("planilla").apply()
         return id
     }
@@ -159,7 +159,7 @@ object CloudSync {
         val p = prefs(c)
         p.getString("planilla", null)?.let { if (exists(token, it)) return it }
         val id = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", token,
-            JSONObject().put("name", "The Cat Toolkit – datos").put("mimeType", "application/vnd.google-apps.spreadsheet")
+            JSONObject().put("name", if (Edition.amigos) "Viajes EV – datos" else "The Cat Toolkit – datos").put("mimeType", "application/vnd.google-apps.spreadsheet")
                 .put("parents", JSONArray().put(folder))).getString("id")
         // Pestañas Viajes y Cargas (la "Hoja 1" de la planilla nueva pasa a ser Viajes) con encabezado fijo
         val first = http("GET", "https://sheets.googleapis.com/v4/spreadsheets/$id?fields=sheets.properties", token)
@@ -168,7 +168,7 @@ object CloudSync {
             .put(JSONObject().put("updateSheetProperties", JSONObject()
                 .put("properties", JSONObject().put("sheetId", first).put("title", TABS[0]).put("gridProperties", JSONObject().put("frozenRowCount", 1)))
                 .put("fields", "title,gridProperties.frozenRowCount")))
-            .put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", TABS[1])
+            .put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", if (Edition.amigos) "Tips" else TABS[1])
                 .put("gridProperties", JSONObject().put("frozenRowCount", 1)))))
         http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests", reqs))
         p.edit().putString("planilla", id).apply()
@@ -190,6 +190,7 @@ object CloudSync {
                     .put("gridProperties", JSONObject().put("frozenRowCount", 1)))))))
             putTab(token, id, "Tips", tipRows(c))
         }.onFailure { Log.w(TAG, "pestaña Tips", it) }
+        if (Edition.amigos) return   // solo Viajes y Tips: nada de cargas, boletas, odómetro ni balance
         Odometer.all(c).takeIf { it.isNotEmpty() }?.let { l ->
             runCatching { putTab(token, id, "Odómetro", listOf(listOf<Any?>("Fecha", "Km")) + l.map { listOf<Any?>(time(it.ms), it.km) }) }
         }

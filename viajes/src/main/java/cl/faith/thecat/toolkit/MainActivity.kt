@@ -25,6 +25,8 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Config.init(this)
+        // Edición amigos: otra pantalla principal (solo viajes)
+        if (Edition.amigos) { startActivity(Intent(this, AmigosActivity::class.java)); finish(); return }
         // Primera vez (y la app no vino configurada): asistente
         if (!Config.wizardDone(this)) { startActivity(Intent(this, WizardActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
@@ -279,6 +281,8 @@ class MainActivity : Activity() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         // Al encender el teléfono y al actualizar la app (si no, queda detenida tras instalar una versión nueva)
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) ReceiverService.start(context)
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
+            if (!Edition.amigos) ReceiverService.start(context)   // en amigos el servicio solo vive durante un viaje
+        }
     }
 }

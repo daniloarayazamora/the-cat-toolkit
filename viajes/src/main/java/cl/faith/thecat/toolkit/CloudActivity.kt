@@ -90,7 +90,7 @@ class CloudActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 15f; setPadding(0, 16, 0, 16)
             text = if (!CloudSync.connected(this@CloudActivity))
-                "Guarda en tu Google Drive una planilla con tus viajes y cargas (se actualiza al terminar cada uno) " +
+                (if (Edition.amigos) "Guarda en tu Google Drive una planilla con tus viajes y sus tips (se actualiza al terminar cada uno) " else "Guarda en tu Google Drive una planilla con tus viajes y cargas (se actualiza al terminar cada uno) ") +
                     "y un respaldo diario de los datos de la app.\n\nLa app solo puede ver los archivos que ella misma crea."
             else buildString {
                 append("Planilla actualizada: ${ago(CloudSync.lastSheetMs(this@CloudActivity))}")

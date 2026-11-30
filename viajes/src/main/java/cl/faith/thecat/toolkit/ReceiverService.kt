@@ -50,6 +50,7 @@ class ReceiverService : Service() {
         }
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenReceiver, f, Context.RECEIVER_NOT_EXPORTED)
         else registerReceiver(screenReceiver, f)
+        if (Edition.amigos) { amigos(); return }
         thread(name = "viajes-server", isDaemon = true) { serve() }
         thread(name = "migrar", isDaemon = true) { runCatching { Migration.run(this) } }
         thread(name = "minicat", isDaemon = true) { listenMiniCat() }
@@ -105,7 +106,7 @@ class ReceiverService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Al volver a llamarlo (por ejemplo tras dar permiso de ubicación) se actualiza el tipo del servicio
         goForeground(serviceNotification())
-        Drive.watchForDriving()
+        if (!Edition.amigos) Drive.watchForDriving()
         return START_STICKY
     }
 
@@ -140,6 +141,7 @@ class ReceiverService : Service() {
             getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
 
     override fun onDestroy() {
+        loop.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(screenReceiver) }
         if (Drive.active) Drive.stop(this)
         runCatching { server?.close() }
@@ -261,7 +263,35 @@ class ReceiverService : Service() {
      * importancia mínima: queda plegada al final, sin ícono en la barra ni sonido.
      */
     /** Única notificación: la fija del servicio muestra la carga (título, detalle, barra de progreso). */
+    // ------------------------------------------------------------ edición amigos
+
+    private val loop = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastActiveMs = System.currentTimeMillis()
+
+    /** Solo viajes: guarda cada viaje, sube la planilla y se apaga solo 15 min después del último viaje. */
+    private fun amigos() {
+        Drive.onTrip = { trip -> Store(this).save(trip); getSystemService(NotificationManager::class.java).notify(ID_SERVICE, serviceNotification()) }
+        Drive.init(this)
+        loop.post(object : Runnable {
+            override fun run() {
+                CloudSync.tick(this@ReceiverService)
+                getSystemService(NotificationManager::class.java).notify(ID_SERVICE, serviceNotification())
+                val now = System.currentTimeMillis()
+                if (Drive.active) lastActiveMs = now
+                if (!Drive.active && now - lastActiveMs > 15 * 60_000L && !CloudSync.busy) { stopSelf(); return }
+                loop.postDelayed(this, 30_000)
+            }
+        })
+    }
+
+    private fun amigosNotification(): Notification = Notification.Builder(this, CH_SERVICE)
+        .setSmallIcon(R.drawable.ic_stat_cat)
+        .setContentTitle(if (Drive.active) "Viaje en curso" else "Viajes EV")
+        .setContentText(if (Drive.active) (Drive.state?.trip ?: "Grabando…") + " · al llegar, escanea el tablero" else "Subiendo los viajes a tu planilla…")
+        .setContentIntent(openApp()).setOngoing(true).setShowWhen(false).build()
+
     private fun serviceNotification(): Notification {
+        if (Edition.amigos) return amigosNotification()
         val sum = ChargeSummary.from(this)
         val text = listOfNotNull(sum.detail.ifEmpty { null }, sum.eta, noDataReason()).joinToString(" · ")
         val b = Notification.Builder(this, CH_SERVICE)

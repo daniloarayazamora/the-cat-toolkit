@@ -32,7 +32,7 @@
 
     <application
         android:networkSecurityConfig="@xml/network_security_config"
-        android:label="The Cat Toolkit"
+        android:label="${appLabel}"
         android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
@@ -41,6 +41,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity android:name=".AmigosActivity" android:exported="false" android:label="${appLabel}" />
         <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" />
         <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" />
         <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" />
