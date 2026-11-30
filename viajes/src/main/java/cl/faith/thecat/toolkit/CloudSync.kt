@@ -398,7 +398,7 @@ object CloudSync {
             val route = Places.latLon(t, "ini_lat", "ini_lon")?.let { a -> Places.latLon(t, "fin_lat", "fin_lon")?.let { b -> Places.routeUrl(a.first, a.second, b.first, b.second) } }
             listOf(time(t.optLong("inicio", t.optLong("id"))), time(t.optLong("fin")), num(t, "minutos"), km,
                 num(t, "soc_salida") ?: num(t, "carga_inicial"), num(t, "soc_llegada") ?: num(t, "carga_final"),
-                use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else "estimado" },
+                use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else if (it.partial) "parcial" else "estimado" },
                 use?.takeIf { km > 0 }?.let { Math.round(it.kwh * 1000 / km) }, num(t, "temp_c"), num(t, "viento_kmh"),
                 num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"), num(t, "litros_morning"))
         }

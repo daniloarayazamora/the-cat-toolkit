@@ -9,7 +9,8 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /** Consumo de un viaje: kWh y % de batería, y si es medido (con % de salida y llegada) o estimado (km × Wh/km). */
-data class TripUse(val kwh: Double, val pct: Double, val measured: Boolean)
+/** [partial]: % de llegada leído pero el de salida estimado (no se usa para aprender el consumo). */
+data class TripUse(val kwh: Double, val pct: Double, val measured: Boolean, val partial: Boolean = false)
 
 object TripUseCalc {
     /** Lógica pura (probada). */
@@ -22,12 +23,26 @@ object TripUseCalc {
         }
         if (t.has("soc_salida") && !t.isNull("soc_salida") && t.has("soc_llegada") && !t.isNull("soc_llegada")) {
             val pct = t.getDouble("soc_salida") - t.getDouble("soc_llegada")
-            if (pct >= 0) return TripUse(pct / 100 * battery, pct, true)
+            // Salida estimada (sin lectura ni cargador que la respalde): "parcial", no medido
+            val partial = t.optString("soc_salida_fuente") == "estimado"
+            if (pct >= 0) return TripUse(pct / 100 * battery, pct, !partial, partial)
         }
         val km = t.optDouble("km", 0.0)
         if (km <= 0) return null
         val kwh = km * t.optDouble("wh_km", Store.WH_PER_KM) / 1000
         return TripUse(kwh, kwh / battery * 100, false)
+    }
+
+    /** Viajes que sirven para aprender el consumo: medidos de punta a punta y con al menos [MIN_LEARN_PCT] % usado. */
+    const val MIN_LEARN_PCT = 5.0
+
+    /** Consumo aprendido (Wh/km) con los últimos 40 viajes medidos de ≥ 5 % y ≥ 1 km; null si hay menos de 20 km. */
+    fun learnedWhPerKm(trips: List<JSONObject>): Double? {
+        val ok = trips.filter { it.optBoolean("terminado") }.sortedByDescending { it.optLong("inicio") }
+            .mapNotNull { t -> of(t)?.takeIf { it.measured && it.pct >= MIN_LEARN_PCT && t.optDouble("km", 0.0) >= 1 }?.let { it.kwh to t.optDouble("km") } }
+            .take(40)
+        val km = ok.sumOf { it.second }
+        return if (km >= 20) ok.sumOf { it.first } * 1000 / km else null
     }
 }
 

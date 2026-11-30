@@ -138,6 +138,15 @@ object Charger {
         Events.add("Mini Cat detuvo la carga (no se valida el llenado)")
     }
 
+    /**
+     * De dónde sale el % estimado de ahora: "lectura + cargador" si parte de una lectura real (cámara, a mano, Mini Cat)
+     * más lo que midió el cargador; "estimado" si parte de una estimación (p. ej. el gasto calculado de un viaje).
+     */
+    fun estimateSource(c: Context): String {
+        val p = prefs(c)
+        return if (p.getInt("arrival_soc", -1) >= 0 && !p.getBoolean("arrival_est", false)) "lectura + cargador" else "estimado"
+    }
+
     /** Mini Cat indicó con cuánto % llegó el auto (lo enchufó otra persona): vale como lectura de llegada. */
     fun onMiniCatSoc(c: Context, soc: Int) = exec.execute {
         setArrival(c.applicationContext, soc, 0L)

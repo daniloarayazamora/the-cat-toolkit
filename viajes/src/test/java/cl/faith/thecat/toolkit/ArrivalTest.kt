@@ -66,6 +66,20 @@ class StatsTest {
         val u = TripUseCalc.of(org.json.JSONObject().put("km", 31.4).put("wh_km", 100).put("soc_salida", org.json.JSONObject.NULL))!!
         assertEquals(3.14, u.kwh, 1e-9); assertEquals(10.0, u.pct, 1e-9); assertEquals(false, u.measured)
     }
+    /** Salida estimada (sin lectura ni cargador): "parcial", no medido. Con lectura o lectura + cargador: medido. */
+    @Test fun salidaEstimadaEsParcial() {
+        fun t(f: String) = TripUseCalc.of(org.json.JSONObject().put("km", 20.0).put("soc_salida", 80).put("soc_llegada", 70).put("soc_salida_fuente", f))!!
+        assertEquals(false, t("estimado").measured); assertEquals(true, t("estimado").partial)
+        assertEquals(true, t("lectura").measured); assertEquals(true, t("lectura + cargador").measured)
+    }
+    /** Consumo aprendido: solo viajes medidos de punta a punta y de ≥ 5 %. */
+    @Test fun consumoAprendidoSoloConViajesLargosMedidos() {
+        fun v(id: Long, km: Double, a: Int, b: Int, f: String) = org.json.JSONObject().put("terminado", true).put("inicio", id)
+            .put("km", km).put("soc_salida", a).put("soc_llegada", b).put("soc_salida_fuente", f)
+        val trips = listOf(v(1, 30.0, 80, 66, "lectura"), v(2, 3.0, 66, 64, "lectura"), v(3, 40.0, 90, 60, "estimado"))
+        // Solo cuenta el primero: 14 % de 31,4 kWh en 30 km = 146,5 Wh/km
+        assertEquals(146.5, TripUseCalc.learnedWhPerKm(trips)!!, 0.1)
+    }
     @Test fun registroDeCargaCalculaPorcentajeInicial() {
         val r = ChargeLog.record(1L, 1L, 2L, "casa", 16.456, 47.2, 95.4, false)
         assertEquals(16.46, r.getDouble("kwh"), 1e-9); assertEquals(95, r.getInt("pct_fin")); assertEquals(48, r.getInt("pct_inicio"))

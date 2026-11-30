@@ -143,7 +143,9 @@ object Drive {
     private var startSoc: Double? = null
 
     /** % leído en el tablero al empezar (edición amigos): reemplaza la estimación. */
-    fun setStartSoc(soc: Int) { startSoc = soc.toDouble() }
+    fun setStartSoc(soc: Int) { startSoc = soc.toDouble(); startSource = "lectura" }
+    /** De dónde salió el % de salida: "lectura", "carga fuera", "lectura + cargador" o "estimado". */
+    private var startSource = "estimado"
     /** Id del último viaje guardado (para anotarle el % de llegada). */
     val lastTripId: Long? get() = lastTrip?.optLong("id")
     private var startLoc: Location? = null
@@ -310,7 +312,11 @@ object Drive {
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
         wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live()
-        startSoc = Charger.endExternal(app) ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
+        val ext = Charger.endExternal(app)
+        startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
+        startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
+        // Sugerencia (no obligatoria): leer el % del tablero al salir; si no, queda la estimación
+        if (!Edition.amigos) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
         lastMovingMs = SystemClock.elapsedRealtime()
         leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
         val dir = app.getExternalFilesDir(null) ?: app.filesDir
@@ -534,6 +540,8 @@ object Drive {
             while (e.speech.isNotEmpty()) speak(e.speech.removeFirst())
             if (e.calibrationDirty) { e.calibrationDirty = false; saveCalibration() }
             if ((s.speedKmh ?: 0) >= 3) lastMovingMs = now
+            // El panel "¿Con cuánto sales?" se cierra solo al empezar a andar (queda la estimación)
+            if ((s.speedKmh ?: 0) >= 15 && ArrivalPanel.departure) ArrivalPanel.hide()
             if ((s.speedKmh ?: 0) < SpeedHints.SLOW_KMH) lastSlowMs = now
             val head = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) } ?: 0.0
             hints = runCatching {
@@ -663,8 +671,9 @@ object Drive {
         val e = engine ?: return
         if (e.trip.km() < 0.3) return
         lastSaved = System.currentTimeMillis()
-        runCatching { e.tripJson(lastSaved, ended, LearnedConsumption(prefs(app)).whPerKm())
+        runCatching { e.tripJson(lastSaved, ended, TripUseCalc.learnedWhPerKm(Store(app).all()) ?: LearnedConsumption(prefs(app)).whPerKm())
             .put("soc_salida", startSoc?.let { Math.round(it).toInt() } ?: JSONObject.NULL)
+            .put("soc_salida_fuente", startSource)
             .put("litros_morning", Math.round(morning.liters * 100) / 100.0)
             .put("tips", runCatching { TripTips.toJson(tipTracker.tips()) }.getOrDefault(org.json.JSONArray()))
             .put("peajes", Tolls.toJson(tolls.charges))

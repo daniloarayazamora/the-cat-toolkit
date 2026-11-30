@@ -32,6 +32,9 @@ object ArrivalPanel {
     private var number: TextView? = null
     private var value = 50
     private var tripId = 0L
+    /** Modo salida: "¿Con cuánto sales?" (sugerencia al empezar el viaje); al confirmar es el % de salida. */
+    @Volatile var departure = false; private set
+    private var title: TextView? = null
     private lateinit var app: Context
     private val close = Runnable { hide() }
 
@@ -56,9 +59,23 @@ object ArrivalPanel {
         render(); bumpTimeout()
     } }
 
+    /** Al empezar un viaje: sugiere leer el % de salida (opcional). [estimated] = la estimación que queda si no. */
+    fun showDeparture(c: Context, estimated: Int) { main.post {
+        app = c.applicationContext
+        if (!Settings.canDrawOverlays(app) || view != null) return@post
+        departure = true
+        value = estimated.coerceIn(0, 100)
+        minutesToFull = null; range = null; fromCamera = false
+        build()
+        render()
+        bumpTimeout()
+    } }
+
     fun show(c: Context, suggested: Int, tripId: Long) { main.post {
         app = c.applicationContext
         if (!Settings.canDrawOverlays(app)) return@post
+        departure = false
+        title?.text = "¿Con cuánto llegó el auto?"
         this.tripId = tripId
         value = suggested.coerceIn(0, 100)
         minutesToFull = null; range = null; fromCamera = false
@@ -85,6 +102,12 @@ object ArrivalPanel {
 
     /** Guarda el % del panel: lectura cargando (con minutos) o % de llegada. */
     private fun commit(c: Context) {
+        if (departure) {
+            Drive.setStartSoc(value)
+            Events.add("% de salida leído: $value %")
+            Toast.makeText(c, "Salida: $value %", Toast.LENGTH_SHORT).show()
+            hide(); return
+        }
         val m = minutesToFull
         // Cargando: el tablero dio el tiempo, o es otra lectura de una carga fuera que ya está en curso
         val charging = m != null || (fromCamera && Charger.external(c)?.showing(System.currentTimeMillis()) == true)
@@ -98,7 +121,7 @@ object ArrivalPanel {
     fun hide() { main.post {
         main.removeCallbacks(close); paused = false
         view?.let { v -> runCatching { app.getSystemService(WindowManager::class.java).removeView(v) } }
-        view = null; number = null; info = null
+        view = null; number = null; info = null; title = null; departure = false
     } }
 
     private fun bumpTimeout() { main.removeCallbacks(close); main.postDelayed(close, TIMEOUT_MS) }
@@ -120,8 +143,10 @@ object ArrivalPanel {
             text = t; textSize = size; isAllCaps = false; setOnClickListener { bumpTimeout(); onClick() }
         }
         val title = TextView(c).apply {
-            text = "¿Con cuánto llegó el auto?"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            text = if (departure) "¿Con cuánto sales? (opcional)" else "¿Con cuánto llegó el auto?"
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
         }
+        this.title = title
         val num = TextView(c).apply {
             textSize = 52f; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER; includeFontPadding = false
         }
