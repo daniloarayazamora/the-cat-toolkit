@@ -179,6 +179,8 @@ object Mini {
             return
         }
         failures = 0; error = null; lostNotified = false
+        // Se ve el cargador = está en la casa: si recién terminó un viaje, se manda al Moto
+        runCatching { Trips.onChargerSeen(c, st.atMs); Trips.resend(c) }
         val prev = last
         estimator.onStatus(st)
         last = st
@@ -264,6 +266,15 @@ object Mini {
     }
 
     /** Un mensaje por UDP a toda la red de la casa, dos veces (el router no deja pasar broadcasts). */
+    fun broadcastToMoto(c: Context, text: String) = broadcast(c, text)
+
+    /** Registro corto para la pantalla (los últimos avisos de Mini Cat). */
+    fun log(c: Context, msg: String) {
+        val p = prefs(c)
+        val t = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date())
+        p.edit().putString("registro", ("$t  $msg\n" + p.getString("registro", "")!!).lines().take(20).joinToString("\n")).apply()
+    }
+
     private fun broadcast(c: Context, text: String) = Thread {
         runCatching {
             val base = localAddress(c) ?: return@Thread

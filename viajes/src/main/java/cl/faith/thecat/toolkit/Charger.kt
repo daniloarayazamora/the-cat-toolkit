@@ -153,6 +153,42 @@ object Charger {
         }
     }
 
+    /**
+     * Un viaje en el auto que registró Mini Cat en otro teléfono (GPS; aproximado). Se guarda como viaje estimado
+     * (origen "minicat") y, si nadie leyó el tablero después, baja el % estimado con el consumo aprendido.
+     * No se cuenta dos veces: si el Moto (u otro teléfono) ya tiene un viaje que se solapa, se descarta.
+     */
+    fun onMiniCatTrip(c: Context, ini: Long, fin: Long, km: Double) = exec.execute {
+        val store = Store(c)
+        val trips = store.all()
+        if (trips.any { it.optLong("id") == ini }) return@execute
+        val overlap = trips.any { t ->
+            val a = t.optLong("inicio", t.optLong("id")); val b = t.optLong("fin", a)
+            minOf(b, fin) - maxOf(a, ini) > 0.5 * (fin - ini)
+        }
+        if (overlap) { Events.add("Mini Cat: viaje de %.1f km ya registrado (se descarta)".format(km)); return@execute }
+        val p = prefs(c)
+        val wh = TripUseCalc.learnedWhPerKm(trips) ?: 130.0
+        // Con cuánto salió: lo estimado ahora menos lo cargado desde que empezó el viaje (si está cargando)
+        val sess = if (homeCharging()) p.getFloat("sess_kwh", 0f).toDouble() else 0.0
+        val salida = estimatedSoc?.let { (it - sess * efficiency(c) / BATTERY_KWH * 100).coerceIn(0.0, 100.0) }
+        val trip = JSONObject().put("id", ini).put("inicio", ini).put("fin", fin).put("terminado", true)
+            .put("km", Math.round(km * 10) / 10.0).put("minutos", ((fin - ini) / 60_000).toInt()).put("wh_km", Math.round(wh))
+            .put("soc_salida", salida?.let { Math.round(it).toInt() } ?: JSONObject.NULL).put("soc_salida_fuente", "estimado")
+            .put("origen", "minicat")
+        store.save(trip)
+        // Si alguien leyó el tablero después de llegar, esa lectura manda: solo se guarda el viaje
+        val readAfter = !p.getBoolean("arrival_est", false) && p.getLong("arrival_ms", 0L) > fin
+        val before = estimatedSoc
+        if (!readAfter && salida != null) {
+            onTrip(c, trip)
+            last?.takeIf { it.fresh() }?.let { updateEstimate(c, it) }
+        }
+        Events.add("Mini Cat: viaje de %.1f km".format(km) + (if (readAfter) " (ya había lectura del tablero)" else
+            before?.let { " ⇒ auto ≈ %.0f %% (antes %.0f %%)".format(estimatedSoc ?: it, it) } ?: ""))
+        notifyListeners()
+    }
+
     /** Mini Cat indicó con cuánto % llegó el auto (lo enchufó otra persona): vale como lectura de llegada. */
     fun onMiniCatSoc(c: Context, soc: Int) = exec.execute {
         setArrival(c.applicationContext, soc, 0L)

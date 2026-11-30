@@ -36,6 +36,32 @@ class MainActivity : Activity() {
             insets
         }
         setContentView(scroll)
+        if (intent?.getBooleanExtra(EXTRA_ASK_SOC, false) == true) scroll.post { socDialog() }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_ASK_SOC, false)) list.post { socDialog() }
+    }
+
+    /** Viajes en el auto: pide los permisos de a uno (Android obliga a pedir "todo el tiempo" aparte). */
+    private fun tripsToggle(on: Boolean) {
+        if (!on) { Trips.setEnabled(this, false); render(); return }
+        val missing = Trips.permissions().filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        when {
+            missing.isNotEmpty() -> requestPermissions(missing.toTypedArray(), REQ_TRIPS)
+            !Trips.hasPermissions(this) -> AlertDialog.Builder(this).setTitle("Ubicación todo el tiempo")
+                .setMessage("Para medir los km del viaje con la pantalla apagada, en la siguiente pantalla elige " +
+                    "\"Permitir todo el tiempo\". Mini Cat solo usa el GPS mientras vas en un vehículo.")
+                .setPositiveButton("Continuar") { _, _ -> requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_TRIPS) }
+                .setNegativeButton("Cancelar", null).show()
+            else -> { Trips.setEnabled(this, true); MiniService.start(this); render() }
+        }
+    }
+
+    override fun onRequestPermissionsResult(rc: Int, p: Array<String>, r: IntArray) {
+        super.onRequestPermissionsResult(rc, p, r)
+        if (rc == REQ_TRIPS && r.isNotEmpty() && r.all { it == android.content.pm.PackageManager.PERMISSION_GRANTED }) tripsToggle(true)
     }
 
     override fun onResume() {
@@ -106,6 +132,21 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(resources.displayMetrics.widthPixels / 3, (56 * d).toInt()).apply {
             gravity = Gravity.CENTER_HORIZONTAL; topMargin = (8 * d).toInt(); bottomMargin = (16 * d).toInt()
         })
+
+        // Viajes en el auto: para estimar con cuánto llega aunque nadie lea el tablero
+        val tripsOn = Trips.enabled(this) && Trips.hasPermissions(this)
+        list.addView(Button(this).apply {
+            isAllCaps = false; textSize = 14f
+            text = if (tripsOn) "🚗 Registrando mis viajes en el auto (tocar para apagar)" else "🚗 Registrar mis viajes en el auto"
+            setOnClickListener { tripsToggle(!tripsOn) }
+        })
+        if (tripsOn) Trips.lastTrips(this).takeIf { it.isNotEmpty() }?.let { ts ->
+            list.addView(TextView(this).apply {
+                textSize = 12f; setTextColor(android.graphics.Color.GRAY)
+                val f = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US)
+                text = "Últimos viajes: " + ts.joinToString(" · ") { f.format(java.util.Date(it.startMs)) + " " + "%.1f km".fmt(it.km) }
+            })
+        }
 
         // El % del auto lo puede indicar quien lo enchufa (se le manda al Moto)
         list.addView(Button(this).apply {
@@ -195,5 +236,10 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Cancelar", null)
             .show()
+    }
+
+    companion object {
+        const val EXTRA_ASK_SOC = "pedir_soc"
+        private const val REQ_TRIPS = 31
     }
 }

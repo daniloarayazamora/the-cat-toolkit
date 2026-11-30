@@ -29,14 +29,18 @@ class MiniService : Service() {
             setSound(null, null); enableVibration(false)
         })
         nm.createNotificationChannel(NotificationChannel(CH_EVENTS, "Avisos de la carga", NotificationManager.IMPORTANCE_HIGH))
-        val n = stateNotification()
-        if (Build.VERSION.SDK_INT >= 34) startForeground(ID_STATE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        else startForeground(ID_STATE, n)
+        goForeground()
         Mini.onEvent = { title, text ->
-            nm.notify(ID_EVENT + (System.currentTimeMillis() % 1000).toInt(), Notification.Builder(this, CH_EVENTS)
+            val b = Notification.Builder(this, CH_EVENTS)
                 .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle(title).setContentText(text)
                 .setStyle(Notification.BigTextStyle().bigText(text))
-                .setContentIntent(openApp()).setAutoCancel(true).build())
+                .setContentIntent(openApp()).setAutoCancel(true)
+            // Al empezar una carga: pedir el % del tablero (opcional; si no, queda la estimación)
+            if (title == "Empezó la carga") b.addAction(Notification.Action.Builder(null, "✎ ¿Cuánto marca el tablero?",
+                PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_ASK_SOC, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            nm.notify(ID_EVENT + (System.currentTimeMillis() % 1000).toInt(), b.build())
         }
         Mini.serviceListener = {
             val now = System.currentTimeMillis()
@@ -45,7 +49,22 @@ class MiniService : Service() {
         Mini.start(this)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    // Al volver a llamarlo (p. ej. al activar los viajes) se vuelve a declarar el tipo del servicio
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int { goForeground(); return START_STICKY }
+
+    /**
+     * Con los viajes activados (y permiso de ubicación) el servicio también es de "ubicación": así el GPS sigue
+     * funcionando con la pantalla apagada mientras va en el auto.
+     */
+    private fun goForeground() {
+        val n = stateNotification()
+        val loc = Trips.enabled(this) && Trips.hasPermissions(this)
+        if (Build.VERSION.SDK_INT >= 34) runCatching {
+            startForeground(ID_STATE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE or (if (loc) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0))
+        }.onFailure { startForeground(ID_STATE, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
+        else startForeground(ID_STATE, n)
+        Trips.watch(this)
+    }
 
     private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

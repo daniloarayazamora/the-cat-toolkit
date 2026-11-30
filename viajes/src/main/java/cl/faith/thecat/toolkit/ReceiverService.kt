@@ -120,6 +120,14 @@ class ReceiverService : Service() {
                     val pkt = java.net.DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
                     val msg = String(pkt.data, 0, pkt.length).trim()
+                    // "minicat-viaje <inicio> <fin> <km> <firma>": un viaje en el auto que registró un teléfono con Mini Cat
+                    if (msg.startsWith("minicat-viaje ")) {
+                        val p = msg.split(" ")
+                        val ini = p.getOrNull(1)?.toLongOrNull(); val fin = p.getOrNull(2)?.toLongOrNull(); val km = p.getOrNull(3)?.toDoubleOrNull()
+                        if (ini != null && fin != null && km != null && p.getOrNull(4) == ShareCrypto.sign("minicat-viaje ${p[1]} ${p[2]} ${p[3]}"))
+                            Charger.onMiniCatTrip(this, ini, fin, km)
+                        continue
+                    }
                     // "minicat-soc <%> <hora> <firma>": el % que indicó quien enchufó el auto
                     if (msg.startsWith("minicat-soc ")) {
                         val p = msg.split(" ")
