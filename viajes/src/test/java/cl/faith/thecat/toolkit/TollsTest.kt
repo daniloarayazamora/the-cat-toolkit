@@ -23,6 +23,16 @@ class TollsTest {
         assertEquals("Troncal Quillota", c[0].plaza.name); assertEquals(5350, c[0].pesos); assertTrue(c[0].towardAndes)
     }
 
+    /** En vivo: el cobro sale apenas se aleja de la caseta, igual que el cálculo con el viaje completo. */
+    @Test fun liveMatchesBatch() {
+        val pts = line(ms("2026-03-10T10:00:00"), -32.97 to -71.3100, -32.89994 to -71.2666, 400)
+        val live = Tolls.Live()
+        val firstAt = pts.indexOfFirst { live.feed(it) != null }
+        assertTrue("avisó en el punto " + firstAt, firstAt in 200..260)   // pasa la caseta a los ~200 s
+        assertEquals(Tolls.detect(pts).map { it.plaza.name to it.pesos }, live.charges.map { it.plaza.name to it.pesos })
+        assertTrue(live.charges[0].towardAndes)
+    }
+
     @Test fun farFromPlazaNoCharge() {
         assertTrue(Tolls.detect(line(ms("2026-03-10T10:00:00"), -33.02 to -71.55, -33.05 to -71.60, 300)).isEmpty())
     }

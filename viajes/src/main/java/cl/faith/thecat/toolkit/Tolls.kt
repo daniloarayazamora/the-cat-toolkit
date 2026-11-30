@@ -124,6 +124,39 @@ object Tolls {
         return out.sortedBy { it.ms }
     }
 
+    /**
+     * En vivo, durante el viaje: cada segundo recibe la posición y avisa apenas se pasa por una plaza (al alejarse
+     * después de haber estado a menos de [NEAR_M]). El sentido sale de dónde estaba 2 min antes y dónde está ahora.
+     */
+    class Live {
+        private val recent = ArrayDeque<TripTips.Sample>()              // últimos ~5 min, para el sentido
+        private val best = HashMap<String, TripTips.Sample>()           // punto más cercano de la pasada en curso
+        private val last = HashMap<String, Long>()
+        val charges = ArrayList<Charge>()
+
+        /** Devuelve el cobro si con esta posición se terminó de pasar por una plaza. */
+        fun feed(s: TripTips.Sample): Charge? {
+            val la = s.lat ?: return null; val lo = s.lon ?: return null
+            recent.addLast(s)
+            while (recent.isNotEmpty() && s.ms - recent.first().ms > 5 * 60_000) recent.removeFirst()
+            var out: Charge? = null
+            for (p in PLAZAS) {
+                val d = meters(la, lo, p.lat, p.lon)
+                val b = best[p.name]
+                if (d <= NEAR_M && (last[p.name] == null || s.ms - last[p.name]!! > 20 * 60_000L)) {
+                    if (b == null || d < meters(b.lat!!, b.lon!!, p.lat, p.lon)) best[p.name] = s
+                } else if (b != null && d > NEAR_M * 3) {
+                    best.remove(p.name); last[p.name] = b.ms
+                    val before = recent.lastOrNull { it.ms <= b.ms - 120_000 } ?: recent.first()
+                    val toward = fromVina(la, lo) > fromVina(before.lat!!, before.lon!!)
+                    val (pesos, kind) = fare(p.name, LocalDateTime.ofInstant(Instant.ofEpochMilli(b.ms), ZONE), toward)
+                    out = Charge(b.ms, p, pesos, kind, toward).also { charges += it }
+                }
+            }
+            return out
+        }
+    }
+
     fun toJson(c: List<Charge>) = JSONArray(c.map {
         JSONObject().put("hora", it.ms).put("plaza", it.plaza.name).put("concesion", it.plaza.operator)
             .put("pago", it.plaza.payment).put("pesos", it.pesos).put("tarifa", it.kind)
