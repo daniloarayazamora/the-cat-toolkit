@@ -131,7 +131,8 @@ object CloudSync {
     private fun signature(c: Context): String {
         val trips = Store(c).all().filter { it.optBoolean("terminado") }
         val charges = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }
-        return (trips + charges).joinToString("|") { it.toString().hashCode().toString() }.hashCode().toString() + "/${trips.size}/${charges.size}"
+        return (trips + charges).joinToString("|") { it.toString().hashCode().toString() }.hashCode().toString() + "/${trips.size}/${charges.size}" +
+            "/odo${Odometer.all(c).lastOrNull()?.km}"
     }
 
     // ------------------------------------------------------------ Drive
@@ -179,6 +180,10 @@ object CloudSync {
         // Separador de argumentos de las fórmulas según el idioma de la planilla (inglés "," y español ";")
         linkSep = if (props.optJSONObject("properties")?.optString("locale", "")?.startsWith("en") == true) "," else ";"
         putTab(token, id, TABS[0], tripRows(c))
+        // Lecturas del odómetro (la pestaña la crea el script; si aún no existe, se intenta la próxima vez)
+        Odometer.all(c).takeIf { it.isNotEmpty() }?.let { l ->
+            runCatching { putTab(token, id, "Odómetro", listOf(listOf<Any?>("Fecha", "Km")) + l.map { listOf<Any?>(time(it.ms), it.km) }) }
+        }
         val receipts = runCatching { Receipts.parse(readTab(token, id, "Boletas")) }.getOrDefault(emptyList())
         // Desde cuándo hay cargador en casa (Config: carga_casa_desde = AAAA-MM-DD)
         val homeSince = runCatching {

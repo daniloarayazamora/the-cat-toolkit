@@ -124,6 +124,7 @@ function ingresosDelMes() {
 
 /** Instala solo la revisión mensual de ingresos (sin tocar los demás disparadores). */
 function instalarIngresos() {
+  hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Odómetro', ['Fecha', 'Km']);
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'ingresosDelMes').forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('ingresosDelMes').timeBased().onMonthDay(1).atHour(7).create();
   return ScriptApp.getProjectTriggers().map(t => t.getHandlerFunction());

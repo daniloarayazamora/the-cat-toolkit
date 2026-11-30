@@ -9,8 +9,8 @@ Arma dos cosas y las sube a la web app del script (google_apps_script/bencina.gs
        - cronología de Google Maps (Rutas.json): cada trayecto en auto con su velocidad media, con la curva
          km/l ↔ velocidad media ajustada a los viajes grabados;
        - el resto (sin cronología ni app): kWh cargados × km por kWh de los meses con cronología, a los km/l medios.
-Odómetro: si se conoce una lectura (auto nuevo: partía en 0), los km estimados (cronología y kWh) se escalan para que el
-total calce con el odómetro: la cronología no registra todos los viajes y hay cargas sin boleta (gratis).
+Odómetro: el script ajusta los km estimados (cronología y kWh) a la última lectura del odómetro (pestaña Odómetro,
+que llena la app con la cámara, o Config odometro_manual); aquí se sube la historia sin ajustar.
 Uso: python3 tools/bencina_historia.py [--odometro AAAA-MM-DD:KM]   (config de la web app en ~/.config/thecat/webapp.json)
 """
 import csv, collections, datetime as dt, glob, json, os, re, sys, urllib.parse, urllib.request
@@ -124,7 +124,10 @@ def main():
         dia[(f.isoformat(), 'kWh')][0] += kwh * km_por_kwh; dia[(f.isoformat(), 'kWh')][1] += kwh * km_por_kwh / kml
 
     # Ajuste al odómetro: todo lo estimado se escala en la misma proporción (no se sabe en qué meses faltan km)
+    # (El script lo hace solo con la última lectura de la pestaña Odómetro o Config odometro_manual; esto es solo
+    #  para mirar el efecto aquí: lo que se sube es la historia SIN ajustar.)
     odo = next((a.split('=', 1)[1] if '=' in a else sys.argv[sys.argv.index(a) + 1] for a in sys.argv if a.startswith('--odometro')), None)
+    crudo = {k: list(v) for k, v in dia.items()}
     if odo:
         f_odo, km_odo = odo.split(':'); km_odo = float(km_odo)
         medido = sum(k for (f, fu), (k, l) in dia.items() if f <= f_odo and fu == 'viajes grabados')
@@ -133,8 +136,8 @@ def main():
         print(f'odómetro {km_odo:.0f} km al {f_odo}: estimado {estimado + medido:.0f} km → los km estimados × {factor:.3f}')
         for (f, fu), v in dia.items():
             if fu != 'viajes grabados': v[0] *= factor; v[1] *= factor
-    historia = [[f, round(k, 1), round(l, 2), fu] for (f, fu), (k, l) in sorted(dia.items())]
-    print(f'km totales: {sum(r[1] for r in historia):.0f}')
+    print(f'km totales: {sum(v[0] for v in dia.values()):.0f}')
+    historia = [[f, round(k, 1), round(l, 2), fu] for (f, fu), (k, l) in sorted(crudo.items())]
     p, region, nacional = precios()
     print(f'cronología {crono_ini}…{crono_fin}: {km_crono:.0f} km, {km_crono / l_crono:.1f} km/l · {km_por_kwh:.2f} km por kWh cargado')
     print(f'viajes grabados desde {primero} · precio hoy región {region} (nacional {nacional})')

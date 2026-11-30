@@ -16,7 +16,8 @@
 const REGION_BENCINA = 'Valparaíso';
 /** Uso real vs ficha de homologación: los autos a bencina gastan típicamente 15–25 % más que su cifra oficial. */
 const FACTOR_USO_REAL = 1.20;
-const COLS_BENCINA = ['Fecha', 'Km', 'Litros ficha', 'Litros uso real', 'Precio', 'Costo', 'Fuente'];
+const COLS_BENCINA = ['Fecha', 'Km', 'Litros ficha', 'Litros uso real', 'Precio', 'Costo', 'Fuente', 'Km sin ajuste', 'Litros sin ajuste'];
+const MEDIDOS = ['app', 'viajes grabados'];      // km medidos por la app; el resto es estimado y se ajusta al odómetro
 
 /** Pestaña Bencina equivalente con el encabezado al día (antes tenía 6 columnas). */
 function hojaBencina(libro) {
@@ -43,24 +44,30 @@ function actualizarBencina() {
   const tabla = leerPrecios(precios);
 
   const eq = hojaBencina(libro);
-  const actuales = eq.getLastRow() > 1 ? eq.getRange(2, 1, eq.getLastRow() - 1, 7).getValues() : [];
-  const historia = actuales.filter(r => r[6] && r[6] !== 'app').map(r => [fechaTexto(r[0]), num(r[1]), num(r[2]), r[6]]);
+  const actuales = eq.getLastRow() > 1 ? eq.getRange(2, 1, eq.getLastRow() - 1, 9).getValues() : [];
+  // Historia sin ajustar (km y litros tal como se estimaron; el ajuste al odómetro se rehace cada vez)
+  const historia = actuales.filter(r => r[6] && r[6] !== 'app')
+    .map(r => [fechaTexto(r[0]), r[7] !== '' ? num(r[7]) : num(r[1]), r[8] !== '' ? num(r[8]) : num(r[2]), r[6]]);
   const app = viajesApp(libro);
-  const filas = historia.concat(app).sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(r => {
+  const crudas = historia.concat(app).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const odo = ajusteOdometro(libro, crudas);
+  const filas = crudas.map(r => {
+    const f = MEDIDOS.includes(r[3]) ? 1 : odo.factor;
+    const km = Math.round(r[1] * f * 10) / 10, ficha = Math.round(r[2] * f * 100) / 100;
     const p = precioEn(tabla, String(r[0]).slice(0, 10));
-    const real = Math.round(r[2] * FACTOR_USO_REAL * 100) / 100;
-    return [r[0], r[1], r[2], real, p, Math.round(real * p), r[3]];
+    const real = Math.round(ficha * FACTOR_USO_REAL * 100) / 100;
+    return [r[0], km, ficha, real, p, Math.round(real * p), r[3], r[1], r[2]];
   });
-  if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 7).clearContent();
+  if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 9).clearContent();
   if (filas.length) {
     eq.getRange(2, 1, filas.length, 1).setNumberFormat('@');
-    eq.getRange(2, 1, filas.length, 7).setValues(filas);
+    eq.getRange(2, 1, filas.length, 9).setValues(filas);
     eq.getRange(2, 2, filas.length, 1).setNumberFormat('0.0');
     eq.getRange(2, 3, filas.length, 2).setNumberFormat('0.00');
     eq.getRange(2, 5, filas.length, 2).setNumberFormat('"$"#,##0');
   }
   const litros = filas.reduce((s, f) => s + f[3], 0), costo = filas.reduce((s, f) => s + f[5], 0);
-  return { precioHoy: precioHoy, filas: filas.length, viajesApp: app.length, litros: Math.round(litros), costo: costo };
+  return { precioHoy: precioHoy, filas: filas.length, viajesApp: app.length, litros: Math.round(litros), costo: costo, odometro: odo };
 }
 
 /** Viajes de la app con "Litros Morning": [fecha "AAAA-MM-DD HH:mm", km, litros, 'app']. */
@@ -113,10 +120,10 @@ function cargarHistoriaBencina(d) {
   }
   if (d.historia) {
     const eq = hojaBencina(libro);
-    if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 7).clearContent();
+    if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 9).clearContent();
     if (d.historia.length) {
       eq.getRange(2, 1, d.historia.length, 1).setNumberFormat('@');
-      eq.getRange(2, 1, d.historia.length, 7).setValues(d.historia.map(r => [r[0], r[1], r[2], '', '', '', r[3]]));
+      eq.getRange(2, 1, d.historia.length, 9).setValues(d.historia.map(r => [r[0], r[1], r[2], '', '', '', r[3], r[1], r[2]]));
     }
   }
   return actualizarBencina();
@@ -124,3 +131,31 @@ function cargarHistoriaBencina(d) {
 
 /** Fecha guardada como texto "AAAA-MM-DD[ HH:mm]" (o Date, si la planilla la convirtió). */
 function fechaTexto(v) { return v instanceof Date ? Utilities.formatDate(v, 'America/Santiago', 'yyyy-MM-dd HH:mm').replace(/ 00:00$/, '') : String(v); }
+
+/**
+ * Ajuste al odómetro: la lectura más reciente (pestaña Odómetro, que llena la app con la cámara, o Config
+ * "odometro_manual" = "AAAA-MM-DD:KM"). El auto partió en 0, así que hasta esa fecha
+ * km medidos + km estimados × factor = odómetro. El factor se aplica a todo lo estimado (no se sabe en qué meses faltan).
+ */
+function ajusteOdometro(libro, crudas) {
+  const lecturas = [];
+  for (const f of filas(libro.getSheetByName('Odómetro'), true)) {
+    const km = num(f['Km']);
+    if (km > 0 && f['Fecha']) lecturas.push([fechaTexto(f['Fecha']).slice(0, 10), km, 'cámara']);
+  }
+  const conf = libro.getSheetByName('Config');
+  if (conf && conf.getLastRow() > 1) conf.getRange(2, 1, conf.getLastRow() - 1, 2).getValues().forEach(([k, v]) => {
+    const m = k === 'odometro_manual' && /(\d{4}-\d{2}-\d{2}):(\d+)/.exec(String(v));
+    if (m) lecturas.push([m[1], parseInt(m[2], 10), 'manual']);
+  });
+  if (!lecturas.length) return { factor: 1 };
+  lecturas.sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]);
+  const [fecha, km, fuente] = lecturas[lecturas.length - 1];
+  const hasta = r => String(r[0]).slice(0, 10) <= fecha;
+  const medido = crudas.filter(r => hasta(r) && MEDIDOS.includes(r[3])).reduce((s, r) => s + r[1], 0);
+  const estimado = crudas.filter(r => hasta(r) && !MEDIDOS.includes(r[3])).reduce((s, r) => s + r[1], 0);
+  if (estimado <= 0) return { factor: 1, fecha: fecha, km: km };
+  // Acotado por si una lectura sale mala: no más que el doble ni menos que 70 %
+  const factor = Math.min(2, Math.max(0.7, (km - medido) / estimado));
+  return { factor: Math.round(factor * 1000) / 1000, fecha: fecha, km: km, fuente: fuente };
+}

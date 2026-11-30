@@ -49,6 +49,7 @@ class ReadDashActivity : ComponentActivity() {
     /** Última lectura creíble (aún no confirmada 3 veces), para el botón de un toque. */
     private var candidate: Int? = null
     private val kmPerPct by lazy { Charger.kmPerPct(this) }
+    private var lastOdo: Int? = null
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -134,6 +135,10 @@ class ReadDashActivity : ComponentActivity() {
                 // Dónde está el % leído: la línea con ese "NN%"
                 val box = reading.soc?.let { v -> all.firstOrNull { l -> Regex("""(?<!\d)$v\s*%""").containsMatchIn(l.text) }?.boundingBox }
                 val min = stable.push("min", reading.minutesToFull)
+                // De paso, el odómetro (para ajustar los km del ahorro vs bencina): solo si se leyó igual varias veces
+                stable.push("odo", reading.odometer, bigJump = 0)?.takeIf { reading.odometer == it }?.let { km ->
+                    if (km != lastOdo) { lastOdo = km; Odometer.record(this, km) }
+                }
                 val ok = stable.push("soc", soc)
                 runOnUiThread {
                     if (done) return@runOnUiThread
