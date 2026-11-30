@@ -90,6 +90,14 @@ function doPost(e) {
     else if (d.claveCartolas) {                     // la manda el computador una vez; queda cifrada en Drive
       guardarClaveCartolas(d.claveCartolas);
       r = Object.assign({ claveGuardada: true }, actualizarIngresos());
+    } else if (d.config) {                          // valores de la pestaña Config (p. ej. carga_casa_desde)
+      const conf = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Config', ['Clave', 'Valor']);
+      const claves = conf.getLastRow() > 1 ? conf.getRange(2, 1, conf.getLastRow() - 1, 1).getValues().map(x => x[0]) : [];
+      for (const [k, v] of Object.entries(d.config)) {
+        const i = claves.indexOf(k);
+        if (i >= 0) conf.getRange(i + 2, 2).setNumberFormat('@').setValue(v); else { conf.appendRow([k, v]); conf.getRange(conf.getLastRow(), 2).setNumberFormat('@').setValue(v); }
+      }
+      r = { config: d.config };
     } else if (d.precios || d.historia) {        // historia de bencina equivalente (tools/bencina_historia.py)
       r = cargarHistoriaBencina(d);
     } else {

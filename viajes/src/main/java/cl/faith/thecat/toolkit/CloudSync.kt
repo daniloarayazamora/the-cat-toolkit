@@ -180,9 +180,14 @@ object CloudSync {
         linkSep = if (props.optJSONObject("properties")?.optString("locale", "")?.startsWith("en") == true) "," else ";"
         putTab(token, id, TABS[0], tripRows(c))
         val receipts = runCatching { Receipts.parse(readTab(token, id, "Boletas")) }.getOrDefault(emptyList())
-        putTab(token, id, TABS[1], chargeRows(c, receipts))
+        // Desde cuándo hay cargador en casa (Config: carga_casa_desde = AAAA-MM-DD)
+        val homeSince = runCatching {
+            val v = readTab(token, id, "Config").firstOrNull { it.getOrNull(0) == "carga_casa_desde" }?.getOrNull(1)
+            v?.let { SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }.parse(it)!!.time }
+        }.getOrNull()
+        putTab(token, id, TABS[1], chargeRows(c, receipts, homeSince))
         saveBalance(c, receipts, runCatching { readTab(token, id, "Ingresos") }.getOrDefault(emptyList()),
-            runCatching { readTab(token, id, "Bencina equivalente") }.getOrDefault(emptyList()))
+            runCatching { readTab(token, id, "Bencina equivalente") }.getOrDefault(emptyList()), homeSince)
         if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
             formatSheet(token, id, props)
             prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
@@ -287,11 +292,12 @@ object CloudSync {
     }
 
     /** Ganancias (pestaña Ingresos) y gasto de cada carga, para la tarjeta de balance de la pantalla principal. */
-    private fun saveBalance(c: Context, receipts: List<Receipts.Receipt>, ingresos: List<List<String>>, bencina: List<List<String>> = emptyList()) {
+    private fun saveBalance(c: Context, receipts: List<Receipts.Receipt>, ingresos: List<List<String>>, bencina: List<List<String>> = emptyList(),
+                            homeSince: Long? = null) {
         val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
         val merged = Receipts.merge(logged.map { j ->
             Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
-        }, receipts)
+        }, receipts, homeSince)
         val spent = merged.costs.map { (i, k) -> Finance.Entry(logged[i].optLong("inicio"), k.total) } +
             merged.extras.map { Finance.Entry(it.startMs, it.cost.total) }
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
@@ -376,13 +382,13 @@ object CloudSync {
         return listOf(head) + rows
     }
 
-    fun chargeRows(c: Context, receipts: List<Receipts.Receipt> = emptyList()): List<List<Any?>> {
+    fun chargeRows(c: Context, receipts: List<Receipts.Receipt> = emptyList(), homeSince: Long? = null): List<List<Any?>> {
         val head = listOf("Inicio", "Fin", "Horas", "Lugar", "kWh", "% inicio", "% fin", "% cargado", "kW promedio", "Mapa",
             "Proveedor", "Costo", "$/kWh", "Boleta")
         val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
         val merged = Receipts.merge(logged.map { j ->
             Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
-        }, receipts)
+        }, receipts, homeSince)
         fun costCols(k: Receipts.Cost?) = listOf(k?.provider, k?.total, k?.pricePerKwh, link(k?.link, "🧾 Ver"))
         val rows = logged.mapIndexed { i, j ->
             val h = (j.optLong("fin") - j.optLong("inicio")) / 3_600_000.0

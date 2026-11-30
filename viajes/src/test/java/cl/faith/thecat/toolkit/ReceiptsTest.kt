@@ -78,4 +78,15 @@ class ReceiptsTest {
         val r = Receipts.merge(charges, Receipts.parse(rows(), tz))
         assertTrue(r.extras.none { it.place.startsWith("casa") && it.startMs > t("2026-11-01 00:00") })
     }
+
+    @Test fun noHomeEstimateBeforeInstallation() {
+        val tz = java.util.TimeZone.getTimeZone("America/Santiago")
+        val f = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).apply { timeZone = tz }
+        fun bill(from: String, to: String) = Receipts.Receipt("Chilquinta", "casa", f.parse(to)!!.time, 300.0, 284, null, "Casa", null,
+            "chilquinta:" + to, f.parse(from)!!.time, f.parse(to)!!.time + 86_399_000L, 100.0, 284)
+        val bills = listOf(bill("2025-08-15", "2025-09-15"), bill("2025-09-15", "2025-10-15"))
+        assertEquals(2, Receipts.merge(emptyList(), bills).extras.size)
+        val r = Receipts.merge(emptyList(), bills, homeSinceMs = f.parse("2025-10-01")!!.time)
+        assertEquals(1, r.extras.size)                       // la de septiembre era consumo de la casa
+    }
 }

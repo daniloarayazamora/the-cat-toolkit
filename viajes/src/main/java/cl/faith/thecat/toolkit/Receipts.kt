@@ -62,7 +62,11 @@ object Receipts {
         }
     }
 
-    fun merge(charges: List<Charge>, receipts: List<Receipt>): Result {
+    /**
+     * [homeSinceMs]: desde cuándo se puede cargar en casa (instalación). Antes de eso lo que sube la cuenta de luz es de
+     * la casa, no del auto: no se estima carga en casa por boleta (pestaña Config, "carga_casa_desde" = AAAA-MM-DD).
+     */
+    fun merge(charges: List<Charge>, receipts: List<Receipt>, homeSinceMs: Long? = null): Result {
         val costs = HashMap<Int, Cost>()
         val extras = ArrayList<Extra>()
         val bills = receipts.filter { it.kind == "casa" && it.toMs != null }.sortedBy { it.toMs }
@@ -90,6 +94,7 @@ object Receipts {
         // 3) Antes de la app: lo cargado en casa estimado por cada boleta
         for (b in bills) {
             val from = b.fromMs ?: continue; val to = b.toMs ?: continue
+            if (homeSinceMs != null && to < homeSinceMs) continue          // aún no había cargador en casa
             val base = b.baseKwh ?: continue; val total = b.kwh ?: continue
             val measured = charges.filter { it.home && it.endMs in from..to }.sumOf { it.kwh }
             val firstApp = charges.filter { it.home }.minOfOrNull { it.startMs }

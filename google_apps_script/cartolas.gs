@@ -19,15 +19,19 @@ const APPS_INGRESOS = [['Uber', /ABONO CONVENIO BANCO DE CHILE/], ['DiDi', /ABON
 function actualizarIngresos() {
   const clave = claveCartolas();
   if (!clave) return { error: 'falta guardar la clave de las cartolas' };
-  const pagos = {}, problemas = [];
+  const pagos = {}, luz = {}, problemas = [];
   const it = carpeta('Cartolas', 'Banco').getFiles();
   while (it.hasNext()) {
     const f = it.next();
     if (!/^Cartola .*\.pdf$/i.test(f.getName())) continue;
     try {
-      for (const p of pagosDeCartola(u8(f.getBlob().getBytes()), clave)) pagos[p.join('|')] = p;
+      const lineas = lineasCartola(u8(f.getBlob().getBytes()), clave);
+      for (const p of pagosDeLineas(lineas)) pagos[p.join('|')] = p;
+      for (const p of pagosLuzDeLineas(lineas)) luz[p.join('|')] = p;
     } catch (e) { problemas.push(`${f.getName()}: ${e}`); }
   }
+  let boletasPorPago = null;
+  try { boletasPorPago = boletasDesdePagos(Object.values(luz)); } catch (e) { problemas.push('pagos de luz: ' + e); }
   const filas = Object.values(pagos).sort((a, b) => a[0].localeCompare(b[0]));
   const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Ingresos', ['Fecha', 'App', 'Monto', 'Descripción', 'Documento']);
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
@@ -36,7 +40,8 @@ function actualizarIngresos() {
     sh.getRange(2, 1, filas.length, 5).setValues(filas);
     sh.getRange(2, 3, filas.length, 1).setNumberFormat('"$"#,##0');
   }
-  return { ingresos: filas.length, total: filas.reduce((s, f) => s + f[2], 0), problemas: problemas.slice(0, 5) };
+  return { ingresos: filas.length, total: filas.reduce((s, f) => s + f[2], 0), pagosLuz: Object.keys(luz).length,
+           boletasPorPago: boletasPorPago, problemas: problemas.slice(0, 5) };
 }
 
 /** Guarda la clave de las cartolas cifrada en Drive (la llave, en las propiedades del script). */
@@ -64,15 +69,81 @@ function claveCartolas() {
 // ------------------------------------------------------------ cartola → pagos (funciones puras)
 
 /** [[fecha "AAAA-MM-DD 12:00", app, monto, descripción, documento], …] de una cartola (bytes del PDF con clave). */
-function pagosDeCartola(pdf, clave) {
+function pagosDeCartola(pdf, clave) { return pagosDeLineas(lineasCartola(pdf, clave)); }
+
+function pagosDeLineas(lineas) {
   const out = [];
-  for (const l of lineasCartola(pdf, clave)) {
+  for (const l of lineas) {
     const m = movimiento(l);
     if (!m || m.abono <= 0) continue;
     const app = APPS_INGRESOS.find(a => a[1].test(m.desc));
     if (app) out.push([`${m.fecha.slice(6)}-${m.fecha.slice(3, 5)}-${m.fecha.slice(0, 2)} 12:00`, app[0], m.abono, m.desc, m.doc]);
   }
   return out;
+}
+
+/** Pagos de la cuenta de luz de la casa (Chilquinta): [fecha "AAAA-MM-DD", monto, documento]. */
+function pagosLuzDeLineas(lineas) {
+  const out = [];
+  for (const l of lineas) {
+    const m = movimiento(l);
+    if (m && m.cargo > 0 && /CHILQUINTA/.test(m.desc)) out.push([`${m.fecha.slice(6)}-${m.fecha.slice(3, 5)}-${m.fecha.slice(0, 2)}`, m.cargo, m.doc]);
+  }
+  return out;
+}
+
+/**
+ * Meses sin boleta de Chilquinta pero con el pago en la cartola: cada pago se vuelve una "boleta por pago" en la pestaña
+ * Boletas (Tipo casa), para estimar lo cargado en casa igual que con una boleta. Un pago cubre las boletas que
+ * vencieron desde la última cubierta hasta unos días antes del pago (cortes mensuales, mismo día que la última boleta real).
+ * kWh de la casa = (pago − cargo fijo × boletas) ÷ precio por kWh de la última boleta real.
+ */
+function boletasDesdePagos(pagos) {
+  const libro = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = libro.getSheetByName('Boletas');
+  if (!sh || sh.getLastRow() < 2) return null;
+  const datos = sh.getRange(1, 1, sh.getLastRow(), sh.getLastColumn()).getValues();
+  const h = datos.shift(), c = n => h.indexOf(n);
+  // Se rehacen cada vez: se borran las anteriores
+  for (let i = datos.length - 1; i >= 0; i--) if (/^pago-chilquinta:/.test(datos[i][c('ID')])) sh.deleteRow(i + 2);
+  const reales = datos.filter(r => /^chilquinta:/.test(r[c('ID')]))
+    .map(r => ({ hasta: fechaTexto(r[c('Periodo hasta')]).slice(0, 10), kwh: num(r[c('kWh')]), marginal: num(r[c('Precio marginal')]) }))
+    .filter(b => b.marginal > 0).sort((a, b) => a.hasta.localeCompare(b.hasta));
+  if (!reales.length) return null;
+  const ult = reales[reales.length - 1];
+  const dia = n => new Date(n + 'T12:00:00');
+  const iso = d => Utilities.formatDate(d, 'America/Santiago', 'yyyy-MM-dd');
+  const masMes = (n, k) => { const d = dia(n); d.setMonth(d.getMonth() + k); return iso(d); };
+  pagos = pagos.slice().sort((a, b) => a[0].localeCompare(b[0]));
+  // Cargo fijo: lo que el pago de la última boleta real tiene sobre kWh × precio (si se encuentra), o $2.500
+  const pagoUlt = pagos.find(p => p[0] > ult.hasta && p[0] <= masMes(ult.hasta, 1) && Math.abs(p[1] - ult.kwh * ult.marginal) < ult.kwh * ult.marginal * 0.1);
+  const fijo = pagoUlt ? Math.max(0, pagoUlt[1] - ult.kwh * ult.marginal) : 2500;
+  const base = baseSinAuto(libro), filas = [];
+  let cubierto = ult.hasta;
+  for (const [fecha, monto, doc] of pagos) {
+    if (fecha <= cubierto) continue;
+    const limite = iso(new Date(dia(fecha).getTime() - 3 * 86400000));
+    const cortes = [];
+    for (let e = masMes(cubierto, 1); e <= limite; e = masMes(e, 1)) cortes.push(e);
+    if (!cortes.length) continue;                         // pago de una boleta ya cubierta
+    const hasta = cortes[cortes.length - 1];
+    const kwh = Math.round((monto - fijo * cortes.length) / ult.marginal);
+    const kwhBase = cortes.reduce((s, e) => s + num(base[mesDe(e)]), 0);
+    const fila = new Array(h.length).fill('');
+    Object.entries({ 'Proveedor': 'Chilquinta', 'Tipo': 'casa', 'Inicio': hasta + ' 23:59', 'kWh': kwh, 'Precio kWh': ult.marginal,
+      'Total': monto, 'Lugar': 'Casa (estimada por pago en cartola)', 'Boleta': '', 'ID': 'pago-chilquinta:' + doc,
+      'Periodo desde': cubierto, 'Periodo hasta': hasta, 'kWh base': kwhBase, 'Precio marginal': ult.marginal })
+      .forEach(([k, v]) => { if (c(k) >= 0) fila[c(k)] = v; });
+    filas.push(fila);
+    cubierto = hasta;
+  }
+  if (filas.length) {
+    const r0 = sh.getLastRow() + 1;
+    sh.getRange(r0, 1, filas.length, h.length).setNumberFormat('@');
+    sh.getRange(r0, 1, filas.length, h.length).setValues(filas);
+  }
+  return { filas: filas.length, cargoFijo: Math.round(fijo), desde: ult.hasta, hasta: cubierto,
+           kwh: filas.map(f => f[c('kWh')] + ' kWh (' + f[c('Periodo desde')] + '→' + f[c('Periodo hasta')] + ', base ' + f[c('kWh base')] + ')') };
 }
 
 /** Una línea (lista de textos en orden) de movimiento: documento, descripción…, sucursal, cargo, abono, fecha, saldo. */
