@@ -31,6 +31,7 @@ object CloudSync {
     private const val TAG = "Viajes"
     const val DRIVE_FILE = "https://www.googleapis.com/auth/drive.file"
     private const val BACKUP_EVERY_MS = 24 * 3600_000L
+    private const val RECEIPTS_EVERY_MS = 6 * 3600_000L
     private const val KEEP_BACKUPS = 7
     private val exec = Executors.newSingleThreadExecutor()
     @Volatile private var busy = false
@@ -79,7 +80,8 @@ object CloudSync {
         val sig = signature(c)
         val p = prefs(c)
         val now = System.currentTimeMillis()
-        val needSheet = forceSheet || sig != p.getString("firma", null)
+        // También cada 6 h: así entran las boletas nuevas que el script de Google agrega a la pestaña Boletas
+        val needSheet = forceSheet || sig != p.getString("firma", null) || now - lastSheetMs(c) > RECEIPTS_EVERY_MS
         val needBackup = forceBackup || now - lastBackupMs(c) > BACKUP_EVERY_MS
         val shared = sharedState(c)
         val needShare = shared.toString() != p.getString("minicat_ultimo", null) &&
@@ -177,7 +179,8 @@ object CloudSync {
         // Separador de argumentos de las fórmulas según el idioma de la planilla (inglés "," y español ";")
         linkSep = if (props.optJSONObject("properties")?.optString("locale", "")?.startsWith("en") == true) "," else ";"
         putTab(token, id, TABS[0], tripRows(c))
-        putTab(token, id, TABS[1], chargeRows(c))
+        val receipts = runCatching { Receipts.parse(readTab(token, id, "Boletas")) }.getOrDefault(emptyList())
+        putTab(token, id, TABS[1], chargeRows(c, receipts))
         if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
             formatSheet(token, id, props)
             prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
@@ -186,7 +189,7 @@ object CloudSync {
 
     // ------------------------------------------------------------ formato de la planilla (una vez por versión)
 
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = 2
     @Volatile private var linkSep = ";"
 
     /** Link de Maps como texto corto "🗺 Ver" (fórmula HYPERLINK). */
@@ -230,7 +233,8 @@ object CloudSync {
             val sh = sheets.getJSONObject(i)
             val p = sh.getJSONObject("properties")
             val sid = p.getInt("sheetId"); val title = p.getString("title")
-            val cols = if (title == TABS[0]) 15 else 10
+            if (title != TABS[0] && title != TABS[1]) continue   // Boletas, Base sin auto, Config: las maneja el script
+            val cols = if (title == TABS[0]) 15 else 14
             // Se borra lo aplicado antes (para poder volver a aplicar una versión nueva)
             sh.optJSONArray("bandedRanges")?.let { b -> for (k in 0 until b.length())
                 reqs.put(JSONObject().put("deleteBanding", JSONObject().put("bandedRangeId", b.getJSONObject(k).getInt("bandedRangeId")))) }
@@ -268,14 +272,48 @@ object CloudSync {
             } else {
                 numFmt(sid, 2, 3, "NUMBER", "0.0\" h\""); center(sid, 3, 4); numFmt(sid, 4, 5, "NUMBER", "0.00")
                 numFmt(sid, 5, 8, "NUMBER", "0\" %\""); numFmt(sid, 7, 8, "NUMBER", "+0.0\" %\""); numFmt(sid, 8, 9, "NUMBER", "0.00\" kW\"")
-                center(sid, 9, 10)
-                width(sid, 2, 9, 82); width(sid, 9, 10, 95)
+                center(sid, 9, 10); center(sid, 10, 11); numFmt(sid, 11, 12, "NUMBER", "\"$\"#,##0"); numFmt(sid, 12, 13, "NUMBER", "\"$\"#,##0"); center(sid, 13, 14)
+                width(sid, 2, 9, 82); width(sid, 9, 10, 95); width(sid, 3, 4, 170); width(sid, 10, 14, 90)
+                textRule(sid, 3, 4, "casa (estimada por boleta)", "9E9E9E", null)   // estimadas en gris
                 scale(sid, 8, lowGood = false)                                  // kW promedio: verde alto
                 textRule(sid, 3, 4, "fuera", "B06000", "FEF7E0")                 // cargas fuera en ámbar
             }
         }
         http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests", reqs))
         Events.add("formato aplicado a la planilla (versión $FORMAT_VERSION)")
+    }
+
+    /** Valores de una pestaña como texto (vacío si no existe). */
+    private fun readTab(token: String, id: String, tab: String): List<List<String>> {
+        val range = URLEncoder.encode("'$tab'", "UTF-8")
+        val v = runCatching { http("GET", "https://sheets.googleapis.com/v4/spreadsheets/$id/values/$range?valueRenderOption=UNFORMATTED_VALUE&dateTimeRenderOption=FORMATTED_STRING", token) }
+            .getOrNull()?.optJSONArray("values") ?: return emptyList()
+        return (0 until v.length()).map { i -> v.getJSONArray(i).let { r -> (0 until r.length()).map { r.get(it).toString() } } }
+    }
+
+    /**
+     * Botón "Actualizar boletas": le pide al script de Google (web app; dirección y clave en la pestaña oculta Config,
+     * las escribe instalarBoletas) que busque boletas nuevas en Gmail, y después reescribe la planilla.
+     */
+    fun refreshReceipts(c: Context, done: (String) -> Unit) = exec.execute {
+        val app = c.applicationContext
+        val msg = runCatching {
+            val token = token(app) ?: error("falta conectar Google")
+            val id = prefs(app).getString("planilla", null) ?: error("aún no hay planilla")
+            val conf = readTab(token, id, "Config").associate { it.getOrElse(0) { "" } to it.getOrElse(1) { "" } }
+            val url = conf["boletas_url"]?.takeIf { it.startsWith("https://") } ?: error("falta instalar el script de boletas (instalarBoletas)")
+            val conn = URL(url + "?clave=" + URLEncoder.encode(conf["boletas_clave"] ?: "", "UTF-8")).openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000; conn.readTimeout = 6 * 60_000
+            conn.instanceFollowRedirects = true
+            val text = conn.inputStream.bufferedReader().use { it.readText() }
+            val r = JSONObject(text)
+            r.optString("error").takeIf { it.isNotEmpty() }?.let { error(it) }
+            work(app, forceSheet = true, forceBackup = false)
+            "Boletas nuevas: ${r.optInt("nuevas")}" + (if (r.optInt("pendientes") > 0) " (siguen ${r.optInt("pendientes")} en segundo plano)" else "") +
+                " · total ${r.optInt("total")}"
+        }.getOrElse { "No se pudo: ${it.message}" }
+        Events.add("boletas: $msg")
+        done(msg)
     }
 
     private fun putTab(token: String, id: String, tab: String, rows: List<List<Any?>>) {
@@ -309,17 +347,25 @@ object CloudSync {
         return listOf(head) + rows
     }
 
-    fun chargeRows(c: Context): List<List<Any?>> {
-        val head = listOf("Inicio", "Fin", "Horas", "Lugar", "kWh", "% inicio", "% fin", "% cargado", "kW promedio", "Mapa")
-        val rows = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }.map { j ->
+    fun chargeRows(c: Context, receipts: List<Receipts.Receipt> = emptyList()): List<List<Any?>> {
+        val head = listOf("Inicio", "Fin", "Horas", "Lugar", "kWh", "% inicio", "% fin", "% cargado", "kW promedio", "Mapa",
+            "Proveedor", "Costo", "$/kWh", "Boleta")
+        val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
+        val merged = Receipts.merge(logged.map { j ->
+            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
+        }, receipts)
+        fun costCols(k: Receipts.Cost?) = listOf(k?.provider, k?.total, k?.pricePerKwh, link(k?.link, "🧾 Ver"))
+        val rows = logged.mapIndexed { i, j ->
             val h = (j.optLong("fin") - j.optLong("inicio")) / 3_600_000.0
             val kwh = j.optDouble("kwh", 0.0)
-            listOf(time(j.optLong("inicio")), time(j.optLong("fin")), r2(h), j.optString("lugar"), kwh,
+            j.optLong("inicio") to listOf(time(j.optLong("inicio")), time(j.optLong("fin")), r2(h), j.optString("lugar"), kwh,
                 num(j, "pct_inicio"), num(j, "pct_fin"), num(j, "pct_cargado"),
                 if (h > 0.05) r2(kwh / h) else null,
-                link(Places.latLon(j, "lat", "lon")?.let { Places.pointUrl(it.first, it.second) }, "📍 Ver"))
+                link(Places.latLon(j, "lat", "lon")?.let { Places.pointUrl(it.first, it.second) }, "📍 Ver")) + costCols(merged.costs[i])
+        } + merged.extras.map { e ->
+            e.startMs to listOf(time(e.startMs), e.endMs?.let { time(it) }, null, e.place, e.kwh, null, null, null, null, null) + costCols(e.cost)
         }
-        return listOf(head) + rows
+        return listOf(head) + rows.sortedBy { it.first }.map { it.second }
     }
 
     // ------------------------------------------------------------ % compartido con Mini Cat for Charge

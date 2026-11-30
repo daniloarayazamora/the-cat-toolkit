@@ -16,7 +16,8 @@ const HORA_MENSUAL = 8;    // día 1 a las 08:00 (el anual sale el 1 de enero co
 const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
 
 function instalar() {
-  ScriptApp.getProjectTriggers().forEach(t => ScriptApp.deleteTrigger(t));
+  // Solo los disparadores de los resúmenes (los de las boletas son de boletas.gs)
+  ScriptApp.getProjectTriggers().filter(t => /^resumen/.test(t.getHandlerFunction())).forEach(t => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('resumenSemanal').timeBased().onWeekDay(ScriptApp.WeekDay.SUNDAY).atHour(HORA_SEMANAL).create();
   ScriptApp.newTrigger('resumenMensualYAnual').timeBased().onMonthDay(1).atHour(HORA_MENSUAL).create();
   console.log('Programado: semanal (domingo %s:00) y mensual/anual (día 1, %s:00). Enviando pruebas…', HORA_SEMANAL, HORA_MENSUAL);

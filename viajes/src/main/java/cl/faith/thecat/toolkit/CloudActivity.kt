@@ -111,6 +111,11 @@ class CloudActivity : Activity() {
         }
         button("⬆ Actualizar planilla ahora") { CloudSync.syncNow(this, backup = false); toast("Subiendo…") }
         button("💾 Respaldar ahora") { CloudSync.syncNow(this, backup = true); toast("Respaldando…") }
+        // Boletas de carga y de Chilquinta (script de Google): busca nuevas en Gmail y las cruza con las cargas
+        button("🧾 Actualizar boletas") {
+            toast("Buscando boletas en tu correo… (puede tardar un par de minutos)")
+            CloudSync.refreshReceipts(this) { msg -> runOnUiThread { toast(msg); render() } }
+        }
         if (CloudSync.status?.contains("volver a conectar") == true) button("Volver a conectar con Google") { connect() }
         button("Desconectar de Google") {
             AlertDialog.Builder(this).setTitle("¿Desconectar de Google?")
