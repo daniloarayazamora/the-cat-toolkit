@@ -62,6 +62,7 @@ The e-JS1 is a small city EV (31.4 kWh battery, ~50 kW motor). It has no officia
 | `obdexplorer/` | OBD-II / CAN explorer over an ELM327 Bluetooth adapter | Exploration |
 | `app/` | Android Auto screen | Exploration |
 | `dashcam/` | "The Cat eye for ABRP": dashboard OCR on a phone fixed to the dash | Retired (its OCR lives on in the toolkit) |
+| *(separate repo)* | **iOS version** (SwiftUI), in progress: [the-cat-toolkit-ios](https://github.com/daniloarayazamora/the-cat-toolkit-ios) | Starting |
 
 ## Tech
 - **Android:** Kotlin, plain Views (no Compose), minSdk 26.
