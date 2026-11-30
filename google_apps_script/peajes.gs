@@ -56,8 +56,15 @@ function actualizarPeajes() {
     sh.getRange(2, 1, n, 1).setNumberFormat('@');
     sh.getRange(2, 3, n, 3).setNumberFormat('"$"#,##0');
   }
+  // Peajes que detecta la app al terminar cada viaje (pestaña "Peajes viajes", la escribe la app)
+  let app = 0;
+  const pv = libro.getSheetByName('Peajes viajes');
+  if (pv && pv.getLastRow() > 1) {
+    const filasApp = pv.getRange(2, 1, pv.getLastRow() - 1, COLS_PEAJES.length).getValues().filter(r => String(r[7]).startsWith('app:'));
+    app = cargarPeajesRecorridos(filasApp, 'app:').recorridos;
+  }
   const total = sh.getLastRow() > 1 ? sh.getRange(2, 3, sh.getLastRow() - 1, 1).getValues().reduce((s, r) => s + num(r[0]), 0) : 0;
-  return { nuevas: nuevas.length, pendientes: pendientes, sinMonto: sinMonto, peajesTotal: total };
+  return { nuevas: nuevas.length, pendientes: pendientes, sinMonto: sinMonto, deLaApp: app, peajesTotal: total };
 }
 
 /** Monto en el cuerpo del correo: RutaPass ("correspondiente al 04/11/2026 … MONTO A PAGAR $24.062", peajes del mes)
@@ -146,12 +153,13 @@ function montosBoleta(t) {
  * Peajes que no llegan por correo (plazas manuales y Autopase), estimados con los recorridos en el computador:
  * reemplaza las filas con Id "recorrido:…".
  */
-function cargarPeajesRecorridos(filasNuevas) {
+function cargarPeajesRecorridos(filasNuevas, prefijo) {
+  prefijo = prefijo || 'recorrido:';
   const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Peajes', COLS_PEAJES);
   const n = sh.getLastRow() - 1;
   const quedan = n > 0 ? sh.getRange(2, 1, n, COLS_PEAJES.length).getFormulas().map((f, i) => f) : [];
   const vals = n > 0 ? sh.getRange(2, 1, n, COLS_PEAJES.length).getValues() : [];
-  const todas = vals.map((v, i) => v.map((x, j) => quedan[i][j] || x)).filter(v => !/^recorrido:/.test(String(v[7])))
+  const todas = vals.map((v, i) => v.map((x, j) => quedan[i][j] || x)).filter(v => !String(v[7]).startsWith(prefijo))
     .concat(filasNuevas).sort((a, b) => String(fechaTexto(a[0])).localeCompare(String(fechaTexto(b[0]))));
   if (n > 0) sh.getRange(2, 1, n, COLS_PEAJES.length).clearContent();
   sh.getRange(2, 1, todas.length, 1).setNumberFormat('@');

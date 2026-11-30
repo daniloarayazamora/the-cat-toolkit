@@ -649,6 +649,7 @@ object Drive {
             .put("soc_salida", startSoc?.let { Math.round(it).toInt() } ?: JSONObject.NULL)
             .put("litros_morning", Math.round(morning.liters * 100) / 100.0)
             .put("tips", runCatching { TripTips.toJson(tipTracker.tips()) }.getOrDefault(org.json.JSONArray()))
+            .put("peajes", runCatching { Tolls.toJson(Tolls.detect(tipTracker.samples)) }.getOrDefault(org.json.JSONArray()))
             .let { wxTrip.toJson(it) }
             .apply {
                 startLoc?.let { put("ini_lat", Places.round(it.latitude)).put("ini_lon", Places.round(it.longitude)) }

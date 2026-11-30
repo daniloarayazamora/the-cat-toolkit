@@ -191,6 +191,14 @@ object CloudSync {
             putTab(token, id, "Tips", tipRows(c))
         }.onFailure { Log.w(TAG, "pestaña Tips", it) }
         if (Edition.amigos) return   // solo Viajes y Tips: nada de cargas, boletas, odómetro ni balance
+        // Peajes detectados en los viajes (manuales y Autopase): el script los junta en la pestaña Peajes
+        runCatching {
+            val titles = props.optJSONArray("sheets")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).getJSONObject("properties").optString("title") } }.orEmpty()
+            if ("Peajes viajes" !in titles) http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests",
+                JSONArray().put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", "Peajes viajes")
+                    .put("gridProperties", JSONObject().put("frozenRowCount", 1)))))))
+            putTab(token, id, "Peajes viajes", tollRows(c))
+        }.onFailure { Log.w(TAG, "pestaña Peajes viajes", it) }
         Odometer.all(c).takeIf { it.isNotEmpty() }?.let { l ->
             runCatching { putTab(token, id, "Odómetro", listOf(listOf<Any?>("Fecha", "Km")) + l.map { listOf<Any?>(time(it.ms), it.km) }) }
         }
@@ -407,6 +415,21 @@ object CloudSync {
             listOf(time(x.optLong("inicio")), x.optString("tipo"), num(x, "calle"), num(x, "lat"), num(x, "lon"), num(x, "km"),
                 Math.round(Math.toDegrees(Math.atan(x.optDouble("pendiente_pct", 0.0) / 100)) * 10) / 10.0,
                 num(x, "vel_media"), num(x, "vel_ref"), x.optString("ref"), num(x, "wh"))
+        }
+        return listOf(head) + rows
+    }
+
+    /** Peajes de cada viaje (mismas columnas que la pestaña Peajes del script; Id "app:…"). */
+    fun tollRows(c: Context): List<List<Any?>> {
+        val head = listOf("Fecha", "Autopista", "Peajes", "Otros cargos", "Total", "Patentes", "Correo", "Id")
+        val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
+        val rows = Store(c).all().filter { it.optBoolean("terminado") }.flatMap { t ->
+            val a = t.optJSONArray("peajes") ?: return@flatMap emptyList()
+            (0 until a.length()).map { a.getJSONObject(it) }
+        }.sortedBy { it.optLong("hora") }.map { x ->
+            val v = x.optInt("pesos")
+            listOf<Any?>(f.format(Date(x.optLong("hora"))), "${x.optString("concesion")} – ${x.optString("plaza")} (${x.optString("pago")})",
+                v, 0, v, "${x.optString("tarifa")}, ${x.optString("sentido")}, según la app", "", "app:${x.optLong("hora")}:${x.optString("plaza")}")
         }
         return listOf(head) + rows
     }

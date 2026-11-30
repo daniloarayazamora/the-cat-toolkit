@@ -2,7 +2,8 @@
 """Peajes que no llegan por correo, a partir de los recorridos: plazas manuales (Ruta 60 CH, Túnel El Melón) y las de
 Autopase (Las Vegas, Pichidangui), que cobra por TAG pero no envía las boletas por correo.
 
-- Recorridos: cronología de Google (Rutas.json, un punto cada ~2 min, solo tramos en auto) y viajes grabados por la app.
+- Recorridos: cronología de Google (Rutas.json, un punto cada ~2 min, solo tramos en auto). Los viajes de la app no:
+  la app detecta sus peajes al terminar cada viaje (Tolls.kt).
   Una plaza troncal cuenta si el trazado pasa a menos de 600 m (entre dos puntos seguidos con ≤ 7 min de diferencia).
   Las laterales de la Ruta 60 CH no se cuentan: solo se pagan al entrar o salir por esa rampa, y con un punto cada
   2 min no se sabe por dónde se salió.
@@ -98,9 +99,7 @@ def puntos():
             if enc(t):
                 la, lo = (float(x.strip().rstrip('°')) for x in q['point'].split(','))
                 pts.append((t.astimezone(TZ), la, lo, 'cronología'))
-    for f in sorted(glob.glob(os.path.join(VIAJES, '*.csv'))):
-        for r in csv.DictReader(open(f)):
-            if r.get('lat'): pts.append((dt.datetime.fromtimestamp(int(r['utc']), TZ), float(r['lat']), float(r['lon']), 'app'))
+    # Los viajes grabados por la app no: la app detecta sus peajes al terminar cada viaje (Tolls.kt, Id "app:…")
     return sorted(pts)
 
 
