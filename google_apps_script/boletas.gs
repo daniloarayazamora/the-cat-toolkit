@@ -104,6 +104,8 @@ function doPost(e) {
         if (i >= 0) conf.getRange(i + 2, 2).setNumberFormat('@').setValue(v); else { conf.appendRow([k, v]); conf.getRange(conf.getLastRow(), 2).setNumberFormat('@').setValue(v); }
       }
       r = { config: d.config };
+    } else if (d.peajesRecorridos) {              // peajes estimados por recorrido (tools/peajes_recorridos.py)
+      r = cargarPeajesRecorridos(d.peajesRecorridos);
     } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta
       // Si ya existe uno con ese nombre se le cambia el contenido (mismo archivo: el enlace compartido sigue sirviendo)
       const a = d.archivo;

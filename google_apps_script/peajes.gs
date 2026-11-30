@@ -29,7 +29,7 @@ function actualizarPeajes() {
   const vistos = new Set(sh.getLastRow() > 1 ? sh.getRange(2, 8, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : []);
   const q = 'after:' + PEAJES_DESDE + ' (from:rutapass-prod.dbnetcorp.io OR from:comprobantes@info.cnorte.cl OR ' +
     'from:comprobantes@info.vespuciosur.cl OR from:bill-y.com OR from:canopsa-prod.dbnetcorp.io OR from:vespucionorte.cl OR ' +
-    'from:autopistacentral.cl) -subject:(desvío OR restricciones OR trabajos OR encuesta OR clave)';
+    'from:autopistacentral.cl OR (from:vespucionorteinfo@email.integrocorp.cl subject:disponible)) -subject:(desvío OR restricciones OR trabajos OR encuesta OR clave)';
   const nuevas = [], sinMonto = [];
   let pendientes = 0;
   for (const t of GmailApp.search(q, 0, 200)) {
@@ -39,7 +39,7 @@ function actualizarPeajes() {
       if (Date.now() - t0 > 270000) { pendientes++; continue; }      // el resto, en la próxima pasada
       const de = m.getFrom(), autopista = (AUTOPISTAS.find(a => a[0].test(de)) || [null, de])[1];
       let r = null, por = '';
-      try { r = /rutapass/i.test(de) ? cuentaRutaPass(m.getPlainBody()) : boletaPdf(m); } catch (e) { por = String(e).slice(0, 160); }
+      try { r = /rutapass|vespucionorte/i.test(de) ? cuentaRutaPass(m.getPlainBody()) : boletaPdf(m); } catch (e) { por = String(e).slice(0, 160); }
       vistos.add(id);
       if (!r || !(r.total > 0)) {
         sinMonto.push(autopista + ' ' + Utilities.formatDate(m.getDate(), 'America/Santiago', 'yyyy-MM-dd') + (por ? ' · ' + por : (r && r.motivo ? ' · ' + r.motivo : '')));
@@ -60,9 +60,10 @@ function actualizarPeajes() {
   return { nuevas: nuevas.length, pendientes: pendientes, sinMonto: sinMonto, peajesTotal: total };
 }
 
-/** "Tu cuenta de RutaPass, correspondiente al 04/11/2026 … MONTO A PAGAR $24.062" (son los peajes del mes). */
+/** Monto en el cuerpo del correo: RutaPass ("correspondiente al 04/11/2026 … MONTO A PAGAR $24.062", peajes del mes)
+ *  y Vespucio Norte ("Monto a pagar $ 5.610"). */
 function cuentaRutaPass(texto) {
-  const m = /MONTO A PAGAR\s*\$\s*([\d.]+)/i.exec(texto);
+  const m = /MONTO A PAGAR[^\d$]{0,30}\$\s*([\d.]+)/i.exec(texto);
   if (!m) return null;
   const f = /correspondiente al (\d{2})\/(\d{2})\/(\d{4})/i.exec(texto);
   const v = pesosCl(m[1]);
@@ -139,6 +140,24 @@ function montosBoleta(t) {
   const top = Object.entries(veces).sort((a, b) => b[1] - a[1])[0];
   if (top && top[1] >= 3) return { peajes: +top[0], total: +top[0], patentes: patentes };
   return null;
+}
+
+/**
+ * Peajes que no llegan por correo (plazas manuales y Autopase), estimados con los recorridos en el computador:
+ * reemplaza las filas con Id "recorrido:…".
+ */
+function cargarPeajesRecorridos(filasNuevas) {
+  const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Peajes', COLS_PEAJES);
+  const n = sh.getLastRow() - 1;
+  const quedan = n > 0 ? sh.getRange(2, 1, n, COLS_PEAJES.length).getFormulas().map((f, i) => f) : [];
+  const vals = n > 0 ? sh.getRange(2, 1, n, COLS_PEAJES.length).getValues() : [];
+  const todas = vals.map((v, i) => v.map((x, j) => quedan[i][j] || x)).filter(v => !/^recorrido:/.test(String(v[7])))
+    .concat(filasNuevas).sort((a, b) => String(fechaTexto(a[0])).localeCompare(String(fechaTexto(b[0]))));
+  if (n > 0) sh.getRange(2, 1, n, COLS_PEAJES.length).clearContent();
+  sh.getRange(2, 1, todas.length, 1).setNumberFormat('@');
+  sh.getRange(2, 1, todas.length, COLS_PEAJES.length).setValues(todas.map(r => [fechaTexto(r[0])].concat(r.slice(1))));
+  sh.getRange(2, 3, todas.length, 3).setNumberFormat('"$"#,##0');
+  return { filas: todas.length, recorridos: filasNuevas.length, total: todas.reduce((s, r) => s + num(r[2]), 0) };
 }
 
 function pesosCl(x) { return parseInt(String(x).replace(/\./g, ''), 10) || 0; }
