@@ -53,6 +53,7 @@ function enviar(tipo, desde, hasta, prueba) {
   const tz = libro.getSpreadsheetTimeZone();
   const viajes = filas(libro.getSheetByName('Viajes'));
   const cargas = filas(libro.getSheetByName('Cargas'));
+  const ingresos = filas(libro.getSheetByName('Ingresos'), true);
 
   // Período anterior: semana anterior, mes anterior o año anterior
   const ant = tipo === 'semana' ? [hace(desde, 7), desde]
@@ -86,12 +87,21 @@ function enviar(tipo, desde, hasta, prueba) {
     fila('En casa', n1(c.casa) + ' kWh', n1(cAnt.casa) + ' kWh') +
     fila('Fuera', n1(c.fuera) + ' kWh', n1(cAnt.fuera) + ' kWh') +
     fila('Tiempo cargando', horas(c.horas * 60), horas(cAnt.horas * 60)));
+  // Balance: lo que ganó el auto (Uber, DiDi) y lo que costó su energía, del período y desde el comienzo
+  const b = balance(ingresos, cargas, desde, hasta), bAnt = balance(ingresos, cargas, ant[0], ant[1]);
+  const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta);
+  html += tabla('💰 Balance', columnas,
+    fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing)) +
+    fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
+    fila('<b>Neto</b>', pesos(b.ing - b.gas), pesos(bAnt.ing - bAnt.gas)));
+  html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
+    `gasto en energía <b>${pesos(bTot.gas)}</b> · neto <b>${pesos(bTot.ing - bTot.gas)}</b></p>`;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
   html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
 
   const para = Session.getEffectiveUser().getEmail();
-  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, ${n1(c.kwh)} kWh cargados`;
+  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(b.ing - b.gas)}`;
   MailApp.sendEmail({ to: para, subject: asunto, htmlBody: html });
   console.log('Enviado a %s: %s (viajes %s, cargas %s). Cuota restante hoy: %s',
     para, asunto, v.n, c.n, MailApp.getRemainingDailyQuota());
@@ -128,8 +138,8 @@ function fila(nombre, actual, anterior) {
 // ------------------------------------------------------------ cálculos
 
 /** Filas de una pestaña como objetos {encabezado: valor}. */
-function filas(hoja) {
-  if (!hoja) { console.warn('Falta una pestaña (Viajes o Cargas)'); return []; }
+function filas(hoja, opcional) {
+  if (!hoja) { if (!opcional) console.warn('Falta una pestaña (Viajes o Cargas)'); return []; }
   const datos = hoja.getDataRange().getValues();
   const enc = datos.shift() || [];
   return datos.map(r => Object.fromEntries(enc.map((h, i) => [h, r[i]])));
@@ -157,7 +167,17 @@ function resumenViajes(fs) {
   };
 }
 
+/** Ganancias (pestaña Ingresos) y gasto en energía (columna Costo de Cargas) en [desde, hasta). */
+function balance(ingresos, cargas, desde, hasta) {
+  return {
+    ing: ingresos.filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
+    gas: cargas.filter(f => entre(f['Inicio'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
+  };
+}
+function pesos(x) { return (x < 0 ? '−$' : '$') + Math.round(Math.abs(x)).toLocaleString('es-CL'); }
+
 function resumenCargas(fs) {
-  const kwh = l => fs.filter(f => !l || f['Lugar'] === l).reduce((s, f) => s + num(f['kWh']), 0);
+  // "casa", "casa (estimada por boleta)", "fuera", "fuera (boleta): …"
+  const kwh = l => fs.filter(f => !l || String(f['Lugar']).startsWith(l)).reduce((s, f) => s + num(f['kWh']), 0);
   return { n: fs.length, kwh: kwh(), casa: kwh('casa'), fuera: kwh('fuera'), horas: fs.reduce((s, f) => s + num(f['Horas']), 0) };
 }

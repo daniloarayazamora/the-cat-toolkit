@@ -57,6 +57,30 @@ function doGet(e) {
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
 }
 
+/**
+ * Ingresos del auto (Uber, DiDi…) que se sacan de las cartolas del banco en el computador (los PDF vienen con clave):
+ * POST {clave, ingresos: [[fecha "AAAA-MM-DD", app, monto, descripción, documento], …]} → reemplaza la pestaña Ingresos.
+ */
+function doPost(e) {
+  let r;
+  try {
+    const d = JSON.parse(e.postData.contents);
+    if (d.clave !== PropertiesService.getScriptProperties().getProperty('CLAVE')) r = { error: 'clave incorrecta' };
+    else {
+      const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Ingresos', ['Fecha', 'App', 'Monto', 'Descripción', 'Documento']);
+      if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
+      const filas = (d.ingresos || []).slice().sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+      if (filas.length) {
+        sh.getRange(2, 1, filas.length, 5).setValues(filas);
+        sh.getRange(2, 1, filas.length, 1).setNumberFormat('@');            // fecha como texto AAAA-MM-DD
+        sh.getRange(2, 3, filas.length, 1).setNumberFormat('"$"#,##0');
+      }
+      r = { ingresos: filas.length };
+    }
+  } catch (err) { r = { error: String(err) }; }
+  return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
+}
+
 /** Busca boletas nuevas (Gmail y carpeta de Chilquinta) y las agrega a la pestaña Boletas. */
 function actualizarBoletas() {
   const lock = LockService.getScriptLock();

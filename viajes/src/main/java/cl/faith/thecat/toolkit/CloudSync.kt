@@ -181,6 +181,7 @@ object CloudSync {
         putTab(token, id, TABS[0], tripRows(c))
         val receipts = runCatching { Receipts.parse(readTab(token, id, "Boletas")) }.getOrDefault(emptyList())
         putTab(token, id, TABS[1], chargeRows(c, receipts))
+        saveBalance(c, receipts, runCatching { readTab(token, id, "Ingresos") }.getOrDefault(emptyList()))
         if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
             formatSheet(token, id, props)
             prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
@@ -281,6 +282,25 @@ object CloudSync {
         }
         http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests", reqs))
         Events.add("formato aplicado a la planilla (versión $FORMAT_VERSION)")
+    }
+
+    /** Ganancias (pestaña Ingresos) y gasto de cada carga, para la tarjeta de balance de la pantalla principal. */
+    private fun saveBalance(c: Context, receipts: List<Receipts.Receipt>, ingresos: List<List<String>>) {
+        val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
+        val merged = Receipts.merge(logged.map { j ->
+            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
+        }, receipts)
+        val spent = merged.costs.map { (i, k) -> Finance.Entry(logged[i].optLong("inicio"), k.total) } +
+            merged.extras.map { Finance.Entry(it.startMs, it.cost.total) }
+        val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
+        val h = ingresos.firstOrNull() ?: emptyList()
+        val fi = h.indexOf("Fecha"); val mi = h.indexOf("Monto")
+        val income = if (fi < 0 || mi < 0) emptyList() else ingresos.drop(1).mapNotNull { r ->
+            val ms = runCatching { df.parse(r[fi])!!.time }.getOrNull() ?: return@mapNotNull null
+            val amt = r.getOrNull(mi)?.replace(Regex("[^0-9-]"), "")?.toIntOrNull() ?: return@mapNotNull null
+            Finance.Entry(ms, amt)
+        }
+        Finance.save(c, income, spent)
     }
 
     /** Valores de una pestaña como texto (vacío si no existe). */

@@ -174,6 +174,35 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
         chargerCard()
+        balanceCard()
+    }
+
+    /** Ganancias (Uber, DiDi) y gasto en energía: total y últimos 6 meses (solo si hay datos; los trae CloudSync). */
+    private fun balanceCard() {
+        val b = Finance.load(this) ?: return
+        val d = resources.displayMetrics.density
+        list.addView(TextView(this).apply {
+            textSize = 18f; setTypeface(typeface, Typeface.BOLD); text = "💰 Balance del auto"; setPadding(0, (20 * d).toInt(), 0, (4 * d).toInt())
+        })
+        val grid = android.widget.GridLayout(this).apply { columnCount = 4 }
+        fun cell(t: String, bold: Boolean = false, color: Int? = null, alignEnd: Boolean = true) = grid.addView(TextView(this).apply {
+            text = t; textSize = 15f; if (bold) setTypeface(typeface, Typeface.BOLD); color?.let { setTextColor(it) }
+            gravity = if (alignEnd) android.view.Gravity.END else android.view.Gravity.START
+            setPadding((6 * d).toInt(), (3 * d).toInt(), (6 * d).toInt(), (3 * d).toInt())
+        }, android.widget.GridLayout.LayoutParams().apply { columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f); width = 0 })
+        val green = android.graphics.Color.rgb(80, 200, 110); val red = android.graphics.Color.rgb(230, 100, 90)
+        listOf("", "Ganancias", "Gastos", "Neto").forEachIndexed { i, t -> cell(t, alignEnd = i > 0, color = android.graphics.Color.GRAY) }
+        for ((label, s) in listOf("Total" to b.total, "Últimos ${Finance.MONTHS} meses" to b.recent)) {
+            cell(label, alignEnd = false)
+            cell(Finance.pesos(s.income), color = green)
+            cell(Finance.pesos(s.spent), color = red)
+            cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red)
+        }
+        list.addView(grid, LinearLayout.LayoutParams(-1, -2))
+        list.addView(TextView(this).apply {
+            textSize = 12f; alpha = 0.6f
+            text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)."
+        })
     }
 
     /** Cerrar a mano la carga fuera de casa: con qué % quedó el auto (parte del estimado). */
