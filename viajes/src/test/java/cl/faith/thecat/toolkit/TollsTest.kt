@@ -33,6 +33,21 @@ class TollsTest {
         assertTrue(live.charges[0].towardAndes)
     }
 
+    /** Aviso 2 km antes solo si la plaza está en el camino que viene. */
+    @Test fun warnsOnlyIfOnTheRoadAhead() {
+        val q = Tolls.PLAZAS.first { it.name == "Troncal Quillota" }
+        // Camino recto que pasa por la caseta a 2 km
+        val onRoad = (0..160).map { i -> val d = i * 25.0; Triple(d, q.lat + (d - 2000) / 111_000 * 0.7, q.lon + (d - 2000) / 93_000 * 0.7) }
+        val (p, m) = Tolls.upcoming(onRoad)!!
+        assertEquals("Troncal Quillota", p.name); assertEquals(2000.0, m, 80.0)
+        // Camino paralelo a 1 km: nada
+        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first, it.second, it.third + 0.011) }))
+        // Ya a 500 m: tampoco (el aviso es antes)
+        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first - 1500, it.second, it.third) }.filter { it.first >= 0 }))
+        assertTrue(Tolls.warning(p, m, ms("2026-03-10T10:00:00"), -32.95, -71.30).startsWith("Peaje Troncal Quillota en 2 kilómetros: 5350 pesos"))
+        assertEquals("Peaje Las Vegas en 2 kilómetros, con TAG.", Tolls.warning(Tolls.PLAZAS.first { it.name == "Las Vegas" }, 2100.0, 0, -32.8, -71.0))
+    }
+
     @Test fun farFromPlazaNoCharge() {
         assertTrue(Tolls.detect(line(ms("2026-03-10T10:00:00"), -33.02 to -71.55, -33.05 to -71.60, 300)).isEmpty())
     }

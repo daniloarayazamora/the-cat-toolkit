@@ -157,6 +157,33 @@ object Tolls {
         }
     }
 
+    /**
+     * Aviso por voz ~2 km antes (pedido del usuario, 30-nov): la plaza tiene que estar EN el camino que viene
+     * ([ahead]: puntos (distancia m, lat, lon) del camino por delante, de RoadAhead), así no avisa por un camino paralelo.
+     * Devuelve la plaza y a cuántos metros está, si está entre [WARN_MIN_M] y [WARN_MAX_M].
+     */
+    fun upcoming(ahead: List<Triple<Double, Double, Double>>): Pair<Plaza, Double>? {
+        for ((d, la, lo) in ahead) {
+            if (d > WARN_MAX_M) break
+            val p = PLAZAS.firstOrNull { meters(la, lo, it.lat, it.lon) < 60 } ?: continue
+            return if (d >= WARN_MIN_M) p to d else null
+        }
+        return null
+    }
+
+    const val WARN_MIN_M = 1_500.0
+    const val WARN_MAX_M = 2_500.0
+
+    /** "Peaje Troncal Quillota en 2 kilómetros: 5350 pesos." (Autopase: "con TAG"). */
+    fun warning(p: Plaza, m: Double, nowMs: Long, lat: Double, lon: Double): String {
+        val km = Math.round(m / 1000.0).coerceAtLeast(1)
+        val head = "Peaje " + p.name + " en " + km + (if (km == 1L) " kilómetro" else " kilómetros")
+        if (p.payment != "manual") return "$head, con TAG."
+        val toward = fromVina(p.lat, p.lon) > fromVina(lat, lon)
+        val (pesos, kind) = fare(p.name, LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZONE), toward)
+        return "$head: $pesos pesos" + (if (kind == "punta") ", hora punta." else ".")
+    }
+
     fun toJson(c: List<Charge>) = JSONArray(c.map {
         JSONObject().put("hora", it.ms).put("plaza", it.plaza.name).put("concesion", it.plaza.operator)
             .put("pago", it.plaza.payment).put("pesos", it.pesos).put("tarifa", it.kind)

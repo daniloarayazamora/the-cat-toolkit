@@ -160,6 +160,8 @@ object Drive {
     private var tipTracker = TripTips.Tracker()
     /** Peajes al pasar por cada plaza (en vivo). */
     private var tolls = Tolls.Live()
+    /** Plaza → cuándo se avisó por voz que venía (un aviso por pasada). */
+    private val tollWarned = HashMap<String, Long>()
     private var wxBusy = false
     private var wxAt: Location? = null
     private var wxLastLoc: Location? = null
@@ -560,6 +562,14 @@ object Drive {
                 val sample = TripTips.Sample(wall, loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 } ?: s.speedKmh?.toDouble(),
                     loc?.let { dem?.elevation(it.latitude, it.longitude) }, loc?.latitude, loc?.longitude, e.limit?.kmh, e.limit?.road)
                 tipTracker.feed(sample)
+                // Aviso por voz ~2 km antes de una plaza que está en el camino que viene
+                if (loc != null) Tolls.upcoming(lastAhead)?.let { (p, m) ->
+                    if (wall - (tollWarned[p.name] ?: 0L) > 20 * 60_000L) {
+                        tollWarned[p.name] = wall
+                        val txt = Tolls.warning(p, m, wall, loc.latitude, loc.longitude)
+                        Events.add("aviso: $txt"); speak(txt)
+                    }
+                }
                 tolls.feed(sample)?.let { c ->
                     Events.add("peaje " + c.plaza.name + ": " + c.pesos + " pesos (" + c.kind + ", " +
                         (if (c.towardAndes) "hacia Los Andes" else "hacia Viña") + ")")
