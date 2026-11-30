@@ -79,7 +79,10 @@ function doPost(e) {
   try {
     const d = JSON.parse(e.postData.contents);
     if (d.clave !== PropertiesService.getScriptProperties().getProperty('CLAVE')) r = { error: 'clave incorrecta' };
-    else {
+    else if (d.claveCartolas) {                     // la manda el computador una vez; queda cifrada en Drive
+      guardarClaveCartolas(d.claveCartolas);
+      r = Object.assign({ claveGuardada: true }, actualizarIngresos());
+    } else {
       const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Ingresos', ['Fecha', 'App', 'Monto', 'Descripción', 'Documento']);
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
       const filas = (d.ingresos || []).slice().sort((x, y) => String(x[0]).localeCompare(String(y[0])));
@@ -98,7 +101,12 @@ function doPost(e) {
 function actualizarBoletas() {
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(5000)) return { ocupado: 'ya se están procesando boletas; vuelve a intentar en un minuto' };
-  try { return actualizarBoletasSinLock(); } finally { lock.releaseLock(); }
+  try {
+    const r = actualizarBoletasSinLock();
+    // Con las boletas al día, los ingresos de las cartolas (Uber, DiDi) → pestaña Ingresos
+    if (!r.pendientes) { try { r.ingresos = actualizarIngresos(); } catch (e) { r.ingresos = { error: String(e) }; } }
+    return r;
+  } finally { lock.releaseLock(); }
 }
 
 function actualizarBoletasSinLock() {
