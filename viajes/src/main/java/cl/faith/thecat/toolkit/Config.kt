@@ -44,6 +44,10 @@ object Config {
         )
     }
     fun carName(c: Context) = car(c).name
+
+    /** Nombre de quien usa la app (Origen de sus viajes en la planilla). De local.properties al compilar, o se pregunta. */
+    fun ownerName(c: Context): String? = prefs(c).getString("dueno", null) ?: BuildConfig.OWNER_NAME.ifEmpty { null }
+    fun setOwnerName(c: Context, n: String) = prefs(c).edit().putString("dueno", n.trim().take(30)).apply()
     fun setCar(c: Context, car: Car) = prefs(c).edit()
         .putString("auto_nombre", car.name.trim().ifEmpty { "Mi auto" }).putString("auto_modelo", car.model)
         .putFloat("auto_bateria_kwh", car.batteryKwh.toFloat()).putFloat("auto_masa_kg", car.massKg.toFloat())
@@ -122,6 +126,7 @@ object Config {
         keep("abrp_clave", BuildConfig.ABRP_API_KEY); keep("abrp_token", BuildConfig.ABRP_TOKEN)
         keep("minicat_clave", BuildConfig.SHARE_KEY); keep("camara_clave", BuildConfig.JACCAM_PASS)
         keep("casa", BuildConfig.HOME_SEED)
+        keep("dueno", BuildConfig.OWNER_NAME)
         e.putInt("version", VERSION).apply()
         // Cargador desde local.properties (compilación nueva con datos): queda en sus prefs de siempre
         if (!existing && BuildConfig.CHARGER_KEY.isNotEmpty()) charger(c).edit()

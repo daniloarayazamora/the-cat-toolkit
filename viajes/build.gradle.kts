@@ -28,6 +28,7 @@ android {
         buildConfigField("String", "ABRP_TOKEN", localProp("abrp.token"))
         buildConfigField("String", "JACCAM_PASS", localProp("jaccam.pass"))   // Wi-Fi propio de la cámara
         buildConfigField("String", "HOME_SEED", localProp("home.latlon"))     // "lat,lon" de la casa (opcional)
+        buildConfigField("String", "OWNER_NAME", localProp("owner.name"))     // nombre del dueño (Origen de sus viajes)
         // Valores iniciales del asistente (opcionales): si están, la app parte configurada
         buildConfigField("String", "CHARGER_IP", localProp("charger.ip"))
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))
@@ -46,7 +47,7 @@ android {
             versionNameSuffix = "-amigos"
             manifestPlaceholders["appLabel"] = "Viajes EV"
             // Nada de local.properties: ni claves, ni casa, ni cargador
-            for (k in listOf("SHARE_KEY", "ABRP_API_KEY", "ABRP_TOKEN", "JACCAM_PASS", "HOME_SEED", "CHARGER_IP", "CHARGER_KEY", "CHARGER_ID"))
+            for (k in listOf("SHARE_KEY", "ABRP_API_KEY", "ABRP_TOKEN", "JACCAM_PASS", "HOME_SEED", "CHARGER_IP", "CHARGER_KEY", "CHARGER_ID", "OWNER_NAME"))
                 buildConfigField("String", k, "\"\"")
             ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a") }   // teléfonos de los amigos
         }

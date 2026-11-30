@@ -30,6 +30,15 @@ class MainActivity : Activity() {
         // Primera vez (y la app no vino configurada): asistente
         if (!Config.wizardDone(this)) { startActivity(Intent(this, WizardActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        // Sin nombre (compilada sin owner.name en local.properties): se pregunta una vez, para la planilla
+        if (Config.ownerName(this) == null) {
+            val input = android.widget.EditText(this).apply { hint = "Tu nombre" }
+            android.app.AlertDialog.Builder(this).setTitle("¿Cómo te llamas?")
+                .setMessage("Aparece en la planilla como quién hizo cada viaje.")
+                .setView(input).setCancelable(false)
+                .setPositiveButton("Listo") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { Config.setOwnerName(this, it) } }
+                .show()
+        }
         ReceiverService.start(this)
         val pad = (16 * resources.displayMetrics.density).toInt()
         list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
