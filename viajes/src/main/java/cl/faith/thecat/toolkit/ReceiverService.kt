@@ -124,8 +124,12 @@ class ReceiverService : Service() {
                     if (msg.startsWith("minicat-viaje ")) {
                         val p = msg.split(" ")
                         val ini = p.getOrNull(1)?.toLongOrNull(); val fin = p.getOrNull(2)?.toLongOrNull(); val km = p.getOrNull(3)?.toDoubleOrNull()
-                        if (ini != null && fin != null && km != null && p.getOrNull(4) == ShareCrypto.sign("minicat-viaje ${p[1]} ${p[2]} ${p[3]}"))
-                            Charger.onMiniCatTrip(this, ini, fin, km)
+                        // 1.8+: "… <km> <nombre en Base64> <firma>"; 1.7: "… <km> <firma>" (sin nombre)
+                        val named = p.size >= 6
+                        val body = if (named) "minicat-viaje ${p[1]} ${p[2]} ${p[3]} ${p[4]}" else "minicat-viaje ${p.getOrNull(1)} ${p.getOrNull(2)} ${p.getOrNull(3)}"
+                        val who = if (named) runCatching { String(java.util.Base64.getUrlDecoder().decode(p[4])).take(30) }.getOrNull() else null
+                        if (ini != null && fin != null && km != null && p.last() == ShareCrypto.sign(body))
+                            Charger.onMiniCatTrip(this, ini, fin, km, who?.ifBlank { null })
                         continue
                     }
                     // "minicat-soc <%> <hora> <firma>": el % que indicó quien enchufó el auto

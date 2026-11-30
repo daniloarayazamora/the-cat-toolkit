@@ -158,7 +158,8 @@ object Charger {
      * (origen "minicat") y, si nadie leyó el tablero después, baja el % estimado con el consumo aprendido.
      * No se cuenta dos veces: si el Moto (u otro teléfono) ya tiene un viaje que se solapa, se descarta.
      */
-    fun onMiniCatTrip(c: Context, ini: Long, fin: Long, km: Double) = exec.execute {
+    fun onMiniCatTrip(c: Context, ini: Long, fin: Long, km: Double, who: String? = null) = exec.execute {
+        val tag = "Mini Cat" + (who?.let { " ($it)" } ?: "")
         val store = Store(c)
         val trips = store.all()
         if (trips.any { it.optLong("id") == ini }) return@execute
@@ -166,7 +167,7 @@ object Charger {
             val a = t.optLong("inicio", t.optLong("id")); val b = t.optLong("fin", a)
             minOf(b, fin) - maxOf(a, ini) > 0.5 * (fin - ini)
         }
-        if (overlap) { Events.add("Mini Cat: viaje de %.1f km ya registrado (se descarta)".format(km)); return@execute }
+        if (overlap) { Events.add("$tag: viaje de %.1f km ya registrado (se descarta)".format(km)); return@execute }
         val p = prefs(c)
         val wh = TripUseCalc.learnedWhPerKm(trips) ?: 130.0
         // Con cuánto salió: lo estimado ahora menos lo cargado desde que empezó el viaje (si está cargando)
@@ -175,7 +176,7 @@ object Charger {
         val trip = JSONObject().put("id", ini).put("inicio", ini).put("fin", fin).put("terminado", true)
             .put("km", Math.round(km * 10) / 10.0).put("minutos", ((fin - ini) / 60_000).toInt()).put("wh_km", Math.round(wh))
             .put("soc_salida", salida?.let { Math.round(it).toInt() } ?: JSONObject.NULL).put("soc_salida_fuente", "estimado")
-            .put("origen", "minicat")
+            .put("origen", "minicat").put("conductor", who ?: JSONObject.NULL)
         store.save(trip)
         // Si alguien leyó el tablero después de llegar, esa lectura manda: solo se guarda el viaje
         val readAfter = !p.getBoolean("arrival_est", false) && p.getLong("arrival_ms", 0L) > fin
@@ -184,7 +185,7 @@ object Charger {
             onTrip(c, trip)
             last?.takeIf { it.fresh() }?.let { updateEstimate(c, it) }
         }
-        Events.add("Mini Cat: viaje de %.1f km".format(km) + (if (readAfter) " (ya había lectura del tablero)" else
+        Events.add("$tag: viaje de %.1f km".format(km) + (if (readAfter) " (ya había lectura del tablero)" else
             before?.let { " ⇒ auto ≈ %.0f %% (antes %.0f %%)".format(estimatedSoc ?: it, it) } ?: ""))
         notifyListeners()
     }

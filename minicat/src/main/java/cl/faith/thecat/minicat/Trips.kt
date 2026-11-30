@@ -72,6 +72,15 @@ object Trips {
     private fun prefs(c: Context) = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     fun enabled(c: Context) = prefs(c).getBoolean("activo", false)
 
+    /** Quién usa este teléfono (para que el Moto sepa de quién es el viaje). */
+    fun driver(c: Context): String? = prefs(c).getString("nombre", null)
+    fun setDriver(c: Context, name: String) = prefs(c).edit().putString("nombre", name.trim().take(30)).apply()
+
+    /** Nombre del teléfono en Ajustes (p. ej. "Galaxy A54 de Sofía"), para proponerlo. */
+    fun deviceName(c: Context): String? = runCatching {
+        android.provider.Settings.Global.getString(c.contentResolver, "device_name")
+    }.getOrNull()?.let { n -> Regex("""\bde\s+(\p{L}+)""").find(n)?.groupValues?.get(1) ?: n }
+
     fun permissions(): Array<String> = buildList {
         add(Manifest.permission.ACCESS_FINE_LOCATION)
         if (Build.VERSION.SDK_INT >= 29) add(Manifest.permission.ACTIVITY_RECOGNITION)
@@ -178,7 +187,10 @@ object Trips {
         p.edit().putInt("envios", n + 1).apply()
         for (i in 0 until a.length()) {
             val t = a.getJSONObject(i)
-            val body = "minicat-viaje %d %d %.2f".fmt(t.getLong("ini"), t.getLong("fin"), t.getDouble("km")).replace(',', '.')
+            // El nombre va en Base64 (puede tener espacios o tildes) y entra en la firma
+            val who = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString((driver(c) ?: "").toByteArray())
+            val body = "minicat-viaje %d %d %.2f".fmt(t.getLong("ini"), t.getLong("fin"), t.getDouble("km")).replace(',', '.') +
+                (if (who.isNotEmpty()) " $who" else "")
             Mini.broadcastToMoto(c, body + " " + ShareCrypto.sign(body))
         }
     }

@@ -389,6 +389,12 @@ object CloudSync {
     private fun r1(v: Double) = Math.round(v * 10) / 10.0
     private fun r2(v: Double) = Math.round(v * 100) / 100.0
 
+    /** "moto", o "Mini Cat · Sofía" para los viajes que mandó Mini Cat (con el nombre de quien lo usa). */
+    private fun origin(t: JSONObject): String = when (t.optString("origen", "")) {
+        "minicat" -> "Mini Cat" + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" }?.let { " · $it" } ?: "")
+        else -> t.optString("origen", "")
+    }
+
     fun tripRows(c: Context): List<List<Any?>> {
         val head = listOf("Inicio", "Fin", "Minutos", "Km", "% salida", "% llegada", "% usado", "kWh", "Medido", "Wh/km",
             "Temp °C", "Viento km/h", "Viento de frente km/h", "Origen", "Mapa", "Litros Morning")
@@ -400,7 +406,7 @@ object CloudSync {
                 num(t, "soc_salida") ?: num(t, "carga_inicial"), num(t, "soc_llegada") ?: num(t, "carga_final"),
                 use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else if (it.partial) "parcial" else "estimado" },
                 use?.takeIf { km > 0 }?.let { Math.round(it.kwh * 1000 / km) }, num(t, "temp_c"), num(t, "viento_kmh"),
-                num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"), num(t, "litros_morning"))
+                num(t, "viento_frente_kmh"), origin(t), link(route, "🗺 Ver"), num(t, "litros_morning"))
         }
         return listOf(head) + rows
     }

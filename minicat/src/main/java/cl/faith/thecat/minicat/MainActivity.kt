@@ -55,6 +55,17 @@ class MainActivity : Activity() {
                     "\"Permitir todo el tiempo\". Mini Cat solo usa el GPS mientras vas en un vehículo.")
                 .setPositiveButton("Continuar") { _, _ -> requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_TRIPS) }
                 .setNegativeButton("Cancelar", null).show()
+            Trips.driver(this) == null -> {
+                val input = EditText(this).apply { setText(Trips.deviceName(this@MainActivity) ?: ""); hint = "Tu nombre" }
+                AlertDialog.Builder(this).setTitle("¿Cómo te llamas?")
+                    .setMessage("Así el teléfono principal sabe de quién es cada viaje.")
+                    .setView(input)
+                    .setPositiveButton("Listo") { _, _ ->
+                        val n = input.text.toString().trim()
+                        if (n.isEmpty()) Toast.makeText(this, "Escribe tu nombre", Toast.LENGTH_SHORT).show()
+                        else { Trips.setDriver(this, n); tripsToggle(true) }
+                    }.setNegativeButton("Cancelar", null).show()
+            }
             else -> { Trips.setEnabled(this, true); MiniService.start(this); render() }
         }
     }
@@ -137,7 +148,8 @@ class MainActivity : Activity() {
         val tripsOn = Trips.enabled(this) && Trips.hasPermissions(this)
         list.addView(Button(this).apply {
             isAllCaps = false; textSize = 14f
-            text = if (tripsOn) "🚗 Registrando mis viajes en el auto (tocar para apagar)" else "🚗 Registrar mis viajes en el auto"
+            text = if (tripsOn) "🚗 Registrando los viajes de " + (Trips.driver(context) ?: "este teléfono") + " (tocar para apagar)"
+                else "🚗 Registrar mis viajes en el auto"
             setOnClickListener { tripsToggle(!tripsOn) }
         })
         if (tripsOn) Trips.lastTrips(this).takeIf { it.isNotEmpty() }?.let { ts ->

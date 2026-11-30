@@ -83,7 +83,9 @@ class HistoryActivity : Activity() {
                     textSize = 14f; alpha = 0.8f
                     text = String.format(es, "%s · %.1f km", duration(t.optInt("minutos")), t.optDouble("km")) +
                         (use?.let { u -> String.format(es, " · %s%.1f kWh · %s%.0f %%", if (u.measured) "" else "≈", u.kwh, if (u.measured) "−" else "≈ −", u.pct) } ?: "") +
-                        socRange(t)
+                        socRange(t) +
+                        // Viaje que mandó Mini Cat desde el teléfono de otra persona
+                        (if (t.optString("origen") == "minicat") " · 🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat") else "")
                 })
                 if (t.has("temp_c")) addView(TextView(context).apply {
                     textSize = 14f; alpha = 0.8f
