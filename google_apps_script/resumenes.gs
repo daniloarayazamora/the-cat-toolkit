@@ -55,6 +55,7 @@ function enviar(tipo, desde, hasta, prueba) {
   const cargas = filas(libro.getSheetByName('Cargas'));
   const ingresos = filas(libro.getSheetByName('Ingresos'), true);
   const bencina = filas(libro.getSheetByName('Bencina equivalente'), true);
+  const tips = tipo === 'semana' ? seccionTips(filas(libro.getSheetByName('Tips'), true), cargas, desde, hasta, tz) : null;
 
   // Período anterior: semana anterior, mes anterior o año anterior
   const ant = tipo === 'semana' ? [hace(desde, 7), desde]
@@ -100,12 +101,14 @@ function enviar(tipo, desde, hasta, prueba) {
   html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
     `gasto en energía <b>${pesos(bTot.gas)}</b> · neto ${signo(bTot.ing - bTot.gas)} · ` +
     `ahorro vs bencina ${signo(bTot.ben - bTot.gas)} (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
+  if (tips) html += tips.html;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
   html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
 
   const para = Session.getEffectiveUser().getEmail();
-  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(b.ing - b.gas)}`;
+  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(b.ing - b.gas)}` +
+    (tips && tips.nota !== null ? ` · nota ${tips.nota > 0 ? '+' : ''}${tips.nota}` : '');
   MailApp.sendEmail({ to: para, subject: asunto, htmlBody: html });
   console.log('Enviado a %s: %s (viajes %s, cargas %s). Cuota restante hoy: %s',
     para, asunto, v.n, c.n, MailApp.getRemainingDailyQuota());
@@ -188,3 +191,119 @@ function resumenCargas(fs) {
   const kwh = l => fs.filter(f => !l || String(f['Lugar']).startsWith(l)).reduce((s, f) => s + num(f['kWh']), 0);
   return { n: fs.length, kwh: kwh(), casa: kwh('casa'), fuera: kwh('fuera'), horas: fs.reduce((s, f) => s + num(f['Horas']), 0) };
 }
+
+// ------------------------------------------------------------ tips de manejo (correo semanal)
+
+/** Nota de −10 a 10 → [ícono, título]. */
+const NOTAS = [[10, '🏆', '¡Leyenda del ahorro!'], [7, '🥇', 'Gran ahorrador'], [4, '👍', 'Ahorrador'], [1, '🙂', 'Vas bien'],
+  [0, '😐', 'Empate'], [-3, '😬', 'Se te fue el pie'], [-6, '👎', 'Pata pesada'], [-9, '😤', 'Deshonor'], [-10, '🤦', 'Deshonor total']];
+const TIPS_POR_DIA = 6;
+
+/**
+ * Pestaña Tips (la escribe la app): en cada tramo largo de ruta, la energía que ahorraste (+) o gastaste de más (−)
+ * por la velocidad que elegiste, comparada con la de referencia (subida: la sugerida; bajada: la que toma el auto
+ * solo, con tope el máximo; plano: el máximo de la calle). Devuelve {html, nota} o null si no hubo tramos.
+ */
+function seccionTips(tips, cargas, desde, hasta, tz) {
+  const fs = tips.filter(f => entre(fechaDe(f['Inicio']), desde, hasta) && num(f['Wh']) !== 0)
+    .sort((a, b) => fechaDe(a['Inicio']) - fechaDe(b['Inicio']));
+  const ahorro = fs.filter(f => num(f['Wh']) > 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
+  const extra = -fs.filter(f => num(f['Wh']) < 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
+  let html = `<h3 style="margin:18px 0 6px">💡 Tips de manejo</h3>`;
+  if (ahorro + extra < 0.05) return { html: html + `<p style="font-size:14px;margin:0">Esta semana no hubo tramos largos de ruta para comentar.</p>`, nota: null };
+  const nota = Math.round(10 * (ahorro - extra) / (ahorro + extra));
+  const [, icono, titulo] = NOTAS.find(n => nota >= n[0]) || NOTAS[NOTAS.length - 1];
+  const precio = precioKwh(cargas, hasta);
+  const color = nota > 0 ? '#1e8e3e' : nota < 0 ? '#d93025' : '#555';
+  html += `<table style="border-collapse:collapse;margin:0 0 8px"><tr><td style="font-size:52px;padding-right:12px">${icono}</td>` +
+    `<td style="font-size:14px"><div style="font-size:20px;color:${color}"><b>Nota ${nota > 0 ? '+' : ''}${nota} / 10</b> · ${titulo}</div>` +
+    `Por la velocidad que elegiste: ahorraste <b style="color:#1e8e3e">${n2(ahorro)} kWh</b> y gastaste de más ` +
+    `<b style="color:#d93025">${n2(extra)} kWh</b>` + (precio ? ` (neto ${signo((ahorro - extra) * precio)})` : '') + `.</td></tr></table>`;
+
+  // Por día: los tramos que más pesaron
+  const dias = {};
+  fs.forEach(f => { const k = Utilities.formatDate(fechaDe(f['Inicio']), tz, 'yyyy-MM-dd'); (dias[k] = dias[k] || []).push(f); });
+  for (const k of Object.keys(dias).sort()) {
+    const todos = dias[k], top = todos.slice().sort((a, b) => Math.abs(num(b['Wh'])) - Math.abs(num(a['Wh']))).slice(0, TIPS_POR_DIA)
+      .sort((a, b) => fechaDe(a['Inicio']) - fechaDe(b['Inicio']));
+    const neto = todos.reduce((s, f) => s + num(f['Wh']), 0) / 1000;
+    html += `<p style="margin:12px 0 4px;font-size:14px"><b>${diaTexto(fechaDe(todos[0]['Inicio']), tz)}</b> ` +
+      `<span style="color:${neto >= 0 ? '#1e8e3e' : '#d93025'}">(${neto > 0 ? '+' : neto < 0 ? '−' : ''}${n2(Math.abs(neto))} kWh)</span></p>` +
+      `<ul style="margin:0;padding-left:20px;font-size:14px">` + top.map(f => `<li style="margin:3px 0">${fraseTip(f, tz)}</li>`).join('') + `</ul>`;
+    if (todos.length > top.length) html += `<p style="margin:2px 0 0 20px;font-size:12px;color:#888">y ${todos.length - top.length} tramos más con diferencias chicas</p>`;
+  }
+  html += `<p style="color:#888;font-size:12px;margin-top:8px">Estimación con la física del auto (peso, aire, rodadura, pendiente del terreno y ` +
+    `regeneración ~63 %) sobre la misma distancia. Referencia: en subida, la velocidad sugerida por la app; en bajada, la que el auto toma solo ` +
+    `(con tope el máximo); en plano, el máximo de la calle. Nota = (ahorro − gasto extra) ÷ (ahorro + gasto extra) × 10.</p>`;
+  return { html: html, nota: nota };
+}
+
+/** Una línea redactada para un tramo. */
+function fraseTip(f, tz) {
+  const wh = num(f['Wh']), km = num(f['Km']), grados = Math.abs(num(f['Pendiente °']));
+  const v = Math.round(num(f['Vel. media'])), ref = Math.round(num(f['Vel. referencia']));
+  const maximo = f['Referencia'] === 'máximo';
+  const hora = Utilities.formatDate(fechaDe(f['Inicio']), tz, 'HH:mm');
+  const lugar = lugarTip(f);
+  // Tiempo: cuánto más lento (o más rápido) que a la velocidad de referencia
+  const seg = Math.round(km * 3600 * (1 / Math.max(v, 1) - 1 / Math.max(ref, 1)));
+  const tiempo = Math.abs(seg) < 5 ? '' : seg > 0 ? `, a cambio de ${dur(seg)} más de viaje` : `, para llegar ${dur(-seg)} antes`;
+  const kwh = `<b style="color:${wh >= 0 ? '#1e8e3e' : '#d93025'}">${n2(Math.abs(wh) / 1000)} kWh${wh >= 0 ? '' : ' extra'}</b>`;
+  const g = `${n1(grados)}°`;
+  let txt;
+  if (f['Tipo'] === 'subida') {
+    txt = `Subida de ${n1(km)} km a ${g}${lugar}: subiste a <b>${v} km/h</b> (sugerida ${ref})` +
+      (wh >= 0 ? ` y ahorraste ${kwh}${tiempo}.` : ` y gastaste ${kwh}${tiempo}. Subir algo más lento rinde: el aire cuesta el cuadrado de la velocidad.`);
+  } else if (f['Tipo'] === 'bajada') {
+    txt = `Bajada de ${n1(km)} km a ${g}${lugar}: bajaste a <b>${v} km/h</b> (${maximo ? 'máximo' : 'el auto solo iría a'} ${ref})` +
+      (wh >= 0 ? ` y la regeneración te devolvió ${kwh}${tiempo}.` : ` acelerando en bajada: gastaste ${kwh}${tiempo}. Ahí conviene soltar el acelerador.`);
+  } else {
+    txt = `${n1(km)} km de ruta${lugar} a <b>${v} km/h</b> (máximo ${ref}): ` +
+      (wh >= 0 ? `ahorraste ${kwh}${tiempo}.` : `gastaste ${kwh}${tiempo}.`);
+  }
+  return `${wh >= 0 ? '✅' : '⚠️'} <span style="color:#888">${hora}</span> ${txt}`;
+}
+
+/** " en Ruta 68 (Casablanca)" con enlace al mapa; la comuna sale de Google Maps (guardada 6 h). */
+function lugarTip(f) {
+  const lat = num(f['Lat']), lon = num(f['Lon']), calle = String(f['Calle'] || '').trim();
+  let comuna = '';
+  if (lat && lon) {
+    const clave = 'comuna_' + lat.toFixed(3) + '_' + lon.toFixed(3), cache = CacheService.getScriptCache();
+    comuna = cache.get(clave);
+    if (comuna === null) {
+      try {
+        const r = Maps.newGeocoder().setLanguage('es').reverseGeocode(lat, lon).results || [];
+        const c = (r[0] && r[0].address_components || []).find(a => a.types.includes('locality') || a.types.includes('administrative_area_level_3'));
+        comuna = c ? c.long_name : '';
+      } catch (e) { comuna = ''; }
+      cache.put(clave, comuna, 21600);
+    }
+  }
+  const nombre = calle ? calle + (comuna ? ` (${comuna})` : '') : comuna;
+  if (!nombre) return '';
+  return lat && lon ? ` en <a href="https://maps.google.com/?q=${lat},${lon}" style="color:#1a73e8;text-decoration:none">${nombre}</a>` : ` en ${nombre}`;
+}
+
+/** $/kWh medio de las cargas con costo de los últimos 90 días (o null). */
+function precioKwh(cargas, hasta) {
+  const fs = cargas.filter(f => entre(f['Inicio'], hace(hasta, 90), hasta) && num(f['Costo']) > 0 && num(f['kWh']) > 0);
+  const kwh = fs.reduce((s, f) => s + num(f['kWh']), 0);
+  return kwh > 0 ? fs.reduce((s, f) => s + num(f['Costo']), 0) / kwh : null;
+}
+
+/** Date de la planilla, o del texto de la app "dom 29-11-2026 17:13" / "2026-11-29 17:13". */
+function fechaDe(v) {
+  if (v instanceof Date) return v;
+  const s = String(v), m = /(\d{2})-(\d{2})-(\d{4})(?:\s+(\d{1,2}):(\d{2}))?/.exec(s);
+  if (m) return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0));
+  return new Date(s.replace(' ', 'T'));
+}
+
+const DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];
+function diaTexto(d, tz) {
+  const dia = +Utilities.formatDate(d, tz, 'u') % 7;
+  return DIAS[dia].charAt(0).toUpperCase() + DIAS[dia].slice(1) + ' ' + Utilities.formatDate(d, tz, 'd') + ' de ' + MESES[+Utilities.formatDate(d, tz, 'M') - 1];
+}
+function n2(x) { return (Math.round(x * 100) / 100).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+function dur(s) { return s >= 90 ? `${Math.round(s / 60)} min` : `${s} s`; }

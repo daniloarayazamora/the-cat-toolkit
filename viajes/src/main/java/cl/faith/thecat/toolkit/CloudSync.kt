@@ -98,6 +98,7 @@ object CloudSync {
                 p.edit().putString("minicat_ultimo", shared.toString()).putLong("minicat_ms", now).apply()
             }
             if (needSheet) {
+                runCatching { TipsBackfill.run(c) }.onFailure { Log.w(TAG, "tips anteriores", it) }
                 writeSheet(c, token, folder)
                 p.edit().putString("firma", sig).putLong("planilla_ms", System.currentTimeMillis()).apply()
             }
@@ -181,6 +182,14 @@ object CloudSync {
         linkSep = if (props.optJSONObject("properties")?.optString("locale", "")?.startsWith("en") == true) "," else ";"
         putTab(token, id, TABS[0], tripRows(c))
         // Lecturas del odómetro (la pestaña la crea el script; si aún no existe, se intenta la próxima vez)
+        // Tips del correo semanal: un tramo por fila (la pestaña se crea si falta)
+        runCatching {
+            val titles = props.optJSONArray("sheets")?.let { a -> (0 until a.length()).map { a.getJSONObject(it).getJSONObject("properties").optString("title") } }.orEmpty()
+            if ("Tips" !in titles) http("POST", "https://sheets.googleapis.com/v4/spreadsheets/$id:batchUpdate", token, JSONObject().put("requests",
+                JSONArray().put(JSONObject().put("addSheet", JSONObject().put("properties", JSONObject().put("title", "Tips")
+                    .put("gridProperties", JSONObject().put("frozenRowCount", 1)))))))
+            putTab(token, id, "Tips", tipRows(c))
+        }.onFailure { Log.w(TAG, "pestaña Tips", it) }
         Odometer.all(c).takeIf { it.isNotEmpty() }?.let { l ->
             runCatching { putTab(token, id, "Odómetro", listOf(listOf<Any?>("Fecha", "Km")) + l.map { listOf<Any?>(time(it.ms), it.km) }) }
         }
@@ -383,6 +392,20 @@ object CloudSync {
                 use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else "estimado" },
                 use?.takeIf { km > 0 }?.let { Math.round(it.kwh * 1000 / km) }, num(t, "temp_c"), num(t, "viento_kmh"),
                 num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"), num(t, "litros_morning"))
+        }
+        return listOf(head) + rows
+    }
+
+    /** Tramos largos de cada viaje: velocidad elegida vs la de referencia y la energía ahorrada (+) o gastada de más (−). */
+    fun tipRows(c: Context): List<List<Any?>> {
+        val head = listOf("Inicio", "Tipo", "Calle", "Lat", "Lon", "Km", "Pendiente °", "Vel. media", "Vel. referencia", "Referencia", "Wh")
+        val rows = Store(c).all().filter { it.optBoolean("terminado") }.flatMap { t ->
+            val a = t.optJSONArray("tips") ?: return@flatMap emptyList()
+            (0 until a.length()).map { a.getJSONObject(it) }
+        }.sortedBy { it.optLong("inicio") }.map { x ->
+            listOf(time(x.optLong("inicio")), x.optString("tipo"), num(x, "calle"), num(x, "lat"), num(x, "lon"), num(x, "km"),
+                Math.round(Math.toDegrees(Math.atan(x.optDouble("pendiente_pct", 0.0) / 100)) * 10) / 10.0,
+                num(x, "vel_media"), num(x, "vel_ref"), x.optString("ref"), num(x, "wh"))
         }
         return listOf(head) + rows
     }

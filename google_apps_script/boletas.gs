@@ -57,7 +57,11 @@ function doGet(e) {
   const accion = ok && e.parameter.accion;
   if (accion === 'instalarIngresos')
     return ContentService.createTextOutput(JSON.stringify({ disparadores: instalarIngresos() })).setMimeType(ContentService.MimeType.JSON);
-  if (accion === 'tabla' && ['Cargas', 'Viajes'].includes(e.parameter.nombre)) {
+  if (accion === 'correoSemana') {      // correo semanal de prueba (a tu propio correo), hasta hoy
+    const hoy = new Date(); enviar('semana', hace(hoy, 7), hoy, true);
+    return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (accion === 'tabla' && ['Cargas', 'Viajes', 'Tips'].includes(e.parameter.nombre)) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(e.parameter.nombre);
     return ContentService.createTextOutput(JSON.stringify({ filas: sh ? sh.getDataRange().getDisplayValues() : [] }))
       .setMimeType(ContentService.MimeType.JSON);
