@@ -24,6 +24,17 @@ class TripStatsTest {
         assertEquals(0.0, p.last().second - p.first().second, 0.5)
     }
 
+    /** Edición amigos: el viaje va de escaneo a escaneo; una parada larga no lo corta. */
+    @Test fun noSplitWhenDisabled() {
+        val t = TripStats(splitOnLongStop = false)
+        t.update(1000, 10.0, 0.0, null, null)
+        t.update(2000, 10.0, 0.0, null, null)
+        t.update(30 * 60_000L, 10.0, 0.0, null, null)
+        t.update(30 * 60_000L + 1000, 10.0, 0.0, null, null)
+        assertEquals(1000L, t.startMs)
+        assertEquals(0.07, t.km(), 0.001)   // 1 s + 5 s (tope de un salto) + 1 s a 10 m/s
+    }
+
     @Test fun newTripAfterLongStop() {
         val t = TripStats()
         t.update(0, 10.0, 0.0, 100, 50)

@@ -302,7 +302,7 @@ object Drive {
         this.manual = manual
         val p = prefs(app)
         engine = DriveEngine(decodeVec(p.getString("up", null)), decodeVec(p.getString("forward", null)),
-            p.getFloat("bias", 0f).toDouble(), p.getInt("bias_n", 0))
+            p.getFloat("bias", 0f).toDouble(), p.getInt("bias_n", 0), splitOnLongStop = !Edition.amigos)
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
         wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker()
@@ -559,15 +559,18 @@ object Drive {
                     loc?.let { dem?.elevation(it.latitude, it.longitude) }, loc?.latitude, loc?.longitude, e.limit?.kmh, e.limit?.road))
             }
             // Resumen cada minuto y al terminar; viaje terminado tras 3 min detenido
-            if (s.ended && !savedEnd) { saveTrip(ended = true); savedEnd = true }
+            // Edición amigos: el viaje va de un escaneo del tablero al otro; nada lo termina solo
+            if (s.ended && !savedEnd && !Edition.amigos) { saveTrip(ended = true); savedEnd = true }
             else if (!s.ended) { savedEnd = false; if (wall - lastSaved > 60_000) saveTrip(ended = false) }
             updateBubble(s)
             sendAbrp(e, loc, wall)
             notifyListeners()
-            if (now - lastMovingMs > AUTO_STOP_MS) { stop(app); return }
-            endReason(s, loc, now)?.let { why -> Events.add("viaje terminado: $why"); stop(app); return }
+            if (!Edition.amigos) {
+                if (now - lastMovingMs > AUTO_STOP_MS) { stop(app); return }
+                endReason(s, loc, now)?.let { why -> Events.add("viaje terminado: $why"); stop(app); return }
+            }
             // Desconectado de Android Auto (el cable se soltó andando no cuenta hasta que el auto se detenga)
-            if (carGone && (s.speedKmh ?: 0) < 8) { stop(app); return }
+            if (carGone && (s.speedKmh ?: 0) < 8 && !Edition.amigos) { stop(app); return }
             main.postDelayed(this, 1_000)
         }
     }

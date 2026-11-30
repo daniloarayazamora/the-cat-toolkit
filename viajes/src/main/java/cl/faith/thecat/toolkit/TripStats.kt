@@ -5,7 +5,7 @@ package cl.faith.thecat.toolkit
  * La altura se obtiene integrando la pendiente sobre la distancia (más estable que la altura del GPS).
  * Un viaje nuevo empieza al volver a moverse tras más de 10 minutos detenido.
  */
-class TripStats(private val batteryKwh: Double = Charger.BATTERY_KWH) {
+class TripStats(private val batteryKwh: Double = Charger.BATTERY_KWH, private val splitOnLongStop: Boolean = true) {
     var startMs = 0L; private set
     private var lastMs = 0L
     private var lastMovingMs = 0L
@@ -21,7 +21,7 @@ class TripStats(private val batteryKwh: Double = Charger.BATTERY_KWH) {
 
     fun update(tMs: Long, speedMs: Double?, gradePercent: Double?, odometer: Int?, soc: Int?) {
         val moving = (speedMs ?: 0.0) >= 1.0
-        if (moving && lastMovingMs > 0 && tMs - lastMovingMs > 10 * 60_000) reset(tMs, odometer, soc)
+        if (splitOnLongStop && moving && lastMovingMs > 0 && tMs - lastMovingMs > 10 * 60_000) reset(tMs, odometer, soc)
         if (startMs == 0L) reset(tMs, odometer, soc)
         val dt = if (lastMs == 0L) 0.0 else ((tMs - lastMs).coerceIn(0, 5_000)) / 1000.0
         lastMs = tMs

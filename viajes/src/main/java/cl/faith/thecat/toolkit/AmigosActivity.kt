@@ -66,7 +66,7 @@ class AmigosActivity : Activity() {
         if (Drive.active) {
             card("🟢 Viaje en curso", Drive.state?.trip ?: "Grabando…")
             big("📷 Terminar viaje (leer tablero)") { scan(start = false) }
-            row(small("✎ Escribir el %") { typed(start = false) }, small("Terminar sin %") { finishTrip(null) })
+            small("✎ Escribir el % a mano") { typed(start = false) }.also { list.addView(it) }
         } else {
             text("Al subir al auto, enciéndelo y escanea el tablero: así queda el % con que sales. " +
                 "Al llegar, escanéalo de nuevo y el viaje termina.", 15f)

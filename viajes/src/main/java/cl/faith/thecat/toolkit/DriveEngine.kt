@@ -25,11 +25,12 @@ fun terrainWord(t: Terrain?) = when (t) { Terrain.SUBIDA -> "SUBE"; Terrain.BAJA
  * Recibe acelerómetro y GPS; [tick] se llama una vez por segundo.
  * Viene de la app del tablero; aquí la velocidad sale del GPS y la carga (%) llegará después desde la cámara.
  */
-class DriveEngine(up: Vec?, forward: Vec?, bias: Double, biasSegments: Int) {
+/** [splitOnLongStop]: tras 10 min detenido, al volver a andar empieza un viaje nuevo (en la edición amigos no). */
+class DriveEngine(up: Vec?, forward: Vec?, bias: Double, biasSegments: Int, splitOnLongStop: Boolean = true) {
     val estimator = SlopeEstimator(up, forward)
     val mount = MountWatcher()
     val gradeBias = GradeBias(bias, biasSegments)
-    val trip = TripStats()
+    val trip = TripStats(splitOnLongStop = splitOnLongStop)
     val savings = SavingsTracker()
     private var lat: Double? = null
     private var lon: Double? = null
