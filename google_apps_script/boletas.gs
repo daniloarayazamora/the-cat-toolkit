@@ -48,20 +48,40 @@ function instalarBoletas() {
 /** Llamada de la app: ?clave=… → busca boletas nuevas y responde un resumen en JSON. */
 function doGet(e) {
   const ok = e && e.parameter && e.parameter.clave === PropertiesService.getScriptProperties().getProperty('CLAVE');
+  if (ok) {
+    // La dirección pública (/exec) solo se conoce desde la web app: queda en Config para la app
+    const conf = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Config');
+    if (conf) conf.getRange(2, 2).setValue(ScriptApp.getService().getUrl());
+  }
   const r = ok ? actualizarBoletas() : { error: 'clave incorrecta' };
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /** Busca boletas nuevas (Gmail y carpeta de Chilquinta) y las agrega a la pestaña Boletas. */
 function actualizarBoletas() {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(5000)) return { ocupado: 'ya se están procesando boletas; vuelve a intentar en un minuto' };
+  try { return actualizarBoletasSinLock(); } finally { lock.releaseLock(); }
+}
+
+function actualizarBoletasSinLock() {
   const t0 = Date.now();
   const libro = SpreadsheetApp.getActiveSpreadsheet();
   const sh = hoja(libro, 'Boletas', COLUMNAS);
   const vistos = new Set(sh.getLastRow() > 1 ? sh.getRange(2, 9, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : []);
   const props = PropertiesService.getScriptProperties();
   const hechos = new Set(JSON.parse(props.getProperty('MENSAJES') || '[]'));
-  const nuevas = [];
+  const nuevas = [], errores = [];
   let pendientes = 0;
+  // Versión 2: se descartan los mensajes "hechos" de la versión anterior (que no podía leer Gmail)
+  if (!props.getProperty('VERSION')) { props.deleteProperty('MENSAJES'); props.setProperty('VERSION', '2'); hechos.clear(); }
+  if (props.getProperty('VERSION') === '2') {
+    // Versión 3: las Copec guardadas sin PDF se vuelven a leer (ahora queda el comprobante del correo)
+    const filas = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, COLUMNAS.length).getValues() : [];
+    for (let k = filas.length - 1; k >= 0; k--) if (filas[k][0] === 'Copec' && !filas[k][7]) { sh.deleteRow(k + 2); vistos.delete(String(filas[k][8])); }
+    gmailBuscar(`from:info@appcopec.com after:${DESDE_GMAIL}`).forEach(id => hechos.delete(id));
+    props.setProperty('VERSION', '3');
+  }
   const tiempo = () => Date.now() - t0 < LIMITE_MS && nuevas.length < POR_VUELTA;
 
   // Direcciones de suministro de la casa: las de las boletas dejadas en Boletas/Chilquinta casa
@@ -81,29 +101,29 @@ function actualizarBoletas() {
         nuevas.push(b); vistos.add(b.id);
       }
       hechos.add('drive:' + a.getId());
-    } catch (err) { console.warn('Drive %s: %s', a.getName(), err); }
+    } catch (err) { errores.push(`Drive ${a.getName()}: ${err}`); }
   }
   const fuentes = [
-    { q: `from:info@appcopec.com subject:(comprobante) -subject:burger after:${DESDE_GMAIL}`, leer: m => copecDeHtml(m.getBody()), adjunto: false, prov: 'Copec' },
-    { q: `from:noreply@bills.enelx.com subject:factura has:attachment after:${DESDE_GMAIL}`, leer: m => enelX(textoPdf(pdfDe(m))), adjunto: true, prov: 'Enel X' },
-    { q: `from:gosocket.net subject:Enex has:attachment after:${DESDE_GMAIL}`, leer: m => enex(textoPdf(pdfDe(m)), m.getSubject()), adjunto: true, prov: 'Enex' },
-    { q: `from:boletaelectronica@chilquinta.cl has:attachment after:${DESDE_GMAIL}`, leer: m => chilquinta(textoPdf(pdfDe(m))).filter(b => casa.has(b.direccion)), adjunto: true, prov: 'Chilquinta' },
+    // Búsquedas simples (las con exclusiones gastan más cuota de Gmail); lo demás se filtra aquí
+    { q: `from:info@appcopec.com after:${DESDE_GMAIL}`, leer: m => /burger/i.test(m.asunto) ? [] : copecDeHtml(m.html), prov: 'Copec' },
+    { q: `from:noreply@bills.enelx.com after:${DESDE_GMAIL}`, leer: m => enelX(textoPdf(m.pdf())), prov: 'Enel X' },
+    { q: `from:cl_facturacion_distribucion@mail.gosocket.net after:${DESDE_GMAIL}`, leer: m => /enex/i.test(m.asunto) ? enex(textoPdf(m.pdf()), m.asunto) : [], prov: 'Enex' },
+    { q: `from:boletaelectronica@chilquinta.cl after:${DESDE_GMAIL}`, leer: m => chilquinta(textoPdf(m.pdf())).filter(b => casa.has(b.direccion)), prov: 'Chilquinta' },
   ];
   for (const f of fuentes) {
-    for (const th of GmailApp.search(f.q, 0, 200)) {
-      for (const m of th.getMessages()) {
-        if (hechos.has(m.getId())) continue;
-        if (!tiempo()) { pendientes++; continue; }
-        try {
-          for (const b of f.leer(m) || []) {
-            if (vistos.has(b.id)) continue;
-            b.proveedor = f.prov;
-            b.link = guardarPdf(f.prov === 'Chilquinta' ? 'Chilquinta casa' : f.prov, b, f.adjunto ? pdfDe(m) : null);
-            nuevas.push(b); vistos.add(b.id);
-          }
-          hechos.add(m.getId());
-        } catch (err) { console.warn('%s %s: %s', f.prov, m.getId(), err); }
-      }
+    for (const id of gmailBuscar(f.q)) {
+      if (hechos.has(id)) continue;
+      if (!tiempo()) { pendientes++; continue; }
+      try {
+        const m = gmailMensaje(id);
+        for (const b of f.leer(m) || []) {
+          if (vistos.has(b.id)) continue;
+          b.proveedor = f.prov;
+          b.link = guardarPdf(f.prov === 'Chilquinta' ? 'Chilquinta casa' : f.prov, b, b.pdfUrl ? null : m.pdf(), m.html);
+          nuevas.push(b); vistos.add(b.id);
+        }
+        hechos.add(id);
+      } catch (err) { errores.push(`${f.prov} ${id}: ${err}`); }
     }
   }
   props.setProperty('DIRECCIONES_CASA', JSON.stringify([...casa]));
@@ -121,7 +141,8 @@ function actualizarBoletas() {
     ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'seguirBoletas').forEach(t => ScriptApp.deleteTrigger(t));
     ScriptApp.newTrigger('seguirBoletas').timeBased().after(60 * 1000).create();
   }
-  return { nuevas: nuevas.length, pendientes: pendientes, total: sh.getLastRow() - 1 };
+  errores.forEach(e => console.warn(e));
+  return { nuevas: nuevas.length, pendientes: pendientes, total: sh.getLastRow() - 1, errores: errores.slice(0, 8), avisos: AVISOS.slice(0, 5) };
 }
 
 function seguirBoletas() {
@@ -225,7 +246,58 @@ function mesDe(iso) { return MESES_CORTOS[parseInt(String(iso).slice(5, 7), 10) 
 
 // ------------------------------------------------------------ Gmail, Drive y planilla
 
-function pdfDe(m) { return m.getAttachments().find(a => /pdf$/i.test(a.getContentType()) || /\.pdf$/i.test(a.getName())); }
+/** Si Gmail dice que se excedió la cuota por minuto, espera y reintenta (hasta 3 veces). */
+function conReintentos(f) {
+  for (let i = 0; ; i++) {
+    try { return f(); }
+    catch (e) {
+      if (i >= 3 || !/quota|rate/i.test(String(e))) throw e;
+      Utilities.sleep(20000 * (i + 1));
+    }
+  }
+}
+
+/** Ids de los mensajes que cumplen la búsqueda (servicio avanzado Gmail, solo lectura). */
+function gmailBuscar(q) {
+  const ids = [];
+  let token;
+  do {
+    const r = conReintentos(() => Gmail.Users.Messages.list('me', { q: q, maxResults: 100, pageToken: token }));
+    (r.messages || []).forEach(m => ids.push(m.id));
+    token = r.nextPageToken;
+  } while (token && ids.length < 500);
+  return ids.reverse();   // los más antiguos primero
+}
+
+/** Datos de Gmail a bytes: a veces vienen ya como bytes y a veces en base64 web sin el relleno final "=". */
+function bytes(d) {
+  if (Array.isArray(d)) return d;
+  const s = String(d).replace(/-/g, '+').replace(/_/g, '/');
+  return Utilities.base64Decode(s + '='.repeat((4 - s.length % 4) % 4));
+}
+
+/** Asunto, HTML y (a pedido) el PDF adjunto de un mensaje. */
+function gmailMensaje(id) {
+  const msg = conReintentos(() => Gmail.Users.Messages.get('me', id, { format: 'full' }));
+  const partes = [];
+  (function recorrer(p) { if (!p) return; partes.push(p); (p.parts || []).forEach(recorrer); })(msg.payload);
+  const dec = d => Utilities.newBlob(bytes(d)).getDataAsString('UTF-8');
+  const html = partes.filter(p => p.mimeType === 'text/html' && p.body && p.body.data).map(p => dec(p.body.data)).join('\n');
+  const asunto = ((msg.payload.headers || []).find(h => h.name.toLowerCase() === 'subject') || {}).value || '';
+  const adj = partes.find(p => p.filename && /\.pdf$/i.test(p.filename) && p.body && p.body.attachmentId);
+  let pdfBlob;
+  return {
+    asunto: asunto, html: html,
+    pdf: () => {
+      if (!adj) return null;
+      if (!pdfBlob) {
+        const a = Gmail.Users.Messages.Attachments.get('me', id, adj.body.attachmentId);
+        pdfBlob = Utilities.newBlob(bytes(a.data), 'application/pdf', adj.filename);
+      }
+      return pdfBlob;
+    },
+  };
+}
 
 /** Texto de un PDF: se convierte a Documento de Google, se lee y se borra (servicio avanzado Drive). */
 function textoPdf(blob) {
@@ -236,16 +308,20 @@ function textoPdf(blob) {
 }
 
 /** Guarda el PDF en Boletas/<proveedor> (si no está) y devuelve su link. */
-function guardarPdf(prov, b, adjunto) {
+const AVISOS = [];
+function guardarPdf(prov, b, adjunto, html) {
   const dir = carpeta(prov);
   const nombre = `${prov} ${String(b.inicio).replace(':', '')} ${b.id.split(':')[1]}.pdf`;
   const ya = dir.getFilesByName(nombre);
   if (ya.hasNext()) return ya.next().getUrl();
   let blob = adjunto ? adjunto.copyBlob() : null;
   if (!blob && b.pdfUrl) {
-    const r = UrlFetchApp.fetch(b.pdfUrl, { muteHttpExceptions: true });
-    if (r.getResponseCode() === 200) blob = r.getBlob();
+    const r = UrlFetchApp.fetch(b.pdfUrl, { muteHttpExceptions: true, followRedirects: true });
+    if (r.getResponseCode() === 200 && /pdf/i.test(r.getHeaders()['Content-Type'] || r.getBlob().getContentType() || '')) blob = r.getBlob();
+    else AVISOS.push(`PDF ${b.id}: HTTP ${r.getResponseCode()} ${r.getHeaders()['Content-Type'] || ''}`);
   }
+  // Copec no deja bajar la boleta desde los servidores de Google (403): queda el comprobante del correo en PDF
+  if (!blob && html) blob = Utilities.newBlob(html, 'text/html', 'comprobante.html').getAs(MimeType.PDF);
   if (!blob) return '';
   return dir.createFile(blob.setName(nombre)).getUrl();
 }
