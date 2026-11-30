@@ -4,7 +4,9 @@
  * Pestañas que arma este archivo:
  *  - "Precio bencina 93": Fecha, Precio ($/l), Fuente. Todos los días se agrega el promedio de la región de
  *    Valparaíso desde Bencina en Línea (CNE). La historia anterior la sube el computador (cambios semanales de ENAP).
- *  - "Bencina equivalente": Fecha, Km, Litros, Precio, Costo, Fuente.
+ *  - "Bencina equivalente": Fecha, Km, Litros ficha, Litros uso real, Precio, Costo, Fuente.
+ *    "Litros ficha" sale del modelo calibrado a la ficha oficial (laboratorio); en la calle un auto a bencina gasta
+ *    más, así que el costo se calcula con "Litros uso real" = ficha × [FACTOR_USO_REAL].
  *      · Fuente "app": un viaje de la app (columna "Litros Morning" de Viajes: modelo segundo a segundo con
  *        velocidad y pendiente del terreno). Se rehacen en cada pasada.
  *      · Otras fuentes ("cronología", "kWh", "viajes grabados"): la historia de antes, estimada en el computador
@@ -12,6 +14,16 @@
  */
 
 const REGION_BENCINA = 'Valparaíso';
+/** Uso real vs ficha de homologación: los autos a bencina gastan típicamente 15–25 % más que su cifra oficial. */
+const FACTOR_USO_REAL = 1.20;
+const COLS_BENCINA = ['Fecha', 'Km', 'Litros ficha', 'Litros uso real', 'Precio', 'Costo', 'Fuente'];
+
+/** Pestaña Bencina equivalente con el encabezado al día (antes tenía 6 columnas). */
+function hojaBencina(libro) {
+  const sh = hoja(libro, 'Bencina equivalente', COLS_BENCINA);
+  sh.getRange(1, 1, 1, COLS_BENCINA.length).setValues([COLS_BENCINA]).setFontWeight('bold');
+  return sh;
+}
 
 /** Precio de hoy + filas de los viajes de la app + costos con el precio de cada fecha. */
 function actualizarBencina() {
@@ -30,23 +42,24 @@ function actualizarBencina() {
   }
   const tabla = leerPrecios(precios);
 
-  const eq = hoja(libro, 'Bencina equivalente', ['Fecha', 'Km', 'Litros', 'Precio', 'Costo', 'Fuente']);
-  const actuales = eq.getLastRow() > 1 ? eq.getRange(2, 1, eq.getLastRow() - 1, 6).getValues() : [];
-  const historia = actuales.filter(r => r[5] && r[5] !== 'app').map(r => [fechaTexto(r[0]), num(r[1]), num(r[2]), r[5]]);
+  const eq = hojaBencina(libro);
+  const actuales = eq.getLastRow() > 1 ? eq.getRange(2, 1, eq.getLastRow() - 1, 7).getValues() : [];
+  const historia = actuales.filter(r => r[6] && r[6] !== 'app').map(r => [fechaTexto(r[0]), num(r[1]), num(r[2]), r[6]]);
   const app = viajesApp(libro);
   const filas = historia.concat(app).sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map(r => {
     const p = precioEn(tabla, String(r[0]).slice(0, 10));
-    return [r[0], r[1], r[2], p, Math.round(r[2] * p), r[3]];
+    const real = Math.round(r[2] * FACTOR_USO_REAL * 100) / 100;
+    return [r[0], r[1], r[2], real, p, Math.round(real * p), r[3]];
   });
-  if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 6).clearContent();
+  if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 7).clearContent();
   if (filas.length) {
     eq.getRange(2, 1, filas.length, 1).setNumberFormat('@');
-    eq.getRange(2, 1, filas.length, 6).setValues(filas);
+    eq.getRange(2, 1, filas.length, 7).setValues(filas);
     eq.getRange(2, 2, filas.length, 1).setNumberFormat('0.0');
-    eq.getRange(2, 3, filas.length, 1).setNumberFormat('0.00');
-    eq.getRange(2, 4, filas.length, 2).setNumberFormat('"$"#,##0');
+    eq.getRange(2, 3, filas.length, 2).setNumberFormat('0.00');
+    eq.getRange(2, 5, filas.length, 2).setNumberFormat('"$"#,##0');
   }
-  const litros = filas.reduce((s, f) => s + f[2], 0), costo = filas.reduce((s, f) => s + f[4], 0);
+  const litros = filas.reduce((s, f) => s + f[3], 0), costo = filas.reduce((s, f) => s + f[5], 0);
   return { precioHoy: precioHoy, filas: filas.length, viajesApp: app.length, litros: Math.round(litros), costo: costo };
 }
 
@@ -99,11 +112,11 @@ function cargarHistoriaBencina(d) {
     sh.getRange(2, 2, todas.length, 1).setNumberFormat('"$"#,##0');
   }
   if (d.historia) {
-    const eq = hoja(libro, 'Bencina equivalente', ['Fecha', 'Km', 'Litros', 'Precio', 'Costo', 'Fuente']);
-    if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 6).clearContent();
+    const eq = hojaBencina(libro);
+    if (eq.getLastRow() > 1) eq.getRange(2, 1, eq.getLastRow() - 1, 7).clearContent();
     if (d.historia.length) {
       eq.getRange(2, 1, d.historia.length, 1).setNumberFormat('@');
-      eq.getRange(2, 1, d.historia.length, 6).setValues(d.historia.map(r => [r[0], r[1], r[2], '', '', r[3]]));
+      eq.getRange(2, 1, d.historia.length, 7).setValues(d.historia.map(r => [r[0], r[1], r[2], '', '', '', r[3]]));
     }
   }
   return actualizarBencina();

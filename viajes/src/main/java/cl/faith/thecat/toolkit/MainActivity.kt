@@ -214,7 +214,7 @@ class MainActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 12f; alpha = 0.6f
             text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)." +
-                if (b.total.fuel > 0) " Ahorro: lo que habría gastado en bencina 93 un Kia Morning 1.0 en tus mismos viajes " +
+                if (b.total.fuel > 0) " Ahorro: lo que habría gastado en bencina 93 un Kia Morning 1.0 en tus mismos viajes (uso real: ficha + 20 %) " +
                     "(${Finance.pesos(b.total.fuel)} en total) menos lo que gastaste en energía." else ""
         })
     }

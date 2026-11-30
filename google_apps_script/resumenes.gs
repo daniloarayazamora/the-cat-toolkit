@@ -99,7 +99,7 @@ function enviar(tipo, desde, hasta, prueba) {
     fila('<b>Ahorro vs bencina</b>', pesos(b.ben - b.gas), pesos(bAnt.ben - bAnt.gas)));
   html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
     `gasto en energía <b>${pesos(bTot.gas)}</b> · neto <b>${pesos(bTot.ing - bTot.gas)}</b> · ` +
-    `ahorro vs bencina <b>${pesos(bTot.ben - bTot.gas)}</b> (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93)</p>`;
+    `ahorro vs bencina <b>${pesos(bTot.ben - bTot.gas)}</b> (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
   html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
