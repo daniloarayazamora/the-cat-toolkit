@@ -110,7 +110,7 @@ class MainActivity : Activity() {
         // El % del auto lo puede indicar quien lo enchufa (se le manda al Moto)
         list.addView(Button(this).apply {
             isAllCaps = false; textSize = 16f
-            text = if (soc == null) "✎ ¿Con cuánto % llegó el auto?" else "✎ Corregir el % del auto"
+            text = if (soc == null) "✎ ¿Cuánto % marca el tablero?" else "✎ Corregir el % del auto"
             setOnClickListener { socDialog() }
         })
 
@@ -167,8 +167,8 @@ class MainActivity : Activity() {
         val input = EditText(this).apply {
             inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "%"; gravity = Gravity.CENTER; textSize = 30f
         }
-        AlertDialog.Builder(this).setTitle("¿Con cuánto % llegó el auto?")
-            .setMessage("Míralo en el tablero. Se le avisa al teléfono principal.")
+        AlertDialog.Builder(this).setTitle("¿Cuánto % marca el tablero ahora?")
+            .setMessage("El número que se ve ahora, aunque ya esté cargando: el teléfono principal descuenta lo cargado.")
             .setView(input)
             .setPositiveButton("Listo") { _, _ ->
                 val v = input.text.toString().toIntOrNull()

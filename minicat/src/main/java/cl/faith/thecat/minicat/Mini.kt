@@ -250,8 +250,9 @@ object Mini {
     }
 
     /**
-     * El % del auto lo indica quien lo enchufó (pedido del usuario, 30-nov): se usa al tiro aquí y se manda al Moto
-     * ("minicat-soc <%> <hora> <firma>"), que lo toma como lectura de llegada y lo vuelve a publicar para todos.
+     * El % que marca el tablero AHORA (pedido del usuario, 30-nov): se usa al tiro aquí y se manda al Moto
+     * ("minicat-soc <%> <hora> <firma>"), que lo toma como lectura (si ya estaba cargando, la llegada la calcula hacia
+     * atrás con lo cargado) y lo vuelve a publicar para todos.
      */
     fun setSoc(c: Context, soc: Int) {
         val t = System.currentTimeMillis()

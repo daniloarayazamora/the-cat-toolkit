@@ -59,6 +59,9 @@ object ArrivalPanel {
         render(); bumpTimeout()
     } }
 
+    /** Con la carga en curso la lectura es la de ahora (la llegada se calcula hacia atrás con lo ya cargado). */
+    private fun arrivalTitle() = if (Charger.chargingAtHomeNow()) "¿Cuánto marca el tablero ahora?" else "¿Con cuánto llegó el auto?"
+
     /** Al empezar un viaje: sugiere leer el % de salida (opcional). [estimated] = la estimación que queda si no. */
     fun showDeparture(c: Context, estimated: Int) { main.post {
         app = c.applicationContext
@@ -75,7 +78,7 @@ object ArrivalPanel {
         app = c.applicationContext
         if (!Settings.canDrawOverlays(app)) return@post
         departure = false
-        title?.text = "¿Con cuánto llegó el auto?"
+        title?.text = arrivalTitle()
         this.tripId = tripId
         value = suggested.coerceIn(0, 100)
         minutesToFull = null; range = null; fromCamera = false
@@ -143,7 +146,7 @@ object ArrivalPanel {
             text = t; textSize = size; isAllCaps = false; setOnClickListener { bumpTimeout(); onClick() }
         }
         val title = TextView(c).apply {
-            text = if (departure) "¿Con cuánto sales? (opcional)" else "¿Con cuánto llegó el auto?"
+            text = if (departure) "¿Con cuánto sales? (opcional)" else arrivalTitle()
             textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
         }
         this.title = title

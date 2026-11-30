@@ -80,6 +80,12 @@ class StatsTest {
         // Solo cuenta el primero: 14 % de 31,4 kWh en 30 km = 146,5 Wh/km
         assertEquals(146.5, TripUseCalc.learnedWhPerKm(trips)!!, 0.1)
     }
+    /** Lectura con la carga en curso: 60 % ahora tras 3,5 kWh (90 %) ⇒ llegó con ≈ 50 %. */
+    @Test fun llegadaHaciaAtrasConLaCargaEnCurso() {
+        assertEquals(50, Charger.preChargeSoc(60, 3.5, 0.9, 31.5))
+        assertEquals(60, Charger.preChargeSoc(60, 0.0, 0.9))
+        assertEquals(0, Charger.preChargeSoc(5, 10.0, 0.9))           // nunca bajo 0
+    }
     @Test fun registroDeCargaCalculaPorcentajeInicial() {
         val r = ChargeLog.record(1L, 1L, 2L, "casa", 16.456, 47.2, 95.4, false)
         assertEquals(16.46, r.getDouble("kwh"), 1e-9); assertEquals(95, r.getInt("pct_fin")); assertEquals(48, r.getInt("pct_inicio"))

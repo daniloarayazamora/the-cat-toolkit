@@ -144,7 +144,13 @@ object Charger {
      */
     fun estimateSource(c: Context): String {
         val p = prefs(c)
-        return if (p.getInt("arrival_soc", -1) >= 0 && !p.getBoolean("arrival_est", false)) "lectura + cargador" else "estimado"
+        val a = p.getInt("arrival_soc", -1)
+        return when {
+            a >= 0 && p.getBoolean("arrival_est", false) -> "estimado"
+            a == 100 -> "lleno verificado"                 // el 100 % solo se da por hecho después de verificarlo
+            a >= 0 -> "lectura + cargador"
+            else -> "estimado"
+        }
     }
 
     /** Mini Cat indicó con cuánto % llegó el auto (lo enchufó otra persona): vale como lectura de llegada. */
@@ -453,8 +459,29 @@ object Charger {
      * % de llegada indicado por ti (panel al bajarte). Si la carga ya empezó después del viaje, lo cargado hasta
      * ahora cuenta desde la llegada. También se envía a ABRP.
      */
+    /**
+     * % con que llegó el auto, a partir de una lectura hecha con la carga ya en curso (pedido del usuario, 30-nov):
+     * la lectura vale para ese momento; antes de enchufar tenía [soc] menos lo que entregó el cargador desde entonces.
+     */
+    fun preChargeSoc(soc: Int, kwhSincePlug: Double, efficiency: Double, batteryKwh: Double = BATTERY_KWH): Int =
+        Math.round(soc - kwhSincePlug * efficiency / batteryKwh * 100).toInt().coerceIn(0, soc)
+
+    /** ¿El cargador de la casa está cargando el auto ahora (dato fresco)? */
+    fun chargingAtHomeNow() = homeCharging()
+
     fun setArrival(c: Context, soc: Int, tripId: Long) {
         val p = prefs(c)
+        // Lectura con la carga ya en curso (enchufado hace rato): es el % de AHORA, no el de llegada. Si se tomara como
+        // llegada, lo ya cargado se sumaría dos veces. Se corrige el estimado desde ahora y la llegada se calcula hacia atrás.
+        val sess = p.getFloat("sess_kwh", 0f).toDouble()
+        if (homeCharging() && sess >= 0.1) {
+            val pre = preChargeSoc(soc, sess, efficiency(c))
+            p.edit().putLong("arrival_id", tripId).putLong("arrival_ms", System.currentTimeMillis()).apply()
+            setChargingReading(c, soc, null)
+            runCatching { Store(c).setArrival(tripId, pre) }
+            Events.add("lectura con la carga en curso: $soc % ahora (llegó con ≈ $pre %, ya se habían cargado %.1f kWh)".format(sess))
+            return
+        }
         // Lo cargado en esta sesión cuenta desde la llegada SOLO si el cargador está respondiendo y cargando ahora.
         // Con un dato viejo (sin conexión) no se sabe nada: se parte de cero (28-nov: un dato de las 08:52 sumó
         // 16,7 kWh de la carga de la noche a la lectura de las 11:28 y la pila mostró 100 % en vez de 65 %).
