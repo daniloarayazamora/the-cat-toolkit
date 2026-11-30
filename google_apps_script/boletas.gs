@@ -102,6 +102,14 @@ function doPost(e) {
         if (i >= 0) conf.getRange(i + 2, 2).setNumberFormat('@').setValue(v); else { conf.appendRow([k, v]); conf.getRange(conf.getLastRow(), 2).setNumberFormat('@').setValue(v); }
       }
       r = { config: d.config };
+    } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta (reemplaza el del mismo nombre)
+      const a = d.archivo;
+      const it = DriveApp.getRootFolder().getFoldersByName(a.carpeta);
+      const carpeta = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(a.carpeta);
+      const viejos = carpeta.getFilesByName(a.nombre);
+      while (viejos.hasNext()) viejos.next().setTrashed(true);
+      const f = carpeta.createFile(Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre));
+      r = { id: f.getId(), url: f.getUrl(), carpeta: carpeta.getUrl(), bytes: f.getSize() };
     } else if (d.precios || d.historia) {        // historia de bencina equivalente (tools/bencina_historia.py)
       r = cargarHistoriaBencina(d);
     } else {
