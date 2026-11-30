@@ -389,7 +389,7 @@ object CloudSync {
     private fun r1(v: Double) = Math.round(v * 10) / 10.0
     private fun r2(v: Double) = Math.round(v * 100) / 100.0
 
-    /** Quién hizo el viaje: el dueño ("Danilo") para los de esta app, "Mini Cat · Sofía" para los que mandó Mini Cat. */
+    /** Quién hizo el viaje: el nombre del dueño para los de esta app, "Mini Cat · Sofía" para los que mandó Mini Cat. */
     private fun origin(c: Context, t: JSONObject): String = when (t.optString("origen", "")) {
         "minicat" -> "Mini Cat" + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" }?.let { " · $it" } ?: "")
         "moto", "" -> Config.ownerName(c) ?: t.optString("origen", "")
