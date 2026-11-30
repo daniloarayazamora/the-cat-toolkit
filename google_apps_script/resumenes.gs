@@ -54,6 +54,7 @@ function enviar(tipo, desde, hasta, prueba) {
   const viajes = filas(libro.getSheetByName('Viajes'));
   const cargas = filas(libro.getSheetByName('Cargas'));
   const ingresos = filas(libro.getSheetByName('Ingresos'), true);
+  const bencina = filas(libro.getSheetByName('Bencina equivalente'), true);
 
   // Período anterior: semana anterior, mes anterior o año anterior
   const ant = tipo === 'semana' ? [hace(desde, 7), desde]
@@ -88,14 +89,17 @@ function enviar(tipo, desde, hasta, prueba) {
     fila('Fuera', n1(c.fuera) + ' kWh', n1(cAnt.fuera) + ' kWh') +
     fila('Tiempo cargando', horas(c.horas * 60), horas(cAnt.horas * 60)));
   // Balance: lo que ganó el auto (Uber, DiDi) y lo que costó su energía, del período y desde el comienzo
-  const b = balance(ingresos, cargas, desde, hasta), bAnt = balance(ingresos, cargas, ant[0], ant[1]);
-  const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta);
+  const b = balance(ingresos, cargas, desde, hasta, bencina), bAnt = balance(ingresos, cargas, ant[0], ant[1], bencina);
+  const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta, bencina);
   html += tabla('💰 Balance', columnas,
     fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing)) +
     fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
-    fila('<b>Neto</b>', pesos(b.ing - b.gas), pesos(bAnt.ing - bAnt.gas)));
+    fila('<b>Neto</b>', pesos(b.ing - b.gas), pesos(bAnt.ing - bAnt.gas)) +
+    fila('Bencina que habría gastado un Kia Morning', pesos(b.ben), pesos(bAnt.ben)) +
+    fila('<b>Ahorro vs bencina</b>', pesos(b.ben - b.gas), pesos(bAnt.ben - bAnt.gas)));
   html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
-    `gasto en energía <b>${pesos(bTot.gas)}</b> · neto <b>${pesos(bTot.ing - bTot.gas)}</b></p>`;
+    `gasto en energía <b>${pesos(bTot.gas)}</b> · neto <b>${pesos(bTot.ing - bTot.gas)}</b> · ` +
+    `ahorro vs bencina <b>${pesos(bTot.ben - bTot.gas)}</b> (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93)</p>`;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
   html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
@@ -168,8 +172,9 @@ function resumenViajes(fs) {
 }
 
 /** Ganancias (pestaña Ingresos) y gasto en energía (columna Costo de Cargas) en [desde, hasta). */
-function balance(ingresos, cargas, desde, hasta) {
+function balance(ingresos, cargas, desde, hasta, bencina) {
   return {
+    ben: (bencina || []).filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
     ing: ingresos.filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
     gas: cargas.filter(f => entre(f['Inicio'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
   };

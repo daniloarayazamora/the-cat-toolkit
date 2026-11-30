@@ -181,7 +181,8 @@ object CloudSync {
         putTab(token, id, TABS[0], tripRows(c))
         val receipts = runCatching { Receipts.parse(readTab(token, id, "Boletas")) }.getOrDefault(emptyList())
         putTab(token, id, TABS[1], chargeRows(c, receipts))
-        saveBalance(c, receipts, runCatching { readTab(token, id, "Ingresos") }.getOrDefault(emptyList()))
+        saveBalance(c, receipts, runCatching { readTab(token, id, "Ingresos") }.getOrDefault(emptyList()),
+            runCatching { readTab(token, id, "Bencina equivalente") }.getOrDefault(emptyList()))
         if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
             formatSheet(token, id, props)
             prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
@@ -190,7 +191,7 @@ object CloudSync {
 
     // ------------------------------------------------------------ formato de la planilla (una vez por versión)
 
-    private const val FORMAT_VERSION = 2
+    private const val FORMAT_VERSION = 3
     @Volatile private var linkSep = ";"
 
     /** Link de Maps como texto corto "🗺 Ver" (fórmula HYPERLINK). */
@@ -235,7 +236,7 @@ object CloudSync {
             val p = sh.getJSONObject("properties")
             val sid = p.getInt("sheetId"); val title = p.getString("title")
             if (title != TABS[0] && title != TABS[1]) continue   // Boletas, Base sin auto, Config: las maneja el script
-            val cols = if (title == TABS[0]) 15 else 14
+            val cols = if (title == TABS[0]) 16 else 14
             // Se borra lo aplicado antes (para poder volver a aplicar una versión nueva)
             sh.optJSONArray("bandedRanges")?.let { b -> for (k in 0 until b.length())
                 reqs.put(JSONObject().put("deleteBanding", JSONObject().put("bandedRangeId", b.getJSONObject(k).getInt("bandedRangeId")))) }
@@ -267,6 +268,7 @@ object CloudSync {
                 center(sid, 8, 9); numFmt(sid, 9, 10, "NUMBER", "0"); numFmt(sid, 10, 11, "NUMBER", "0.0\" °C\"")
                 numFmt(sid, 11, 13, "NUMBER", "0.0"); center(sid, 13, 15)
                 width(sid, 2, 8, 78); width(sid, 8, 9, 82); width(sid, 9, 13, 78); width(sid, 13, 14, 70); width(sid, 14, 15, 95)
+                numFmt(sid, 15, 16, "NUMBER", "0.00\" l\""); width(sid, 15, 16, 90)
                 scale(sid, 9, lowGood = true)                                   // Wh/km: verde bajo, rojo alto
                 textRule(sid, 8, 9, "estimado", "9E9E9E", null)                  // estimado en gris
                 textRule(sid, 8, 9, "sí", "137333", "E6F4EA")                    // medido en verde
@@ -285,7 +287,7 @@ object CloudSync {
     }
 
     /** Ganancias (pestaña Ingresos) y gasto de cada carga, para la tarjeta de balance de la pantalla principal. */
-    private fun saveBalance(c: Context, receipts: List<Receipts.Receipt>, ingresos: List<List<String>>) {
+    private fun saveBalance(c: Context, receipts: List<Receipts.Receipt>, ingresos: List<List<String>>, bencina: List<List<String>> = emptyList()) {
         val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
         val merged = Receipts.merge(logged.map { j ->
             Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
@@ -293,14 +295,21 @@ object CloudSync {
         val spent = merged.costs.map { (i, k) -> Finance.Entry(logged[i].optLong("inicio"), k.total) } +
             merged.extras.map { Finance.Entry(it.startMs, it.cost.total) }
         val df = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
-        val h = ingresos.firstOrNull() ?: emptyList()
-        val fi = h.indexOf("Fecha"); val mi = h.indexOf("Monto")
-        val income = if (fi < 0 || mi < 0) emptyList() else ingresos.drop(1).mapNotNull { r ->
-            val ms = runCatching { df.parse(r[fi])!!.time }.getOrNull() ?: return@mapNotNull null
-            val amt = r.getOrNull(mi)?.replace(Regex("[^0-9-]"), "")?.toIntOrNull() ?: return@mapNotNull null
-            Finance.Entry(ms, amt)
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = df.timeZone }
+        /** Columna de fecha y de monto de una pestaña con encabezado ("$12.345" o 12345). */
+        fun entries(tab: List<List<String>>, amount: String): List<Finance.Entry> {
+            val h = tab.firstOrNull() ?: return emptyList()
+            val fi = h.indexOf("Fecha"); val mi = h.indexOf(amount)
+            if (fi < 0 || mi < 0) return emptyList()
+            return tab.drop(1).mapNotNull { r ->
+                val f = r.getOrNull(fi) ?: return@mapNotNull null
+                val ms = runCatching { df.parse(f)!!.time }.getOrNull() ?: runCatching { day.parse(f)!!.time + 12 * 3_600_000L }.getOrNull()
+                    ?: return@mapNotNull null
+                val amt = r.getOrNull(mi)?.replace(Regex("[^0-9-]"), "")?.toIntOrNull() ?: return@mapNotNull null
+                Finance.Entry(ms, amt)
+            }
         }
-        Finance.save(c, income, spent)
+        Finance.save(c, entries(ingresos, "Monto"), spent, entries(bencina, "Costo"))
     }
 
     /** Valores de una pestaña como texto (vacío si no existe). */
@@ -353,7 +362,7 @@ object CloudSync {
 
     fun tripRows(c: Context): List<List<Any?>> {
         val head = listOf("Inicio", "Fin", "Minutos", "Km", "% salida", "% llegada", "% usado", "kWh", "Medido", "Wh/km",
-            "Temp °C", "Viento km/h", "Viento de frente km/h", "Origen", "Mapa")
+            "Temp °C", "Viento km/h", "Viento de frente km/h", "Origen", "Mapa", "Litros Morning")
         val rows = Store(c).all().filter { it.optBoolean("terminado") }.sortedBy { it.optLong("inicio", it.optLong("id")) }.map { t ->
             val use = TripUseCalc.of(t)
             val km = t.optDouble("km", 0.0)
@@ -362,7 +371,7 @@ object CloudSync {
                 num(t, "soc_salida") ?: num(t, "carga_inicial"), num(t, "soc_llegada") ?: num(t, "carga_final"),
                 use?.let { r1(it.pct) }, use?.let { r2(it.kwh) }, use?.let { if (it.measured) "sí" else "estimado" },
                 use?.takeIf { km > 0 }?.let { Math.round(it.kwh * 1000 / km) }, num(t, "temp_c"), num(t, "viento_kmh"),
-                num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"))
+                num(t, "viento_frente_kmh"), t.optString("origen", ""), link(route, "🗺 Ver"), num(t, "litros_morning"))
         }
         return listOf(head) + rows
     }

@@ -188,7 +188,7 @@ class MainActivity : Activity() {
         // (cabe hasta −$10.000.000; si la pantalla es angosta, la letra se achica en vez de cortar el número)
         val grid = android.widget.GridLayout(this).apply { columnCount = 3 }
         fun cell(t: String, bold: Boolean = false, color: Int? = null, alignEnd: Boolean = true, weight: Float = 1f) = grid.addView(TextView(this).apply {
-            text = t; textSize = 16f; maxLines = 1; if (bold) setTypeface(typeface, Typeface.BOLD); color?.let { setTextColor(it) }
+            text = t; textSize = 16f; maxLines = if (alignEnd) 1 else 2; if (bold) setTypeface(typeface, Typeface.BOLD); color?.let { setTextColor(it) }
             gravity = if (alignEnd) android.view.Gravity.END else android.view.Gravity.START
             if (alignEnd) setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
             setPadding((4 * d).toInt(), (3 * d).toInt(), (4 * d).toInt(), (3 * d).toInt())
@@ -206,10 +206,16 @@ class MainActivity : Activity() {
         cell(Finance.pesos(b.total.spent), color = red, weight = 1.1f); cell(Finance.pesos(b.recent.spent), color = red, weight = 1.1f)
         cell("Neto", alignEnd = false, bold = true, weight = 0.8f)
         for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red, weight = 1.1f)
+        if (b.total.fuel > 0) {
+            cell("Ahorro vs bencina", alignEnd = false, weight = 0.8f)
+            for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.saving), bold = true, color = if (s.saving >= 0) green else red, weight = 1.1f)
+        }
         list.addView(grid, LinearLayout.LayoutParams(-1, -2))
         list.addView(TextView(this).apply {
             textSize = 12f; alpha = 0.6f
-            text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)."
+            text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)." +
+                if (b.total.fuel > 0) " Ahorro: lo que habría gastado en bencina 93 un Kia Morning 1.0 en tus mismos viajes " +
+                    "(${Finance.pesos(b.total.fuel)} en total) menos lo que gastaste en energía." else ""
         })
     }
 

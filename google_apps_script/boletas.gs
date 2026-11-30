@@ -57,6 +57,11 @@ function doGet(e) {
   const accion = ok && e.parameter.accion;
   if (accion === 'instalarIngresos')
     return ContentService.createTextOutput(JSON.stringify({ disparadores: instalarIngresos() })).setMimeType(ContentService.MimeType.JSON);
+  if (accion === 'tabla' && ['Cargas', 'Viajes'].includes(e.parameter.nombre)) {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(e.parameter.nombre);
+    return ContentService.createTextOutput(JSON.stringify({ filas: sh ? sh.getDataRange().getDisplayValues() : [] }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   if (accion === 'cartolas') {
     // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
     const out = [], it = carpeta('Cartolas', 'Banco').getFiles();
@@ -85,6 +90,8 @@ function doPost(e) {
     else if (d.claveCartolas) {                     // la manda el computador una vez; queda cifrada en Drive
       guardarClaveCartolas(d.claveCartolas);
       r = Object.assign({ claveGuardada: true }, actualizarIngresos());
+    } else if (d.precios || d.historia) {        // historia de bencina equivalente (tools/bencina_historia.py)
+      r = cargarHistoriaBencina(d);
     } else {
       const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Ingresos', ['Fecha', 'App', 'Monto', 'Descripción', 'Documento']);
       if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, 5).clearContent();
@@ -122,6 +129,7 @@ function actualizarBoletas() {
     const r = actualizarBoletasSinLock();
     // Con las boletas al día, los ingresos de las cartolas (Uber, DiDi) → pestaña Ingresos
     const props = PropertiesService.getScriptProperties();
+    try { r.bencina = actualizarBencina(); } catch (e) { r.bencina = { error: String(e) }; }
     if (!r.pendientes && props.getProperty('CARTOLA_NUEVA')) {
       try { r.ingresos = actualizarIngresos(); props.deleteProperty('CARTOLA_NUEVA'); } catch (e) { r.ingresos = { error: String(e) }; }
     }

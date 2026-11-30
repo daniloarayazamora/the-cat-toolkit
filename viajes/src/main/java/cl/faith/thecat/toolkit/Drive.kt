@@ -149,6 +149,8 @@ object Drive {
     /** Último clima consultado (null hasta la primera respuesta). */
     @Volatile var wx: Wx? = null; private set
     private var wxTrip = WxTrip()
+    /** Bencina que habría gastado un Kia Morning en este mismo viaje (balance: ahorro vs bencina). */
+    private var morning = Gasoline.Meter()
     private var wxBusy = false
     private var wxAt: Location? = null
     private var wxLastLoc: Location? = null
@@ -296,7 +298,7 @@ object Drive {
             p.getFloat("bias", 0f).toDouble(), p.getInt("bias_n", 0))
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
-        wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null
+        wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter()
         startSoc = Charger.endExternal(app) ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
         lastMovingMs = SystemClock.elapsedRealtime()
         leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
@@ -543,6 +545,10 @@ object Drive {
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
                 headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) }))
             updateWeather(loc, wall)
+            runCatching {
+                morning.feed(loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 } ?: s.speedKmh?.toDouble(),
+                    loc?.let { dem?.elevation(it.latitude, it.longitude) })
+            }
             // Resumen cada minuto y al terminar; viaje terminado tras 3 min detenido
             if (s.ended && !savedEnd) { saveTrip(ended = true); savedEnd = true }
             else if (!s.ended) { savedEnd = false; if (wall - lastSaved > 60_000) saveTrip(ended = false) }
@@ -629,6 +635,7 @@ object Drive {
         lastSaved = System.currentTimeMillis()
         runCatching { e.tripJson(lastSaved, ended, LearnedConsumption(prefs(app)).whPerKm())
             .put("soc_salida", startSoc?.let { Math.round(it).toInt() } ?: JSONObject.NULL)
+            .put("litros_morning", Math.round(morning.liters * 100) / 100.0)
             .let { wxTrip.toJson(it) }
             .apply {
                 startLoc?.let { put("ini_lat", Places.round(it.latitude)).put("ini_lon", Places.round(it.longitude)) }
