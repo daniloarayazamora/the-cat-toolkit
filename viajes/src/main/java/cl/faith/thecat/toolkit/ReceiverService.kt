@@ -110,7 +110,7 @@ class ReceiverService : Service() {
         return START_STICKY
     }
 
-    /** Avisos de Mini Cat for Charge por el Wi-Fi de la casa (UDP 47622): "minicat-stop <hora>". */
+    /** Avisos de Mini Cat for Charge por el Wi-Fi de la casa (UDP 47622): "minicat-stop <hora>" y "minicat-soc <%> …". */
     private fun listenMiniCat() {
         runCatching {
             java.net.DatagramSocket(MINICAT_PORT).use { sock ->
@@ -120,6 +120,18 @@ class ReceiverService : Service() {
                     val pkt = java.net.DatagramPacket(buf, buf.size)
                     sock.receive(pkt)
                     val msg = String(pkt.data, 0, pkt.length).trim()
+                    // "minicat-soc <%> <hora> <firma>": el % que indicó quien enchufó el auto
+                    if (msg.startsWith("minicat-soc ")) {
+                        val p = msg.split(" ")
+                        val soc = p.getOrNull(1)?.toIntOrNull(); val at = p.getOrNull(2)?.toLongOrNull()
+                        if (soc != null && at != null && at != lastMs && soc in 0..100 &&
+                            p.getOrNull(3) == ShareCrypto.sign("minicat-soc $soc $at") &&
+                            kotlin.math.abs(System.currentTimeMillis() - at) < 10 * 60_000L) {
+                            lastMs = at
+                            Charger.onMiniCatSoc(this, soc)
+                        }
+                        continue
+                    }
                     val t = msg.removePrefix("minicat-stop ").toLongOrNull() ?: continue
                     if (!msg.startsWith("minicat-stop") || t == lastMs) continue   // se envía repetido
                     lastMs = t

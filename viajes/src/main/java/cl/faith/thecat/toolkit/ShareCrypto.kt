@@ -17,6 +17,13 @@ object ShareCrypto {
     var keyB64: String = ""
     private fun key() = SecretKeySpec(Base64.getDecoder().decode(keyB64), "AES")
 
+    /** Firma corta (HMAC-SHA256 con la misma clave) para los avisos por el Wi-Fi de la casa. */
+    fun sign(msg: String): String {
+        val mac = javax.crypto.Mac.getInstance("HmacSHA256")
+        mac.init(javax.crypto.spec.SecretKeySpec(java.util.Base64.getDecoder().decode(keyB64), "HmacSHA256"))
+        return mac.doFinal(msg.toByteArray()).take(12).joinToString("") { "%02x".format(it) }
+    }
+
     fun encrypt(plain: String): String {
         val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key(), GCMParameterSpec(128, iv)) }

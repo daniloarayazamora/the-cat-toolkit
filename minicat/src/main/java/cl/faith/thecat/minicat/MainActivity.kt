@@ -107,6 +107,13 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL; topMargin = (8 * d).toInt(); bottomMargin = (16 * d).toInt()
         })
 
+        // El % del auto lo puede indicar quien lo enchufa (se le manda al Moto)
+        list.addView(Button(this).apply {
+            isAllCaps = false; textSize = 16f
+            text = if (soc == null) "✎ ¿Con cuánto % llegó el auto?" else "✎ Corregir el % del auto"
+            setOnClickListener { socDialog() }
+        })
+
         // Meta
         val cur = Mini.target(this)
         list.addView(LinearLayout(this).apply {
@@ -154,6 +161,20 @@ class MainActivity : Activity() {
                 render()
             }
             .addOnFailureListener { Toast.makeText(this, "No se pudo abrir el lector: ${it.message}", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun socDialog() {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "%"; gravity = Gravity.CENTER; textSize = 30f
+        }
+        AlertDialog.Builder(this).setTitle("¿Con cuánto % llegó el auto?")
+            .setMessage("Míralo en el tablero. Se le avisa al teléfono principal.")
+            .setView(input)
+            .setPositiveButton("Listo") { _, _ ->
+                val v = input.text.toString().toIntOrNull()
+                if (v == null || v !in 0..100) Toast.makeText(this, "Escribe un número de 0 a 100", Toast.LENGTH_SHORT).show()
+                else { Mini.setSoc(this, v); Toast.makeText(this, "Auto: $v %. Avisado al teléfono principal.", Toast.LENGTH_SHORT).show(); render() }
+            }.setNegativeButton("Cancelar", null).show()
     }
 
     private fun settings() {

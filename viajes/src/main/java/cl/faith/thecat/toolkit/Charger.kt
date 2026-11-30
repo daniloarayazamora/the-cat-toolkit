@@ -138,6 +138,12 @@ object Charger {
         Events.add("Mini Cat detuvo la carga (no se valida el llenado)")
     }
 
+    /** Mini Cat indicó con cuánto % llegó el auto (lo enchufó otra persona): vale como lectura de llegada. */
+    fun onMiniCatSoc(c: Context, soc: Int) = exec.execute {
+        setArrival(c.applicationContext, soc, 0L)
+        Events.add("Mini Cat: el auto llegó con $soc %")
+    }
+
     private fun client(c: Context): TuyaLocal {
         val p = prefs(c)
         return TuyaLocal(p.getString("ip", "")!!, p.getString("key", "")!!)

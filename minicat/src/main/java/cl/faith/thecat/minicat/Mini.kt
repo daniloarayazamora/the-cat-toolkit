@@ -249,6 +249,36 @@ object Mini {
         listener?.invoke(); serviceListener?.invoke()
     }
 
+    /**
+     * El % del auto lo indica quien lo enchufó (pedido del usuario, 30-nov): se usa al tiro aquí y se manda al Moto
+     * ("minicat-soc <%> <hora> <firma>"), que lo toma como lectura de llegada y lo vuelve a publicar para todos.
+     */
+    fun setSoc(c: Context, soc: Int) {
+        val t = System.currentTimeMillis()
+        estimator.baseSoc = soc.toDouble(); estimator.baseMs = t; estimator.kwh = 0.0
+        saveEstimator(c.applicationContext)
+        val body = "minicat-soc $soc $t"
+        broadcast(c.applicationContext, body + " " + ShareCrypto.sign(body))
+        listener?.invoke(); serviceListener?.invoke()
+    }
+
+    /** Un mensaje por UDP a toda la red de la casa, dos veces (el router no deja pasar broadcasts). */
+    private fun broadcast(c: Context, text: String) = Thread {
+        runCatching {
+            val base = localAddress(c) ?: return@Thread
+            val msg = text.toByteArray()
+            DatagramSocket().use { s ->
+                repeat(2) {
+                    for (i in 1..254) {
+                        val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], i.toByte()))
+                        runCatching { s.send(DatagramPacket(msg, msg.size, ip, MOTO_PORT)) }
+                    }
+                    Thread.sleep(500)
+                }
+            }
+        }
+    }.start()
+
     /** "minicat-stop <hora>" por UDP a toda la red de la casa (el router no deja pasar broadcasts). */
     private fun announceStop(c: Context, t: Long) = Thread {
         runCatching {
