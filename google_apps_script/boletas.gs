@@ -53,6 +53,19 @@ function doGet(e) {
     const conf = SpreadsheetApp.getActiveSpreadsheet().getSheetByName('Config');
     if (conf) conf.getRange(2, 2).setValue(ScriptApp.getService().getUrl());
   }
+  const accion = ok && e.parameter.accion;
+  if (accion === 'cartolas') {
+    // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
+    const out = [], it = carpeta('Cartolas', 'Banco').getFiles();
+    while (it.hasNext()) { const f = it.next(); out.push({ id: f.getId(), nombre: f.getName() }); }
+    return ContentService.createTextOutput(JSON.stringify({ cartolas: out })).setMimeType(ContentService.MimeType.JSON);
+  }
+  if (accion === 'cartola') {
+    const f = DriveApp.getFileById(e.parameter.id);
+    if (!/^Cartola /.test(f.getName())) return ContentService.createTextOutput('{"error":"no es una cartola"}');
+    return ContentService.createTextOutput(JSON.stringify({ nombre: f.getName(), pdf: Utilities.base64Encode(f.getBlob().getBytes()) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   const r = ok ? actualizarBoletas() : { error: 'clave incorrecta' };
   return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -132,6 +145,8 @@ function actualizarBoletasSinLock() {
     { q: `from:info@appcopec.com after:${DESDE_GMAIL}`, leer: m => /burger/i.test(m.asunto) ? [] : copecDeHtml(m.html), prov: 'Copec' },
     { q: `from:noreply@bills.enelx.com after:${DESDE_GMAIL}`, leer: m => enelX(textoPdf(m.pdf())), prov: 'Enel X' },
     { q: `from:cl_facturacion_distribucion@mail.gosocket.net after:${DESDE_GMAIL}`, leer: m => /enex/i.test(m.asunto) ? enex(textoPdf(m.pdf()), m.asunto) : [], prov: 'Enex' },
+    // Cartolas de CuentaRUT del dueño (no las de familiares que llegan reenviadas): se guardan con su clave, sin abrir
+    { q: `from:(bancoestado@correo.bancoestado.cl OR bancoestado@bancoestado.cl) subject:cartola`, leer: m => cartola(m), prov: 'Cartola' },
     { q: `from:boletaelectronica@chilquinta.cl after:${DESDE_GMAIL}`, leer: m => chilquinta(textoPdf(m.pdf())).filter(b => casa.has(b.direccion)), prov: 'Chilquinta' },
   ];
   for (const f of fuentes) {
@@ -140,6 +155,7 @@ function actualizarBoletasSinLock() {
       if (!tiempo()) { pendientes++; continue; }
       try {
         const m = gmailMensaje(id);
+        if (f.prov === 'Cartola') { f.leer(m); hechos.add(id); continue; }
         for (const b of f.leer(m) || []) {
           if (vistos.has(b.id)) continue;
           b.proveedor = f.prov;
@@ -270,6 +286,17 @@ function mesDe(iso) { return MESES_CORTOS[parseInt(String(iso).slice(5, 7), 10) 
 
 // ------------------------------------------------------------ Gmail, Drive y planilla
 
+/** Guarda el PDF de la cartola tal como llegó (con su clave) en Banco/Cartolas, si es del dueño de la cuenta. */
+function cartola(m) {
+  const sin = a => String(a).toLowerCase().replace(/.*</, '').replace(/>.*/, '').replace(/\.(?=[^@]*@gmail\.com)/g, '');
+  if (sin(m.para) !== sin(Session.getEffectiveUser().getEmail())) return;     // reenviada de otra persona
+  const pdf = m.pdf();
+  if (!pdf) return;
+  const dir = carpeta('Cartolas', 'Banco');
+  const nombre = `Cartola CuentaRUT ${m.fecha}.pdf`;
+  if (!dir.getFilesByName(nombre).hasNext()) dir.createFile(pdf.copyBlob().setName(nombre));
+}
+
 /** Si Gmail dice que se excedió la cuota por minuto, espera y reintenta (hasta 3 veces). */
 function conReintentos(f) {
   for (let i = 0; ; i++) {
@@ -307,11 +334,13 @@ function gmailMensaje(id) {
   (function recorrer(p) { if (!p) return; partes.push(p); (p.parts || []).forEach(recorrer); })(msg.payload);
   const dec = d => Utilities.newBlob(bytes(d)).getDataAsString('UTF-8');
   const html = partes.filter(p => p.mimeType === 'text/html' && p.body && p.body.data).map(p => dec(p.body.data)).join('\n');
-  const asunto = ((msg.payload.headers || []).find(h => h.name.toLowerCase() === 'subject') || {}).value || '';
+  const cab = n => ((msg.payload.headers || []).find(h => h.name.toLowerCase() === n) || {}).value || '';
+  const asunto = cab('subject');
+  const fecha = Utilities.formatDate(new Date(Number(msg.internalDate)), 'America/Santiago', 'yyyy-MM-dd HHmm');
   const adj = partes.find(p => p.filename && /\.pdf$/i.test(p.filename) && p.body && p.body.attachmentId);
   let pdfBlob;
   return {
-    asunto: asunto, html: html,
+    asunto: asunto, html: html, para: cab('to'), fecha: fecha,
     pdf: () => {
       if (!adj) return null;
       if (!pdfBlob) {
@@ -350,11 +379,11 @@ function guardarPdf(prov, b, adjunto, html) {
   return dir.createFile(blob.setName(nombre)).getUrl();
 }
 
-/** Carpeta Boletas/<nombre> junto a la planilla (la crea si falta); nombre vacío = la carpeta Boletas. */
-function carpeta(nombre) {
+/** Carpeta <raiz>/<nombre> junto a la planilla (la crea si falta); nombre vacío = la raíz (por omisión Boletas). */
+function carpeta(nombre, raiz) {
   const padre = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents().next();
   const sub = (p, n) => { const it = p.getFoldersByName(n); return it.hasNext() ? it.next() : p.createFolder(n); };
-  const boletas = sub(padre, 'Boletas');
+  const boletas = sub(padre, raiz || 'Boletas');
   return nombre ? sub(boletas, nombre) : boletas;
 }
 
