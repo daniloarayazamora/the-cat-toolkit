@@ -61,7 +61,9 @@ function doGet(e) {
     const hoy = new Date(); enviar('semana', hace(hoy, 7), hoy, true);
     return ContentService.createTextOutput(JSON.stringify({ ok: true })).setMimeType(ContentService.MimeType.JSON);
   }
-  if (accion === 'tabla' && ['Cargas', 'Viajes', 'Tips'].includes(e.parameter.nombre)) {
+  if (accion === 'peajes')                // llena la pestaña Peajes; devuelve solo cuántas filas y el total
+    return ContentService.createTextOutput(JSON.stringify(actualizarPeajes())).setMimeType(ContentService.MimeType.JSON);
+  if (accion === 'tabla' && ['Cargas', 'Viajes', 'Tips', 'Peajes'].includes(e.parameter.nombre)) {
     const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(e.parameter.nombre);
     return ContentService.createTextOutput(JSON.stringify({ filas: sh ? sh.getDataRange().getDisplayValues() : [] }))
       .setMimeType(ContentService.MimeType.JSON);
@@ -157,6 +159,7 @@ function actualizarBoletas() {
     // Con las boletas al día, los ingresos de las cartolas (Uber, DiDi) → pestaña Ingresos
     const props = PropertiesService.getScriptProperties();
     try { r.bencina = actualizarBencina(); } catch (e) { r.bencina = { error: String(e) }; }
+    try { r.peajes = actualizarPeajes(); } catch (e) { r.peajes = { error: String(e) }; }
     if (!r.pendientes && props.getProperty('CARTOLA_NUEVA')) {
       try { r.ingresos = actualizarIngresos(); props.deleteProperty('CARTOLA_NUEVA'); } catch (e) { r.ingresos = { error: String(e) }; }
     }
