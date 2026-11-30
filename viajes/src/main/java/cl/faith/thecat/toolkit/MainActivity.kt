@@ -184,20 +184,28 @@ class MainActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 18f; setTypeface(typeface, Typeface.BOLD); text = "💰 Balance del auto"; setPadding(0, (20 * d).toInt(), 0, (4 * d).toInt())
         })
-        val grid = android.widget.GridLayout(this).apply { columnCount = 4 }
-        fun cell(t: String, bold: Boolean = false, color: Int? = null, alignEnd: Boolean = true) = grid.addView(TextView(this).apply {
-            text = t; textSize = 15f; if (bold) setTypeface(typeface, Typeface.BOLD); color?.let { setTextColor(it) }
+        // Filas Ganancias/Gastos/Neto, columnas Total y Últimos 6 meses: cada monto en una sola línea
+        // (cabe hasta −$10.000.000; si la pantalla es angosta, la letra se achica en vez de cortar el número)
+        val grid = android.widget.GridLayout(this).apply { columnCount = 3 }
+        fun cell(t: String, bold: Boolean = false, color: Int? = null, alignEnd: Boolean = true, weight: Float = 1f) = grid.addView(TextView(this).apply {
+            text = t; textSize = 16f; maxLines = 1; if (bold) setTypeface(typeface, Typeface.BOLD); color?.let { setTextColor(it) }
             gravity = if (alignEnd) android.view.Gravity.END else android.view.Gravity.START
-            setPadding((6 * d).toInt(), (3 * d).toInt(), (6 * d).toInt(), (3 * d).toInt())
-        }, android.widget.GridLayout.LayoutParams().apply { columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f); width = 0 })
+            if (alignEnd) setAutoSizeTextTypeUniformWithConfiguration(10, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+            setPadding((4 * d).toInt(), (3 * d).toInt(), (4 * d).toInt(), (3 * d).toInt())
+        }, android.widget.GridLayout.LayoutParams().apply {
+            columnSpec = android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, weight); width = 0
+            height = if (alignEnd) (30 * d).toInt() else android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+        })
         val green = android.graphics.Color.rgb(80, 200, 110); val red = android.graphics.Color.rgb(230, 100, 90)
-        listOf("", "Ganancias", "Gastos", "Neto").forEachIndexed { i, t -> cell(t, alignEnd = i > 0, color = android.graphics.Color.GRAY) }
-        for ((label, s) in listOf("Total" to b.total, "Últimos ${Finance.MONTHS} meses" to b.recent)) {
-            cell(label, alignEnd = false)
-            cell(Finance.pesos(s.income), color = green)
-            cell(Finance.pesos(s.spent), color = red)
-            cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red)
-        }
+        cell("", alignEnd = false, weight = 0.8f)
+        cell("Total", color = android.graphics.Color.GRAY, weight = 1.1f)
+        cell("Últimos ${Finance.MONTHS} meses", color = android.graphics.Color.GRAY, weight = 1.1f)
+        cell("Ganancias", alignEnd = false, weight = 0.8f)
+        cell(Finance.pesos(b.total.income), color = green, weight = 1.1f); cell(Finance.pesos(b.recent.income), color = green, weight = 1.1f)
+        cell("Gastos", alignEnd = false, weight = 0.8f)
+        cell(Finance.pesos(b.total.spent), color = red, weight = 1.1f); cell(Finance.pesos(b.recent.spent), color = red, weight = 1.1f)
+        cell("Neto", alignEnd = false, bold = true, weight = 0.8f)
+        for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red, weight = 1.1f)
         list.addView(grid, LinearLayout.LayoutParams(-1, -2))
         list.addView(TextView(this).apply {
             textSize = 12f; alpha = 0.6f
