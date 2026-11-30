@@ -94,12 +94,12 @@ function enviar(tipo, desde, hasta, prueba) {
   html += tabla('💰 Balance', columnas,
     fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing)) +
     fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
-    fila('<b>Neto</b>', pesos(b.ing - b.gas), pesos(bAnt.ing - bAnt.gas)) +
+    fila('<b>Neto</b>', signo(b.ing - b.gas), signo(bAnt.ing - bAnt.gas)) +
     fila('Bencina que habría gastado un Kia Morning', pesos(b.ben), pesos(bAnt.ben)) +
-    fila('<b>Ahorro vs bencina</b>', pesos(b.ben - b.gas), pesos(bAnt.ben - bAnt.gas)));
+    fila('<b>Ahorro vs bencina</b>', signo(b.ben - b.gas), signo(bAnt.ben - bAnt.gas)));
   html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
-    `gasto en energía <b>${pesos(bTot.gas)}</b> · neto <b>${pesos(bTot.ing - bTot.gas)}</b> · ` +
-    `ahorro vs bencina <b>${pesos(bTot.ben - bTot.gas)}</b> (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
+    `gasto en energía <b>${pesos(bTot.gas)}</b> · neto ${signo(bTot.ing - bTot.gas)} · ` +
+    `ahorro vs bencina ${signo(bTot.ben - bTot.gas)} (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
   html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
@@ -179,6 +179,8 @@ function balance(ingresos, cargas, desde, hasta, bencina) {
     gas: cargas.filter(f => entre(f['Inicio'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
   };
 }
+/** Monto en negrita: verde si es a favor (ahorro, ganancia), rojo si es en contra. */
+function signo(x) { return `<b style="color:${x >= 0 ? '#1e8e3e' : '#d93025'}">${x > 0 ? '+' : ''}${pesos(x)}</b>`; }
 function pesos(x) { return (x < 0 ? '−$' : '$') + Math.round(Math.abs(x)).toLocaleString('es-CL'); }
 
 function resumenCargas(fs) {

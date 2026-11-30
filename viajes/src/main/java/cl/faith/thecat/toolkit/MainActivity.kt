@@ -208,7 +208,7 @@ class MainActivity : Activity() {
         for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red, weight = 1.1f)
         if (b.total.fuel > 0) {
             cell("Ahorro vs bencina", alignEnd = false, weight = 0.8f)
-            for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.saving), bold = true, color = if (s.saving >= 0) green else red, weight = 1.1f)
+            for (s in listOf(b.total, b.recent)) cell((if (s.saving > 0) "+" else "") + Finance.pesos(s.saving), bold = true, color = if (s.saving >= 0) green else red, weight = 1.1f)
         }
         list.addView(grid, LinearLayout.LayoutParams(-1, -2))
         list.addView(TextView(this).apply {
