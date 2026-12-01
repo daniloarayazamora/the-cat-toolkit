@@ -58,6 +58,27 @@ class Guard(
         Fcm.init(ctx, Fcm.TOPIC_COMMANDS, log)
         detector.start()
         if (robbery) startRobbery()
+        Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
+    }
+
+    /** Avisa al Moto cuando la batería del teléfono del auto baja de 20, 10 y 5 % sin estar cargando (una vez cada umbral). */
+    private fun batteryWatch() {
+        var warned = 101
+        while (true) {
+            runCatching {
+                val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 100
+                val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
+                if (plugged) warned = 101
+                else for (t in intArrayOf(20, 10, 5)) if (pct <= t && warned > t) {
+                    warned = t
+                    notifyMoto("info", JSONObject().put("texto", "Batería del teléfono del auto: $pct % y no está cargando." +
+                        if (t <= 5) " Se va a apagar pronto: la vigilancia se detiene." else " Revisa la batería externa o el panel."))
+                    break
+                }
+            }
+            Thread.sleep(5 * 60_000)
+        }
     }
 
     // ---------- Avisos al Moto ----------
