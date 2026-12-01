@@ -31,6 +31,21 @@ object Vigilancia {
     /** Manda una orden al teléfono del auto (bloqueante; llamar fuera del hilo principal). */
     fun command(cmd: String, extra: JSONObject = JSONObject()) = Fcm.send(Fcm.TOPIC_COMMANDS, Fcm.pack(cmd, extra))
 
+    /** Separa el texto de los enlaces ("Trasera: https://…" en líneas propias): el texto queda corto y los enlaces como botones. */
+    fun split(j: JSONObject): Pair<String, List<Pair<String, String>>> {
+        val links = mutableListOf<Pair<String, String>>()
+        val text = j.optString("texto").lines().filter { line ->
+            val m = Regex("""^\s*([^:]{1,20}):\s*(https?://\S+)\s*$""").find(line)
+            if (m != null) { links += label(m.groupValues[1]) to m.groupValues[2]; false } else true
+        }.joinToString("\n").trim()
+        if (j.has("lat")) links += "📍 Mapa" to "https://maps.google.com/?q=${j.optDouble("lat")},${j.optDouble("lon")}"
+        return text to links
+    }
+
+    private fun label(k: String) = when (k.lowercase()) {
+        "trasera" -> "📷 Tablero"; "delantera" -> "📷 Conductor"; "audio" -> "🎙 Audio"; else -> k
+    }
+
     fun history(c: Context): JSONArray = runCatching {
         JSONArray(c.getSharedPreferences("vigilancia", 0).getString("historial", "[]"))
     }.getOrDefault(JSONArray())
@@ -77,17 +92,18 @@ object Vigilancia {
 
     private fun info(c: Context, j: JSONObject) {
         channels(c)
-        val url = j.optString("url").takeIf { it.isNotEmpty() }
-            ?: if (j.has("lat")) "https://maps.google.com/?q=${j.optDouble("lat")},${j.optDouble("lon")}" else null
-        val pi = url?.let {
-            PendingIntent.getActivity(c, 8, Intent(Intent.ACTION_VIEW, Uri.parse(it)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                PendingIntent.FLAG_IMMUTABLE)
-        } ?: PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
+        val (text, links) = split(j)
+        val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; else -> "Auto" })
-            .setContentText(j.optString("texto")).setStyle(Notification.BigTextStyle().bigText(j.optString("texto")))
-            .setContentIntent(pi).setAutoCancel(true).build()
-        c.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
+            .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open).setAutoCancel(true)
+        // Los enlaces como botones de la notificación (fotos, audio, mapa), no como texto largo
+        links.take(3).forEachIndexed { i, (name, url) ->
+            b.addAction(Notification.Action.Builder(null, name, PendingIntent.getActivity(c, 200 + i,
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build())
+        }
+        c.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 100, b.build())
     }
 }
 

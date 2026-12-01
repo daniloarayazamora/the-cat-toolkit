@@ -36,7 +36,7 @@ class AlertActivity : Activity() {
                 textSize = 28f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER
             })
             addView(TextView(context).apply {
-                text = j.optString("texto") + "\n" + SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(j.optLong("ts")))
+                text = Vigilancia.split(j).first + "\n" + SimpleDateFormat("HH:mm:ss", Locale.US).format(Date(j.optLong("ts")))
                 textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, pad, 0, pad)
             })
             j.optString("url").takeIf { it.isNotEmpty() }?.let { url ->

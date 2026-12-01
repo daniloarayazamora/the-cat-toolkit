@@ -60,12 +60,19 @@ class VigilanciaActivity : Activity() {
         val fmt = SimpleDateFormat("EEE d MMM HH:mm", Locale("es", "CL"))
         for (i in h.length() - 1 downTo 0) {
             val j = h.optJSONObject(i) ?: continue
+            val (text, links) = Vigilancia.split(j)
             list.addView(TextView(this).apply {
-                textSize = 14f; setPadding(0, 10, 0, 10)
-                text = fmt.format(Date(j.optLong("ts"))) + " · " + j.optString("t") + "\n" + j.optString("texto")
-                val url = j.optString("url").takeIf { it.isNotEmpty() }
-                    ?: if (j.has("lat")) "https://maps.google.com/?q=${j.optDouble("lat")},${j.optDouble("lon")}" else null
-                if (url != null) { setTextColor(android.graphics.Color.rgb(90, 160, 255)); setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                textSize = 14f; setPadding(0, 14, 0, 2)
+                this.text = fmt.format(Date(j.optLong("ts"))) + " · " + j.optString("t") + (if (text.isNotEmpty()) "\n$text" else "")
+            })
+            // Enlaces abreviados: "📷 Tablero · 📷 Conductor · 🎙 Audio · 📍 Mapa", cada uno se toca
+            if (links.isNotEmpty()) list.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                for ((name, url) in links) addView(TextView(context).apply {
+                    this.text = name; textSize = 14f; setPadding(0, 4, 28, 10)
+                    setTextColor(android.graphics.Color.rgb(90, 160, 255))
+                    setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+                })
             })
         }
     }

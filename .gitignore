@@ -29,3 +29,7 @@ xs13/
 xs13_usb.log
 xiao_cam/fotos/
 google_apps_script/.clasp.json
+
+# Firebase (claves privadas; van en ~/.config/thecat)
+google-services*.json
+*firebase-adminsdk*.json
