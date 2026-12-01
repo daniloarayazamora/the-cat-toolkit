@@ -19,6 +19,7 @@ import java.util.concurrent.Executors
  *   adb shell am broadcast -p cl.faith.thecat.ayudante -a cl.faith.thecat.ayudante.CMD --es c "<comando>"
  * Comandos:
  *   decir texto                     lo dice en voz alta (instrucciones para quien tiene el otro teléfono)
+ *   serie seg n [exp iso foco]      n fotos, una cada seg segundos, guardadas en files/serie/ (para probar sin conexión)
  *   foto [exp_ms iso foco_m zoom]   (sin números = automática; "-" deja ese valor en automático)
  *   ble                             teclado/mouse Bluetooth de bajo consumo (por defecto; el otro teléfono lo vincula)
  *   hid [mouse|toque|todo]          teclado/mouse Bluetooth clásico (si el teléfono tiene el perfil HID activo)
@@ -33,6 +34,7 @@ class MainActivity : Activity() {
     private lateinit var cam: Cam
     private lateinit var hid: Hid
     private lateinit var ble: BleHid
+    private lateinit var jac: JacCamServer
     private var act: Actions? = null   // sobre el BLE o el clásico, según cuál se activó
     private fun inp() = act ?: Actions(ble).also { act = it }
     private val worker = Executors.newSingleThreadExecutor()
@@ -61,6 +63,7 @@ class MainActivity : Activity() {
             // Tocar la pantalla = "listo": confirma por voz, saca la foto y deja TOQUE en el registro (el PC lo espera)
             setOnClickListener {
                 log("TOQUE")
+                cam.keepAs = "TOQUE_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".jpg"
                 tts?.speak("Listo, miro.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "t")
                 cam.shoot(lastExp, lastIso, lastFocus, 1f)
             }
@@ -69,19 +72,28 @@ class MainActivity : Activity() {
         cam = Cam(this, tv, ::log)
         hid = Hid(this, ::log)
         ble = BleHid(this, ::log)
+        // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
+        jac = JacCamServer(this, ::log) {
+            val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
+            cam.onPhoto = { got.offer(it) }
+            runOnUiThread { cam.shoot(null, null, null, 1f) }
+            got.poll(12, java.util.concurrent.TimeUnit.SECONDS)
+        }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
-        val missing = listOf(android.Manifest.permission.CAMERA, android.Manifest.permission.BLUETOOTH_CONNECT,
-            android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_ADVERTISE)
+        // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
+        val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(
+            android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
+            android.Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList())
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else ble.start()
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
         log("Ayudante listo")
     }
 
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); ble.start() }
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
     override fun onResume() { super.onResume(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     override fun onPause() { super.onPause(); cam.close() }
-    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); super.onDestroy() }
+    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -99,8 +111,22 @@ class MainActivity : Activity() {
                 if (a.size > 1) { lastExp = d(1); lastIso = d(2)?.toInt(); lastFocus = d(3) }
                 cam.shoot(d(1), d(2)?.toInt(), d(3), d(4)?.toFloat() ?: 1f)
             }
+            // serie seg n [exp iso foco]: una foto cada "seg" segundos, "n" veces, guardadas en files/serie/ con la hora
+            "serie" -> {
+                val every = a[1].toLong(); val n = a[2].toInt()
+                val fmt = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                Thread {
+                    for (k in 1..n) {
+                        cam.keepAs = "IMG_${fmt.format(java.util.Date())}.jpg"
+                        runOnUiThread { cam.shoot(d(3), d(4)?.toInt(), d(5), 1f) }
+                        Thread.sleep(every * 1000)
+                    }
+                    log("serie terminada ($n fotos)")
+                }.start()
+            }
             "frente" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "ble" -> { ble.start(); act = Actions(ble) }
+            "jaccam" -> jac.start()
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
                 .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300))

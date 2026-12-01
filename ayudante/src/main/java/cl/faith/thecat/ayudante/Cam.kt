@@ -34,6 +34,10 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     private var reader: ImageReader? = null
     private var previewSurface: Surface? = null
     val out: File get() = File(ctx.getExternalFilesDir(null), "foto.jpg")
+    /** Si no es nulo, la próxima foto se guarda también con este nombre en files/serie/ (fotos programadas). */
+    @Volatile var keepAs: String? = null
+    /** Se llama una vez con el JPEG de la próxima foto (para mandarla por Bluetooth). */
+    @Volatile var onPhoto: ((ByteArray) -> Unit)? = null
 
     fun open() {
         if (!view.isAvailable) {
@@ -47,12 +51,15 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         }
         if (dev != null) return
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
-        val size = map.getOutputSizes(ImageFormat.JPEG).filter { it.width <= 4096 }.maxBy { it.width * it.height }
+        val size = map.getOutputSizes(ImageFormat.JPEG).filter { it.width <= 4800 }.maxBy { it.width * it.height }
         reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2).apply {
             setOnImageAvailableListener({ r ->
                 r.acquireLatestImage()?.use { img ->
                     val buf = img.planes[0].buffer
-                    out.writeBytes(ByteArray(buf.remaining()).also { buf.get(it) })
+                    val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
+                    out.writeBytes(bytes)
+                    onPhoto?.let { cb -> onPhoto = null; cb(bytes) }
+                    keepAs?.let { n -> File(ctx.getExternalFilesDir(null), "serie").apply { mkdirs() }.resolve(n).writeBytes(bytes); keepAs = null }
                     log("foto lista ${img.width}x${img.height}")
                 }
             }, h)
