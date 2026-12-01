@@ -8,8 +8,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 
 /**
- * Servicio en primer plano que solo mantiene vivo el proceso: así el mouse BLE y los comandos por adb
- * siguen funcionando aunque se cambie a otra app (Android congela los procesos en segundo plano).
+ * Servicio en primer plano que mantiene vivo el proceso (Android congela los procesos en segundo plano) y
+ * mantiene el Ayudante al frente: si otra app lo tapa (o se cerró) por más de 30 s con la pantalla encendida, lo
+ * vuelve a abrir maximizado.
  */
 class KeepAlive : Service() {
     override fun onBind(i: Intent?) = null
@@ -19,6 +20,20 @@ class KeepAlive : Service() {
         val n = Notification.Builder(this, "ay").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("Ayudante activo").setContentText("Mouse Bluetooth y cámara listos").setOngoing(true).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        if (watch == null) watch = Thread {
+            while (true) {
+                runCatching { Thread.sleep(10_000) }
+                val on = getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+                if (on && !MainActivity.resumed && System.currentTimeMillis() - MainActivity.leftAt > 30_000) {
+                    android.util.Log.i("Ayudante", "no estaba al frente: vuelvo a abrirlo")
+                    MainActivity.leftAt = System.currentTimeMillis()
+                    runCatching { startActivity(Intent(this, MainActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
+                }
+            }
+        }.apply { isDaemon = true; name = "al-frente"; start() }
         return START_STICKY
     }
+
+    private var watch: Thread? = null
 }

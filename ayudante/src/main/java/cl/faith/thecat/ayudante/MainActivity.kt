@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     private lateinit var calib: android.widget.Button
     private lateinit var zoneView: ZoneView
     private lateinit var testBtn: android.widget.Button
+    private lateinit var controls: android.widget.LinearLayout
     private lateinit var cropView: android.widget.ImageView
     private var testUntil = 0L
     private var verboseUntil = 0L
@@ -83,7 +84,7 @@ class MainActivity : Activity() {
             setBackgroundColor(0x88000000.toInt()); setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
         }
         button = android.widget.Button(this).apply {
-            text = "Ver cámara"; isAllCaps = false; textSize = 14f
+            text = "Ver cámara (o doble toque)"; isAllCaps = false; textSize = 13f
             setTextColor(0xFF606060.toInt()); setBackgroundColor(0xFF101010.toInt())
             setOnClickListener { show() }
         }
@@ -107,20 +108,38 @@ class MainActivity : Activity() {
         cropView = android.widget.ImageView(this).apply {
             setBackgroundColor(Color.BLACK); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; visibility = android.view.View.GONE
         }
+        val verboseBtn = android.widget.Button(this).apply {
+            text = "Verboso 5 min"; isAllCaps = false
+            setOnClickListener { if (verboseUntil > 0) stopTest() else startVerbose(5) }
+        }
+        controls = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            addView(testBtn); addView(verboseBtn)
+        }
+        // Doble toque en la pantalla negra: la cámara con los controles; doble toque en la cámara: de vuelta a negro
+        val toCamera = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent) = true
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean { show(); return true }
+        })
+        val toBlack = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent) = true
+            override fun onDoubleTap(e: android.view.MotionEvent): Boolean { if (!prueba.active) hide(); return true }
+        })
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            addView(button, FrameLayout.LayoutParams((140 * dp).toInt(), (48 * dp).toInt()))
+            addView(button, FrameLayout.LayoutParams((190 * dp).toInt(), (48 * dp).toInt()))
+            setOnTouchListener { _, e -> toCamera.onTouchEvent(e) }
         }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(preview, FrameLayout.LayoutParams(-1, -1).apply { gravity = android.view.Gravity.CENTER })
             addView(info, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.BOTTOM })
             addView(calib, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.END })
-            addView(testBtn, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.START })
+            addView(controls, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.START })
             addView(cropView, FrameLayout.LayoutParams((220 * dp).toInt(), (130 * dp).toInt()).apply {
                 gravity = android.view.Gravity.TOP or android.view.Gravity.START; topMargin = (52 * dp).toInt() })
             addView(cover, FrameLayout.LayoutParams(-1, -1))
-            setOnClickListener { if (!prueba.active) hide() }   // en modo prueba solo sale con su botón
+            setOnTouchListener { _, e -> toBlack.onTouchEvent(e) }   // en modo prueba solo sale con su botón
         })
         // 4:3 dentro de la pantalla apaisada
         preview.post {
@@ -136,7 +155,7 @@ class MainActivity : Activity() {
         cover.visibility = android.view.View.GONE
         info.visibility = android.view.View.VISIBLE
         calib.visibility = android.view.View.VISIBLE
-        testBtn.visibility = android.view.View.VISIBLE
+        controls.visibility = android.view.View.VISIBLE
         window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         refresh()
     }
@@ -154,7 +173,7 @@ class MainActivity : Activity() {
     private fun hide() {
         if (::prueba.isInitialized && prueba.active) stopTest()
         shownUntil = 0
-        testBtn.visibility = android.view.View.GONE
+        controls.visibility = android.view.View.GONE
         cropView.visibility = android.view.View.GONE
         cover.visibility = android.view.View.VISIBLE
         info.visibility = android.view.View.GONE
@@ -273,6 +292,7 @@ class MainActivity : Activity() {
         val (pct, plugged) = battery()
         val now = System.currentTimeMillis()
         val lines = mutableListOf<String>()
+        lines += "(doble toque para volver a negro)"
         lines += when {
             rec.active -> "● Grabando: ${rec.frames} fotos" + if (now - rec.lastPhotoAt > 5_000) "  (la cámara no responde)" else ""
             else -> "○ Esperando que el auto se mueva"
@@ -340,9 +360,9 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
-    override fun onResume() { super.onResume(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
-    override fun onPause() { super.onPause(); cam.close() }
-    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
+    override fun onResume() { super.onResume(); resumed = true; if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
+    override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); cam.close() }
+    override fun onDestroy() { resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -411,5 +431,10 @@ class MainActivity : Activity() {
         log("ok: $line")
     }
 
-    companion object { const val ACTION = "cl.faith.thecat.ayudante.CMD" }
+    companion object {
+        const val ACTION = "cl.faith.thecat.ayudante.CMD"
+        /** Para KeepAlive: si la pantalla está al frente y desde cuándo no lo está. */
+        @Volatile var resumed = false
+        @Volatile var leftAt = 0L
+    }
 }
