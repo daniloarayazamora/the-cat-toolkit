@@ -13,11 +13,14 @@ import org.json.JSONObject
 /**
  * Respaldo por Bluetooth de los avisos del teléfono cámara del auto (sirve sin internet, a 10–30 m):
  * el teléfono anuncia su estado en la señal "JAC-Cam" y aquí se lee sin conectarse, escaneando unos segundos
- * cada 2 minutos. Estado: [versión, batería %, banderas: 1 cargando, 2 alarma reciente, 4 modo robo, 8 calibrada].
+ * cada 2 minutos (cada 30 s con la barrita de la cámara a la vista). Estado: [versión, batería %, banderas: 1 cargando,
+ * 2 alarma reciente, 4 modo robo, 8 calibrada, 16 ve el tablero, 32 lee sus números].
  * No repite lo que ya llegó por Firebase.
  */
 object CarPhoneWatch {
     @Volatile private var running = false
+    /** Escanear más seguido (la barrita de la cámara está a la vista, manejando). */
+    @Volatile var fast = false
 
     fun start(c: Context) {
         if (running || Edition.amigos) return
@@ -25,9 +28,16 @@ object CarPhoneWatch {
         Thread {
             while (running) {
                 runCatching { scanOnce(c.applicationContext) }
-                Thread.sleep(120_000)
+                var waited = 0
+                while (waited < 120_000 && !(fast && waited >= 22_000)) { Thread.sleep(2_000); waited += 2_000 }
             }
         }.apply { isDaemon = true; name = "telefono-auto" }.start()
+    }
+
+    /** Respondió a una orden por Bluetooth: cuenta como visto ahora. */
+    fun markSeen(c: Context) {
+        val j = lastSeen(c) ?: JSONObject()
+        c.getSharedPreferences("vigilancia", 0).edit().putString("ble", j.put("ts", System.currentTimeMillis()).toString()).apply()
     }
 
     fun lastSeen(c: Context): JSONObject? = c.getSharedPreferences("vigilancia", 0).getString("ble", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
@@ -51,7 +61,8 @@ object CarPhoneWatch {
         val pct = d[1].toInt() and 255; val flags = d[2].toInt() and 255
         val now = System.currentTimeMillis()
         c.getSharedPreferences("vigilancia", 0).edit().putString("ble", JSONObject().put("ts", now).put("bateria", pct)
-            .put("cargando", flags and 1 != 0).put("robo", flags and 4 != 0).put("calibrada", flags and 8 != 0).toString()).apply()
+            .put("cargando", flags and 1 != 0).put("robo", flags and 4 != 0).put("calibrada", flags and 8 != 0)
+            .put("tablero", flags and 16 != 0).put("lee", flags and 32 != 0).toString()).apply()
 
         val h = Vigilancia.history(c)
         fun recent(type: String, contains: String, ms: Long): Boolean {

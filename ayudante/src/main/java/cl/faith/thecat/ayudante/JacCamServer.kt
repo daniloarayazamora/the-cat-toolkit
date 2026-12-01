@@ -52,6 +52,8 @@ class JacCamServer(
     private val sent = LinkedBlockingQueue<Int>()          // confirmaciones de cada notificación enviada
     private val worker = Executors.newSingleThreadExecutor()
     private var width = 1600
+    /** Órdenes que no son de cámara (modo prueba, verboso, "ves"): las atiende la pantalla y devuelve la respuesta. */
+    @Volatile var extra: ((String) -> String?)? = null
     var started = false; private set
     val connected get() = host != null
 
@@ -180,7 +182,7 @@ class JacCamServer(
                     sendText(status())
                 }
                 c.startsWith("status") -> sendText(status())
-                else -> sendText("ok (teléfono: '$c' no aplica)")
+                else -> sendText(extra?.invoke(c) ?: "ok (teléfono: '$c' no aplica)")
             }
         } catch (e: Exception) { sendText("error: $e") }
     }

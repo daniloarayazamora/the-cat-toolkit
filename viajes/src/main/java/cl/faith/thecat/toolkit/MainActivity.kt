@@ -261,7 +261,7 @@ class MainActivity : Activity() {
             if (Config.camPass(c).isNotEmpty()) {
                 menu.add(0, 7, 5, "Calibrar cámara")
                 menu.add(0, 6, 6, "Cámara BLE (prueba)")
-                if (!Edition.amigos) menu.add(0, 16, 16, "Vigilancia del auto")
+                if (!Edition.amigos) menu.add(0, 16, 16, "Cámara y vigilancia del auto")
             }
             menu.add(0, 9, 7, "Google (planilla y respaldo)")
             if (Charger.configured(c) && Config.shareKey(c).isNotEmpty()) menu.add(0, 11, 8, "Vincular Mini Cat (QR)")

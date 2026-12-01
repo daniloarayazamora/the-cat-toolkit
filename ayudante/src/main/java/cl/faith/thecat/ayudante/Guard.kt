@@ -53,6 +53,8 @@ class Guard(
     @Volatile var lastSent: String = "—"; private set
     /** Recibe el estado para anunciarlo por Bluetooth (respaldo sin internet). */
     @Volatile var statusSink: ((ByteArray) -> Unit)? = null
+    /** Órdenes de la cámara del tablero (verboso, camprueba, ves): las atiende la pantalla; la respuesta vuelve al Moto. */
+    @Volatile var extra: ((String) -> String?)? = null
     @Volatile private var alarmAt = 0L
     private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
@@ -85,7 +87,7 @@ class Guard(
         }
     }
 
-    private fun publishStatus(pct: Int? = null, plugged: Boolean? = null) {
+    fun publishStatus(pct: Int? = null, plugged: Boolean? = null) {
         val b = if (pct == null) ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) else null
         val p = pct ?: b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 0
         val ch = plugged ?: ((b?.getIntExtra("plugged", 0) ?: 0) != 0)
@@ -94,6 +96,7 @@ class Guard(
         if (System.currentTimeMillis() - alarmAt < 600_000) f = f or 2
         if (robbery) f = f or 4
         if (detector.calibrated) f = f or 8
+        f = f or Vision.flags          // 16 ve el tablero, 32 lee sus números
         statusSink?.invoke(byteArrayOf(1, p.toByte(), f.toByte()))
     }
 
@@ -120,6 +123,8 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
+            else -> extra?.invoke((j.optString("t").removePrefix("cam") + " " + j.optString("arg")).trim())
+                ?.let { notifyMoto("info", JSONObject().put("texto", it)) }
         }
     }
 

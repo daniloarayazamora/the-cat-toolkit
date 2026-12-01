@@ -106,10 +106,26 @@ class Recorder(
                         } else { misses = 0; problem = null }   // de día puede no distinguirla: se guarda el cuadro completo
                     }
                     save(jpg, t0)
+                    if (frames % 15 == 1) runCatching { look(jpg) }.onFailure { log("grabador: lectura $it") }
                 }
                 Thread.sleep((EVERY_MS - (System.currentTimeMillis() - t0)).coerceAtLeast(50))
             } catch (e: Exception) { log("grabador: $e"); Thread.sleep(2_000) }
         }
+    }
+
+    /** Cada ~15 s intenta leer el tablero (para el indicador "veo bien" del Moto). */
+    private fun look(jpg: ByteArray) {
+        val z = cam.zone?.let { Tablero.margin(it, 0.15f) }
+        val bmp = if (z != null) {
+            val dec = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)
+            val r = Rect((z.left * dec.width).toInt(), (z.top * dec.height).toInt(), (z.right * dec.width).toInt(), (z.bottom * dec.height).toInt())
+            dec.decodeRegion(r, BitmapFactory.Options().apply { inSampleSize = if (r.width() > 2400) 2 else 1 }).also { dec.recycle() }
+        } else BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
+        bmp ?: return
+        val (words, flipped) = Vision.readEitherWay(bmp); bmp.recycle()
+        val ok = Vision.isDashboard(words)
+        Vision.saw(seen == true || ok, ok)
+        if (ok) log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: ${words.joinToString(" ").take(80)}")
     }
 
     private fun moved(r: android.graphics.RectF): Boolean {

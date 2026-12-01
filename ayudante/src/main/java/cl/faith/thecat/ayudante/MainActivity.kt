@@ -65,6 +65,8 @@ class MainActivity : Activity() {
     private lateinit var testBtn: android.widget.Button
     private lateinit var cropView: android.widget.ImageView
     private var testUntil = 0L
+    private var verboseUntil = 0L
+    private var lastVerbose = 0L
     private var lastFixSaid: String? = null
     private var lastFixAt = 0L
     private var shownUntil = 0L
@@ -170,9 +172,9 @@ class MainActivity : Activity() {
     }
 
     /** Modo prueba: pantalla encendida con qué corregir y qué se lee, hasta tocar "Terminar prueba" (o 20 min). */
-    private fun startTest() {
+    private fun startTest(minutes: Int = 20) {
         show()
-        testUntil = System.currentTimeMillis() + 20 * 60_000
+        testUntil = System.currentTimeMillis() + minutes * 60_000L
         testBtn.text = "Terminar prueba"
         cropView.visibility = android.view.View.VISIBLE
         lastFixSaid = null
@@ -180,10 +182,37 @@ class MainActivity : Activity() {
     }
 
     private fun stopTest() {
+        verboseUntil = 0
         prueba.stop()
         testBtn.text = "Modo prueba"
         cropView.visibility = android.view.View.GONE
         shownUntil = System.currentTimeMillis() + 60_000
+    }
+
+    private fun say(t: String) = tts?.speak(t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "v")
+
+    /** Modo verboso: el modo prueba más la voz diciendo lo que ve cada ~10 s, por [minutes] minutos. */
+    private fun startVerbose(minutes: Int) {
+        if (!prueba.active) startTest(minutes) else testUntil = maxOf(testUntil, System.currentTimeMillis() + minutes * 60_000L)
+        verboseUntil = System.currentTimeMillis() + minutes * 60_000L
+        lastVerbose = System.currentTimeMillis()
+        say("Modo verboso por $minutes minutos. Te digo lo que veo.")
+    }
+
+    /** Órdenes del Moto (por Bluetooth o Firebase) para la cámara del tablero; devuelve la respuesta en texto. */
+    private fun remote(c: String): String? {
+        val a = c.trim().split(Regex("\\s+"))
+        val n = a.getOrNull(1)?.toIntOrNull()
+        return when (a[0]) {
+            "verboso" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo verboso apagado." }
+                         else { val m = (n ?: 5).coerceIn(1, 30); runOnUiThread { startVerbose(m) }; "Modo verboso por $m min: el teléfono del auto dice lo que ve." }
+            "prueba" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo prueba terminado." }
+                        else { val m = (n ?: 10).coerceIn(1, 30); runOnUiThread { if (!prueba.active) startTest(m) }; "Modo prueba por $m min (pantalla encendida)." }
+            "ves" -> if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
+                     else "Sin modo prueba. " + (if (rec.active) "Grabando (${rec.frames} fotos). " else "Sin grabar (auto quieto). ") +
+                         when (rec.seen) { true -> "Tablero encontrado."; false -> "Tablero NO encontrado."; null -> "" } + " " + guard.status()
+            else -> null
+        }
     }
 
     private var tick = 0
@@ -192,10 +221,16 @@ class MainActivity : Activity() {
             if (prueba.active) {
                 if (System.currentTimeMillis() > testUntil) stopTest() else shownUntil = System.currentTimeMillis() + 60_000
             }
+            if (verboseUntil > 0) {
+                val now = System.currentTimeMillis()
+                if (now > verboseUntil) { say("Fin del modo verboso."); stopTest() }
+                else if (now - lastVerbose > 10_000) { lastVerbose = now; prueba.spoken?.let { say(it) } }
+            }
             if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
             else if (++tick % 60 == 0) moveButton()
             checkBattery()
-            if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()   // Bluetooth siempre prendido
+            if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
+            if (System.currentTimeMillis() / 1000 % 5 == 0L) Vision.check()   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
         }
@@ -229,7 +264,7 @@ class MainActivity : Activity() {
             cropView.setImageBitmap(prueba.crop)
             // Voz: solo la corrección principal, cuando cambia (y a lo más cada 20 s)
             val f = prueba.mainFix; val now = System.currentTimeMillis()
-            if (f != null && f != lastFixSaid && now - lastFixAt > 20_000) {
+            if (verboseUntil == 0L && f != null && f != lastFixSaid && now - lastFixAt > 20_000) {
                 lastFixSaid = f; lastFixAt = now
                 tts?.speak(f.substringBefore(':'), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "p")
             }
@@ -295,7 +330,10 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
         rec.startAuto()   // graba solo cuando el auto se mueve
-        guard.statusSink = { jac.setStatus(it) }   // estado también por Bluetooth (respaldo sin internet)
+        guard.statusSink = { jac.setStatus(it) }
+        jac.extra = { remote(it) }
+        Vision.onChange = { guard.publishStatus() }
+        guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)
         guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
         log("Ayudante listo")
@@ -343,6 +381,7 @@ class MainActivity : Activity() {
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
+            "verboso", "ves" -> log(remote(line) ?: "")
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)

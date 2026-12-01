@@ -37,6 +37,8 @@ class Prueba(
     @Volatile var crop: Bitmap? = null; private set
     /** La corrección más importante del momento (para decirla en voz alta si cambia). */
     @Volatile var mainFix: String? = null; private set
+    /** Resumen corto para decir en voz alta (modo verboso). */
+    @Volatile var spoken: String? = null; private set
 
     private val sm = ctx.getSystemService(SensorManager::class.java)
     private val grav = FloatArray(3)
@@ -59,7 +61,7 @@ class Prueba(
         }.apply { isDaemon = true; name = "prueba" }.start()
     }
 
-    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; log("prueba: terminada") }
+    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; log("prueba: terminada") }
 
     override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -81,6 +83,7 @@ class Prueba(
         val z = zones.firstOrNull()
         if (z == null) {
             crop = null
+            Vision.saw(false, false)
             fixes += if (Tablero.lastMean < 60) "No veo ninguna pantalla encendida: enciende el auto (o apunta al volante)."
                      else "No distingo el tablero (mucha luz): apunta al hueco del volante; de día sirve sombra."
         } else {
@@ -119,6 +122,7 @@ class Prueba(
                 if (w2.count { it.any(Char::isDigit) } > 0) { words = w2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
             }
             crop = bmp
+            Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
             Regex("""(\d{1,3})\s*%""").find(all)?.let { read += "Batería ${it.groupValues[1]} %" }
             Regex("""(\d{1,3})\s*[kK][mM](?!/)""").findAll(all).map { it.groupValues[1] }.toList().takeIf { it.isNotEmpty() }
@@ -129,6 +133,12 @@ class Prueba(
         }
         if (!ang.isNaN() && (ang < 10 || ang > 55)) fixes += "La cámara mira ${ang.toInt()}° hacia abajo; lo normal sería entre 20° y 40°."
         mainFix = fixes.firstOrNull()
+        spoken = when {
+            z == null -> fixes.firstOrNull()?.substringBefore(':')
+            read.isNotEmpty() -> "Veo el tablero. " + read.filter { !it.startsWith("Texto") }.joinToString(". ")
+                .replace(" %", " por ciento").replace("km: ", "kilómetros ").ifEmpty { "Leo letras, pero no números" }
+            else -> "Veo el tablero, pero " + (fixes.firstOrNull()?.substringBefore(':')?.replaceFirstChar { it.lowercase() } ?: "no leo nada")
+        }
         val lines = mutableListOf<String>()
         lines += "MODO PRUEBA  (toca \"Terminar prueba\" para salir)"
         lines += if (fixes.isEmpty()) "✔ Todo bien: no hay nada que corregir." else fixes.joinToString("\n") { "⚠ $it" }

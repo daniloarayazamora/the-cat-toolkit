@@ -34,9 +34,39 @@ class VigilanciaActivity : Activity() {
         runOnUiThread { Toast.makeText(this, r.exceptionOrNull()?.let { "No se pudo: ${it.message}" } ?: done, Toast.LENGTH_LONG).show() }
     }
 
+    /** Resultado de la última orden a la cámara del tablero (se muestra bajo sus botones). */
+    private var camReply = ""
+
+    /**
+     * Orden a la cámara del tablero: primero por Bluetooth (sirve en el auto sin internet; si responde, está conectado),
+     * y si no lo encuentra, por Firebase (la respuesta llega después como aviso).
+     */
+    private fun camCommand(cmd: String, fcmType: String, extra: JSONObject = JSONObject()) {
+        camReply = "Enviando '$cmd' por Bluetooth…"; render()
+        CamControl.send(this, cmd, fcmType, extra) { _, text -> runOnUiThread { camReply = text; render() } }
+    }
+
     private fun render() {
         list.removeAllViews()
-        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Vigilancia del auto" })
+        fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
+        // ---------- Cámara del tablero (J6) ----------
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Cámara del tablero" })
+        list.addView(TextView(this).apply {
+            textSize = 14f
+            text = CarPhoneWatch.lastSeen(this@VigilanciaActivity)?.let { b ->
+                val min = (System.currentTimeMillis() - b.optLong("ts")) / 60_000
+                (if (min <= 3) "🟢 Cerca: " else "⚪ ") + "visto por Bluetooth hace $min min · batería ${b.optInt("bateria")} %" +
+                    (if (b.optBoolean("cargando")) " (cargando)" else "") +
+                    if (min > 5) "" else if (b.optBoolean("lee")) "\n👁 Veo bien (leo el tablero)" else if (b.optBoolean("tablero")) "\n👁 Veo el tablero, pero no leo" else "\n👁 No veo el tablero"
+            } ?: "⚪ Todavía no lo he visto por Bluetooth"
+        })
+        btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
+        btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
+        btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
+        btn("⏹ Terminar prueba / verboso") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
+        if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
+
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "\nVigilancia del auto" })
         if (!Fcm.configured) {
             list.addView(TextView(this).apply { textSize = 15f; text = "\nFalta configurar Firebase (ver instrucciones). Sin eso no llegan los avisos." })
             return
@@ -46,16 +76,12 @@ class VigilanciaActivity : Activity() {
             text = "El teléfono del auto avisa si suena la alarma. Con el modo robo manda ubicación, fotos de ambas cámaras y audio cada pocos minutos.\n"
         })
         CarPhoneWatch.lastSeen(this)?.let { b ->
-            val min = (System.currentTimeMillis() - b.optLong("ts")) / 60_000
             list.addView(TextView(this).apply {
                 textSize = 14f
-                text = "Visto por Bluetooth hace $min min · batería ${b.optInt("bateria")} %" +
-                    (if (b.optBoolean("cargando")) " (cargando)" else "") +
-                    (if (b.optBoolean("calibrada")) " · alarma calibrada" else " · alarma SIN calibrar") +
+                text = (if (b.optBoolean("calibrada")) "Alarma calibrada" else "Alarma SIN calibrar") +
                     (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "\n"
             })
         }
-        fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
         btn("🔔 Probar aviso (ida y vuelta)") { send("prueba", done = "Enviado. En unos segundos debería sonar la prueba.") }
         btn("🚨 Activar modo robo") { send("robo", JSONObject().put("on", true), "Modo robo activado: irán llegando ubicación y fotos.") }
         btn("Desactivar modo robo") { send("robo", JSONObject().put("on", false), "Modo robo desactivado.") }
