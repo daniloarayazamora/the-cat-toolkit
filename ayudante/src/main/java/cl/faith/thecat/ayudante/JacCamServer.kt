@@ -53,6 +53,7 @@ class JacCamServer(
     private val worker = Executors.newSingleThreadExecutor()
     private var width = 1600
     var started = false; private set
+    val connected get() = host != null
 
     private val SERVICE = UUID.fromString("6a1c0001-5c2e-4a8e-9d1f-0e5f2a7c3b10")
     private val CMD = UUID.fromString("6a1c0002-5c2e-4a8e-9d1f-0e5f2a7c3b10")

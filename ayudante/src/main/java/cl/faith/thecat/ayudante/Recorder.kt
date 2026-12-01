@@ -39,7 +39,21 @@ class Recorder(
     private var dir: File? = null
     private var acc: BufferedWriter? = null
     private var lastFull = 0L
-    private var frames = 0
+    @Volatile var frames = 0; private set
+    /** Último resultado de la búsqueda del tablero: true = lo vio, false = no, null = todavía no se busca. */
+    @Volatile var seen: Boolean? = null; private set
+    @Volatile var lastPhotoAt = 0L; private set
+    private val lastSaid = mutableMapOf<String, Long>()
+
+    /** Voz solo para corregir algo, y cada aviso a lo más cada 5 min. */
+    private fun correct(key: String, text: String) {
+        val now = System.currentTimeMillis()
+        if (now - (lastSaid[key] ?: 0L) < 300_000) return
+        lastSaid[key] = now; say(text)
+    }
+
+    /** Qué hay que corregir ahora (null = nada); lo muestra la pantalla y lo dice la voz. */
+    @Volatile var problem: String? = null; private set
     private val sm = ctx.getSystemService(SensorManager::class.java)
     private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
@@ -70,7 +84,17 @@ class Recorder(
                 val t0 = System.currentTimeMillis()
                 val jpg = takePhoto()
                 if (jpg != null) {
-                    if (frames % 30 == 0) Tablero.find(jpg).firstOrNull()?.let { if (moved(it.r)) { cam.setZone(it.r); log("grabador: tablero en $it") } }
+                    lastPhotoAt = t0
+                    if (frames % 30 == 0) {
+                        val z = Tablero.find(jpg).firstOrNull()
+                        seen = z != null
+                        if (z != null) { problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
+                        else if (Tablero.lastMean < 60) {
+                            // De noche la pantalla debería verse sí o sí: está mal apuntado o tapado
+                            problem = "No veo el tablero. Apunta el teléfono hacia la pantalla de la velocidad, por el hueco del volante."
+                            correct("tablero", "No veo el tablero. Apunta el teléfono hacia el volante.")
+                        } else problem = null   // de día puede no distinguirla: se guarda el cuadro completo
+                    }
                     save(jpg, t0)
                 }
                 Thread.sleep((EVERY_MS - (System.currentTimeMillis() - t0)).coerceAtLeast(50))
@@ -93,7 +117,6 @@ class Recorder(
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
         active = true
         log("grabando en ${d.name}")
-        say("Auto en movimiento. Empiezo a grabar.")
     }
 
     @Synchronized fun stop() {
@@ -101,7 +124,6 @@ class Recorder(
         active = false
         runCatching { acc?.close() }; acc = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
-        say("Auto detenido hace rato. Grabé $frames fotos.")
         cam.setZone(null)
     }
 

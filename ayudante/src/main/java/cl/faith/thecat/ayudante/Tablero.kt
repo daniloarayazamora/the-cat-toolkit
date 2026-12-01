@@ -14,11 +14,15 @@ object Tablero {
             r.left * 1000, r.top * 1000, r.width() * 1000, r.height() * 1000, brillo)
     }
 
+    /** Brillo promedio (0..255) de la última foto revisada: bajo = de noche. */
+    @Volatile var lastMean = 0; private set
+
     fun find(jpeg: ByteArray): List<Zona> {
         val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 })
         val w = bmp.width; val h = bmp.height
         val px = IntArray(w * h); bmp.getPixels(px, 0, w, 0, 0, w, h); bmp.recycle()
         val lum = IntArray(w * h) { val c = px[it]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 }
+        lastMean = lum.average().toInt()
         val sorted = lum.sortedArray()
         val p995 = sorted[(sorted.size * 0.995).toInt().coerceAtMost(sorted.size - 1)]
         val thr = maxOf(45, p995 / 2)

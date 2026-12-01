@@ -54,6 +54,135 @@ class MainActivity : Activity() {
     private var lastIso: Int? = 3200
     private var lastFocus: Double? = 0.12
 
+    // ---------- Pantalla: negra con un botón; al tocarlo, la cámara con lo que se lee y qué corregir ----------
+    private lateinit var cover: FrameLayout
+    private lateinit var button: android.widget.Button
+    private lateinit var info: TextView
+    private lateinit var zoneView: ZoneView
+    private var shownUntil = 0L
+    private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun buildScreen(tv: TextureView) {
+        val dp = resources.displayMetrics.density
+        // La vista previa 4:3 centrada (la cámara entrega 1440×1080), con el recuadro de la zona encima
+        val preview = FrameLayout(this)
+        zoneView = ZoneView(this)
+        preview.addView(tv, FrameLayout.LayoutParams(-1, -1)); preview.addView(zoneView, FrameLayout.LayoutParams(-1, -1))
+        info = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 15f; setShadowLayer(6f, 0f, 0f, Color.BLACK)
+            setBackgroundColor(0x88000000.toInt()); setPadding((12 * dp).toInt(), (8 * dp).toInt(), (12 * dp).toInt(), (8 * dp).toInt())
+        }
+        button = android.widget.Button(this).apply {
+            text = "Ver cámara"; isAllCaps = false; textSize = 14f
+            setTextColor(0xFF606060.toInt()); setBackgroundColor(0xFF101010.toInt())
+            setOnClickListener { show() }
+        }
+        cover = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(button, FrameLayout.LayoutParams((140 * dp).toInt(), (48 * dp).toInt()))
+        }
+        setContentView(FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(preview, FrameLayout.LayoutParams(-1, -1).apply { gravity = android.view.Gravity.CENTER })
+            addView(info, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.BOTTOM })
+            addView(cover, FrameLayout.LayoutParams(-1, -1))
+            setOnClickListener { hide() }
+        })
+        // 4:3 dentro de la pantalla apaisada
+        preview.post {
+            val p = preview.parent as android.view.View
+            val h = p.height; val w = minOf(p.width, h * 4 / 3)
+            preview.layoutParams = FrameLayout.LayoutParams(w, w * 3 / 4).apply { gravity = android.view.Gravity.CENTER }
+        }
+        hide()
+    }
+
+    private fun show() {
+        shownUntil = System.currentTimeMillis() + 60_000
+        cover.visibility = android.view.View.GONE
+        info.visibility = android.view.View.VISIBLE
+        window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
+        refresh()
+    }
+
+    /** Pantalla completa: sin barra de estado ni botones de Android (que quedarían marcados y no son negros). */
+    @Suppress("DEPRECATION")
+    private fun immersive() {
+        window.decorView.systemUiVisibility = (android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or android.view.View.SYSTEM_UI_FLAG_FULLSCREEN
+            or android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            or android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) immersive() }
+
+    private fun hide() {
+        shownUntil = 0
+        cover.visibility = android.view.View.VISIBLE
+        info.visibility = android.view.View.GONE
+        window.attributes = window.attributes.apply { screenBrightness = 0.02f }   // negro y al mínimo
+        moveButton()
+    }
+
+    /** El botón cambia de lugar cada minuto, para no marcar la pantalla (AMOLED). */
+    private fun moveButton() {
+        val p = cover.width - button.width; val q = cover.height - button.height
+        if (p <= 0 || q <= 0) return
+        button.translationX = (Math.random() * p).toFloat(); button.translationY = (Math.random() * q).toFloat()
+    }
+
+    private var tick = 0
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
+            else if (++tick % 60 == 0) moveButton()
+            checkBattery()
+            ui.postDelayed(this, 1_000)
+        }
+    }
+
+    private val lastSaid = mutableMapOf<String, Long>()
+    /** Voz solo para corregir, cada aviso a lo más cada 5 min. */
+    private fun correct(key: String, text: String) {
+        val now = System.currentTimeMillis()
+        if (now - (lastSaid[key] ?: 0L) < 300_000) return
+        lastSaid[key] = now
+        tts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, key)
+    }
+
+    private fun battery(): Pair<Int, Boolean> {
+        val b = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return 100 to true
+        val pct = b.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, 0) * 100 / maxOf(1, b.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100))
+        return pct to (b.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0)
+    }
+
+    private fun checkBattery() {
+        if (tick % 30 != 0) return
+        val (pct, plugged) = battery()
+        if (pct < 15 && !plugged) correct("bateria", "Batería baja. Enchufa el teléfono.")
+    }
+
+    private fun refresh() {
+        zoneView.zone = cam.zone; zoneView.invalidate()
+        val (pct, plugged) = battery()
+        val now = System.currentTimeMillis()
+        val lines = mutableListOf<String>()
+        lines += when {
+            rec.active -> "● Grabando: ${rec.frames} fotos" + if (now - rec.lastPhotoAt > 5_000) "  (la cámara no responde)" else ""
+            else -> "○ Esperando que el auto se mueva"
+        }
+        lines += when (rec.seen) {
+            true -> "Tablero: encontrado (recuadro verde)"
+            false -> if (Tablero.lastMean < 60) "Tablero: NO lo veo" else "Tablero: de día no lo distingo; guardo el cuadro completo"
+            null -> "Tablero: se busca al empezar a grabar"
+        }
+        lines += "Lecturas (%, Power/Charge): todavía no — en calibración con los viajes grabados"
+        lines += "Moto por Bluetooth: " + if (jac.connected) "conectado" else "sin conexión (se conecta al abrir Cámara BLE)"
+        lines += "Batería: $pct %" + if (plugged) " (cargando)" else ""
+        rec.problem?.let { lines += "⚠ $it" }
+        if (pct < 15 && !plugged) lines += "⚠ Batería baja: enchufa el teléfono."
+        info.text = lines.joinToString("\n")
+    }
+
     fun log(s: String) {
         Log.i("Ayudante", s)
         runOnUiThread {
@@ -65,18 +194,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Se muestra sobre la pantalla de bloqueo y la enciende: es un teléfono dedicado a cámara
+        setShowWhenLocked(true); setTurnScreenOn(true)
+        getSystemService(android.app.KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
         val tv = TextureView(this)
-        logView = TextView(this).apply { setTextColor(Color.YELLOW); setShadowLayer(4f, 0f, 0f, Color.BLACK); textSize = 12f; setPadding(24, 120, 24, 24) }
-        setContentView(FrameLayout(this).apply {
-            setBackgroundColor(Color.BLACK); addView(tv); addView(logView)
-            // Tocar la pantalla = "listo": confirma por voz, saca la foto y deja TOQUE en el registro (el PC lo espera)
-            setOnClickListener {
-                log("TOQUE")
-                cam.keepAs = "TOQUE_" + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date()) + ".jpg"
-                tts?.speak("Listo, miro.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "t")
-                cam.shoot(lastExp, lastIso, lastFocus, 1f)
-            }
-        })
+        logView = TextView(this).apply { visibility = android.view.View.GONE }   // registro: solo logcat
+        buildScreen(tv)
         tts = android.speech.tts.TextToSpeech(this) { st -> if (st == 0) tts?.language = java.util.Locale("es", "CL") }
         cam = Cam(this, tv, ::log)
         hid = Hid(this, ::log)
@@ -92,7 +215,8 @@ class MainActivity : Activity() {
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
-        rec.startAuto()   // graba solo cuando ve el tablero encendido
+        rec.startAuto()   // graba solo cuando el auto se mueve
+        ticker.run()
         log("Ayudante listo")
     }
 
