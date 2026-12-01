@@ -19,7 +19,8 @@ import org.json.JSONObject
  * Barrita flotante bajo la ventanita de Manejo, para la cámara del tablero (el teléfono del techo):
  *  ● conexión: verde si se vio por Bluetooth hace menos de 1 min, amarillo < 5 min, rojo más (o nunca).
  *  👁 visión: "veo bien" (lee los números del tablero), "veo el tablero" (lo encuentra pero no lee), "no veo".
- *  Botones: 🔗 ¿qué ves? (respuesta en la barra), 🗣 verboso 5 min, 🧪 modo prueba 10 min, ⏹ terminar.
+ *  Botones: 🔗 ¿qué ves? (respuesta en la barra), 🗣 verboso 5 min, 🧪 modo prueba 10 min, ⏹ terminar,
+ *  ⏸ pausa (no graba ni habla; se reanuda con 🔗 "reanudar" en Cámara y vigilancia, en el J6 o sola a las 12 h).
  */
 @SuppressLint("SetTextI18n")
 class CamBar(private val c: Context) {
@@ -54,6 +55,7 @@ class CamBar(private val c: Context) {
         add("🗣") { order("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         add("🧪") { order("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
         add("⏹") { order("prueba off", "camprueba", JSONObject().put("arg", "off")) }
+        add("⏸") { order("pausa", "campausa") }
     }
 
     private val params = WindowManager.LayoutParams(

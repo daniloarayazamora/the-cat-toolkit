@@ -64,6 +64,30 @@ class MainActivity : Activity() {
     private lateinit var zoneView: ZoneView
     private lateinit var testBtn: android.widget.Button
     private lateinit var controls: android.widget.LinearLayout
+    private lateinit var pauseBtn: android.widget.Button
+    private val prefs by lazy { getSharedPreferences("pantalla", MODE_PRIVATE) }
+    /** En pausa (en la casa, por ejemplo): no graba ni habla; vuelve sola a las 12 h. La alarma sigue vigilando. */
+    private val paused get() = System.currentTimeMillis() < prefs.getLong("pausa_hasta", 0)
+
+    private fun pause() {
+        prefs.edit().putLong("pausa_hasta", System.currentTimeMillis() + 12 * 3600_000L).apply()
+        if (prueba.active) stopTest()
+        rec.stopAuto(); tts?.stop()
+        log("pausa: sin grabar ni hablar hasta reanudar (o 12 h)")
+        updatePauseUi()
+    }
+
+    private fun resume() {
+        prefs.edit().putLong("pausa_hasta", 0).apply()
+        rec.startAuto()
+        log("pausa: reanudado")
+        updatePauseUi()
+    }
+
+    private fun updatePauseUi() {
+        pauseBtn.text = if (paused) "▶ Reanudar" else "⏸ Pausa"
+        button.text = if (paused) "⏸ En pausa (doble toque)" else "Ver cámara (o doble toque)"
+    }
     private lateinit var cropView: android.widget.ImageView
     private var testUntil = 0L
     private var verboseUntil = 0L
@@ -112,9 +136,13 @@ class MainActivity : Activity() {
             text = "Verboso 5 min"; isAllCaps = false
             setOnClickListener { if (verboseUntil > 0) stopTest() else startVerbose(5) }
         }
+        pauseBtn = android.widget.Button(this).apply {
+            isAllCaps = false
+            setOnClickListener { if (paused) resume() else pause() }
+        }
         controls = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
-            addView(testBtn); addView(verboseBtn)
+            addView(pauseBtn); addView(testBtn); addView(verboseBtn)
         }
         // Doble toque en la pantalla negra: la cámara con los controles; doble toque en la cámara: de vuelta a negro
         val toCamera = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
@@ -223,6 +251,8 @@ class MainActivity : Activity() {
         val a = c.trim().split(Regex("\\s+"))
         val n = a.getOrNull(1)?.toIntOrNull()
         return when (a[0]) {
+            "pausa" -> { runOnUiThread { pause() }; "En pausa: no graba ni habla (12 h o hasta reanudar). La alarma sigue vigilando." }
+            "reanudar" -> { runOnUiThread { resume() }; "Reanudado: graba cuando el auto se mueva." }
             "verboso" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo verboso apagado." }
                          else { val m = (n ?: 5).coerceIn(1, 30); runOnUiThread { startVerbose(m) }; "Modo verboso por $m min: el teléfono del auto dice lo que ve." }
             "prueba" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo prueba terminado." }
@@ -247,6 +277,7 @@ class MainActivity : Activity() {
             }
             if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
             else if (++tick % 60 == 0) moveButton()
+            if (tick % 60 == 0 && !paused && prefs.getLong("pausa_hasta", 0) > 0) resume()   // pasaron las 12 h
             checkBattery()
             if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
             if (System.currentTimeMillis() / 1000 % 5 == 0L) Vision.check()   // el "veo bien" se vence solo   // Bluetooth siempre prendido
@@ -258,6 +289,7 @@ class MainActivity : Activity() {
     private val lastSaid = mutableMapOf<String, Long>()
     /** Voz solo para corregir, cada aviso a lo más cada 5 min. */
     private fun correct(key: String, text: String) {
+        if (paused) return
         val now = System.currentTimeMillis()
         if (now - (lastSaid[key] ?: 0L) < 300_000) return
         lastSaid[key] = now
@@ -340,7 +372,7 @@ class MainActivity : Activity() {
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
         guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
         prueba = Prueba(this, cam, ::log) { takePhoto() }
-        rec = Recorder(this, cam, ::log, { tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
+        rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
         val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(
@@ -349,7 +381,8 @@ class MainActivity : Activity() {
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
-        rec.startAuto()   // graba solo cuando el auto se mueve
+        if (!paused) rec.startAuto()   // graba solo cuando el auto se mueve (salvo en pausa)
+        updatePauseUi()
         guard.statusSink = { jac.setStatus(it) }
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }
@@ -401,7 +434,7 @@ class MainActivity : Activity() {
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
-            "verboso", "ves" -> log(remote(line) ?: "")
+            "verboso", "ves", "pausa", "reanudar" -> log(remote(line) ?: "")
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
