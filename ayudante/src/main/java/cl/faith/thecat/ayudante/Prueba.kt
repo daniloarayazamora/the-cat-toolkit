@@ -1,0 +1,162 @@
+package cl.faith.thecat.ayudante
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Matrix
+import android.graphics.Rect
+import android.graphics.RectF
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import java.io.File
+import kotlin.math.asin
+import kotlin.math.sqrt
+
+/**
+ * Modo prueba para instalar la cámara: cada ~2 s saca una foto, busca el tablero, ajusta la exposición sobre él,
+ * intenta leer los números (reconocimiento de texto en el teléfono, sin internet) y dice qué corregir:
+ * encuadre, tamaño, foco, luz y ángulo. Guarda las fotos en files/prueba/<hora>/ para calibrar después.
+ */
+class Prueba(
+    private val ctx: Context,
+    private val cam: Cam,
+    private val log: (String) -> Unit,
+    private val takePhoto: () -> ByteArray?,
+) : SensorEventListener {
+    @Volatile var active = false; private set
+    /** Líneas para la pantalla: primero qué corregir, después lo leído. */
+    @Volatile var text = "Modo prueba: empezando…"; private set
+    /** Lo que se está leyendo (recorte del tablero), para mostrarlo en un rincón. */
+    @Volatile var crop: Bitmap? = null; private set
+    /** La corrección más importante del momento (para decirla en voz alta si cambia). */
+    @Volatile var mainFix: String? = null; private set
+
+    private val sm = ctx.getSystemService(SensorManager::class.java)
+    private val grav = FloatArray(3)
+    private var gen = 0
+    private val ocr by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+
+    fun start() {
+        if (active) return
+        active = true; val g = ++gen
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        val dir = File(ctx.getExternalFilesDir(null), "prueba/" +
+            java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())).apply { mkdirs() }
+        log("prueba: empezando, fotos en ${dir.name}")
+        Thread {
+            var n = 0
+            while (active && g == gen) {
+                runCatching { step(dir, n++) }.onFailure { text = "Error en la prueba: $it"; log("prueba: $it") }
+                Thread.sleep(1_500)
+            }
+        }.apply { isDaemon = true; name = "prueba" }.start()
+    }
+
+    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; log("prueba: terminada") }
+
+    override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f }
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    /** Grados que la cámara (la de atrás) mira hacia abajo respecto del horizonte. */
+    private fun downAngle(): Double {
+        val m = sqrt((grav[0] * grav[0] + grav[1] * grav[1] + grav[2] * grav[2]).toDouble())
+        return if (m < 1) Double.NaN else Math.toDegrees(asin((grav[2] / m).coerceIn(-1.0, 1.0)))
+    }
+
+    private fun step(dir: File, n: Int) {
+        val jpg = takePhoto() ?: run { text = "⚠ La cámara no responde. Cierra y abre la app, o reinicia el teléfono."; mainFix = null; return }
+        val t = System.currentTimeMillis()
+        if (n % 3 == 0) File(dir, "completa_$t.jpg").writeBytes(jpg)
+        val fixes = mutableListOf<String>()
+        val read = mutableListOf<String>()
+        val ang = downAngle()
+        val zones = Tablero.find(jpg)
+        val z = zones.firstOrNull()
+        if (z == null) {
+            crop = null
+            fixes += if (Tablero.lastMean < 60) "No veo ninguna pantalla encendida: enciende el auto (o apunta al volante)."
+                     else "No distingo el tablero (mucha luz): apunta al hueco del volante; de día sirve sombra."
+        } else {
+            val r = z.r
+            // Encuadre: centrado, entero y de buen tamaño
+            val cx = r.centerX() - 0.5f; val cy = r.centerY() - 0.5f
+            if (r.left < 0.02f || r.right > 0.98f || r.top < 0.02f || r.bottom > 0.98f) fixes += "El tablero se corta en el borde de la imagen: céntralo."
+            else if (kotlin.math.abs(cx) > 0.2f || kotlin.math.abs(cy) > 0.2f)
+                fixes += "Tablero hacia " + (if (kotlin.math.abs(cx) >= kotlin.math.abs(cy)) (if (cx > 0) "la derecha" else "la izquierda")
+                         else (if (cy > 0) "abajo" else "arriba")) + " de la imagen: gira la cámara para centrarlo."
+            if (r.width() < 0.10f) fixes += "El tablero se ve chico (${(r.width() * 100).toInt()} % del ancho): acerca la cámara o apúntala más directo."
+            // Medir la luz sobre el tablero (si se movió harto)
+            val cur = cam.zone
+            if (cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.05f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.05f ||
+                kotlin.math.abs(cur.width() - r.width()) > 0.05f) cam.setZone(RectF(r))
+            // Recorte a resolución completa
+            val dec = BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)
+            val W = dec.width; val H = dec.height
+            val m = Tablero.margin(r, 0.15f)
+            val rect = Rect((m.left * W).toInt(), (m.top * H).toInt(), (m.right * W).toInt(), (m.bottom * H).toInt())
+            val ss = if (rect.width() > 2400) 2 else 1
+            var bmp = dec.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = ss }); dec.recycle()
+            File(dir, "tablero_$t.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+            // Luz y nitidez del recorte
+            val (sat, mean, sharp) = stats(bmp)
+            when {
+                sat > 0.20 -> { cam.setEv(cam.ev - 1); fixes += "Sobreexpuesta (${(sat * 100).toInt()} % quemado): bajando la exposición (EV ${cam.ev})." }
+                mean < 35 && sat < 0.02 -> { cam.setEv(cam.ev + 1); fixes += "Muy oscura: subiendo la exposición (EV ${cam.ev})." }
+            }
+            if (sharp < 25) fixes += "Imagen borrosa o movida: afirma el soporte y espera que enfoque."
+            // Leer el texto (si no sale nada, prueba dado vuelta por si el teléfono quedó invertido)
+            var words = recognize(bmp)
+            if (words.none { it.any(Char::isDigit) }) {
+                val rot = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(180f) }, true)
+                val w2 = recognize(rot)
+                if (w2.count { it.any(Char::isDigit) } > 0) { words = w2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
+            }
+            crop = bmp
+            val all = words.joinToString(" ")
+            Regex("""(\d{1,3})\s*%""").find(all)?.let { read += "Batería ${it.groupValues[1]} %" }
+            Regex("""(\d{1,3})\s*[kK][mM](?!/)""").findAll(all).map { it.groupValues[1] }.toList().takeIf { it.isNotEmpty() }
+                ?.let { read += "km: " + it.joinToString(", ") }
+            if (read.isEmpty() && words.isNotEmpty()) read += "Texto: " + all.take(70)
+            if (words.none { it.any(Char::isDigit) }) fixes += "Todavía no alcanzo a leer números (puede ser foco, luz o tamaño)."
+            File(dir, "lectura.csv").appendText("$t,${String.format(java.util.Locale.US, "%.1f", ang)},${cam.ev},${"%.3f".format(java.util.Locale.US, sat)},${sharp.toInt()},\"${all.replace("\"", "'")}\"\n")
+        }
+        if (!ang.isNaN() && (ang < 10 || ang > 55)) fixes += "La cámara mira ${ang.toInt()}° hacia abajo; lo normal sería entre 20° y 40°."
+        mainFix = fixes.firstOrNull()
+        val lines = mutableListOf<String>()
+        lines += "MODO PRUEBA  (toca \"Terminar prueba\" para salir)"
+        lines += if (fixes.isEmpty()) "✔ Todo bien: no hay nada que corregir." else fixes.joinToString("\n") { "⚠ $it" }
+        lines += if (read.isEmpty()) "Leo: (nada todavía)" else "Leo: " + read.joinToString("  ·  ")
+        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición EV ${cam.ev}   ·   foto ${n + 1}"
+        text = lines.joinToString("\n")
+    }
+
+    private fun recognize(b: Bitmap): List<String> = runCatching {
+        val r = Tasks.await(ocr.process(InputImage.fromBitmap(b, 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
+        r.textBlocks.flatMap { bl -> bl.lines.map { it.text } }
+    }.getOrDefault(emptyList())
+
+    /** Fracción de píxeles quemados, brillo medio y nitidez (variación del laplaciano) de una versión chica. */
+    private fun stats(b: Bitmap): Triple<Double, Double, Double> {
+        val s = Bitmap.createScaledBitmap(b, minOf(400, b.width), (minOf(400, b.width) * b.height / b.width).coerceAtLeast(1), true)
+        val w = s.width; val h = s.height
+        val px = IntArray(w * h); s.getPixels(px, 0, w, 0, 0, w, h)
+        val l = IntArray(w * h) { val c = px[it]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 }
+        val sat = l.count { it > 245 }.toDouble() / l.size
+        val mean = l.average()
+        var sum = 0.0; var sq = 0.0; var k = 0
+        for (y in 1 until h - 1) for (x in 1 until w - 1) {
+            val i = y * w + x
+            val v = (4 * l[i] - l[i - 1] - l[i + 1] - l[i - w] - l[i + w]).toDouble()
+            sum += v; sq += v * v; k++
+        }
+        val sharp = if (k == 0) 0.0 else sqrt(sq / k - (sum / k) * (sum / k))
+        return Triple(sat, mean, sharp)
+    }
+}

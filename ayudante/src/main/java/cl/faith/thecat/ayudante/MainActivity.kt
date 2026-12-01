@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var jac: JacCamServer
     private lateinit var rec: Recorder
     private lateinit var guard: Guard
+    private lateinit var prueba: Prueba
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
@@ -61,6 +62,11 @@ class MainActivity : Activity() {
     private lateinit var info: TextView
     private lateinit var calib: android.widget.Button
     private lateinit var zoneView: ZoneView
+    private lateinit var testBtn: android.widget.Button
+    private lateinit var cropView: android.widget.ImageView
+    private var testUntil = 0L
+    private var lastFixSaid: String? = null
+    private var lastFixAt = 0L
     private var shownUntil = 0L
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -92,6 +98,13 @@ class MainActivity : Activity() {
                 }.start()
             }
         }
+        testBtn = android.widget.Button(this).apply {
+            text = "Modo prueba"; isAllCaps = false
+            setOnClickListener { if (prueba.active) stopTest() else startTest() }
+        }
+        cropView = android.widget.ImageView(this).apply {
+            setBackgroundColor(Color.BLACK); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; visibility = android.view.View.GONE
+        }
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(button, FrameLayout.LayoutParams((140 * dp).toInt(), (48 * dp).toInt()))
@@ -101,8 +114,11 @@ class MainActivity : Activity() {
             addView(preview, FrameLayout.LayoutParams(-1, -1).apply { gravity = android.view.Gravity.CENTER })
             addView(info, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.BOTTOM })
             addView(calib, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.END })
+            addView(testBtn, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.START })
+            addView(cropView, FrameLayout.LayoutParams((220 * dp).toInt(), (130 * dp).toInt()).apply {
+                gravity = android.view.Gravity.TOP or android.view.Gravity.START; topMargin = (52 * dp).toInt() })
             addView(cover, FrameLayout.LayoutParams(-1, -1))
-            setOnClickListener { hide() }
+            setOnClickListener { if (!prueba.active) hide() }   // en modo prueba solo sale con su botón
         })
         // 4:3 dentro de la pantalla apaisada
         preview.post {
@@ -118,6 +134,7 @@ class MainActivity : Activity() {
         cover.visibility = android.view.View.GONE
         info.visibility = android.view.View.VISIBLE
         calib.visibility = android.view.View.VISIBLE
+        testBtn.visibility = android.view.View.VISIBLE
         window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         refresh()
     }
@@ -133,7 +150,10 @@ class MainActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) { super.onWindowFocusChanged(hasFocus); if (hasFocus) immersive() }
 
     private fun hide() {
+        if (::prueba.isInitialized && prueba.active) stopTest()
         shownUntil = 0
+        testBtn.visibility = android.view.View.GONE
+        cropView.visibility = android.view.View.GONE
         cover.visibility = android.view.View.VISIBLE
         info.visibility = android.view.View.GONE
         calib.visibility = android.view.View.GONE
@@ -149,9 +169,29 @@ class MainActivity : Activity() {
         button.translationX = (Math.random() * p).toFloat(); button.translationY = (Math.random() * q).toFloat()
     }
 
+    /** Modo prueba: pantalla encendida con qué corregir y qué se lee, hasta tocar "Terminar prueba" (o 20 min). */
+    private fun startTest() {
+        show()
+        testUntil = System.currentTimeMillis() + 20 * 60_000
+        testBtn.text = "Terminar prueba"
+        cropView.visibility = android.view.View.VISIBLE
+        lastFixSaid = null
+        prueba.start()
+    }
+
+    private fun stopTest() {
+        prueba.stop()
+        testBtn.text = "Modo prueba"
+        cropView.visibility = android.view.View.GONE
+        shownUntil = System.currentTimeMillis() + 60_000
+    }
+
     private var tick = 0
     private val ticker = object : Runnable {
         override fun run() {
+            if (prueba.active) {
+                if (System.currentTimeMillis() > testUntil) stopTest() else shownUntil = System.currentTimeMillis() + 60_000
+            }
             if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
             else if (++tick % 60 == 0) moveButton()
             checkBattery()
@@ -184,6 +224,17 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         zoneView.zone = cam.zone; zoneView.invalidate()
+        if (prueba.active) {
+            info.text = prueba.text
+            cropView.setImageBitmap(prueba.crop)
+            // Voz: solo la corrección principal, cuando cambia (y a lo más cada 20 s)
+            val f = prueba.mainFix; val now = System.currentTimeMillis()
+            if (f != null && f != lastFixSaid && now - lastFixAt > 20_000) {
+                lastFixSaid = f; lastFixAt = now
+                tts?.speak(f.substringBefore(':'), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "p")
+            }
+            return
+        }
         val (pct, plugged) = battery()
         val now = System.currentTimeMillis()
         val lines = mutableListOf<String>()
@@ -233,6 +284,7 @@ class MainActivity : Activity() {
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
         guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
+        prueba = Prueba(this, cam, ::log) { takePhoto() }
         rec = Recorder(this, cam, ::log, { tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
@@ -290,6 +342,7 @@ class MainActivity : Activity() {
             "buscar" -> log(jac.find())
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
+            "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)

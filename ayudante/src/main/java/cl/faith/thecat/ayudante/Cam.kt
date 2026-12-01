@@ -74,11 +74,32 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         s.setRepeatingRequest(b.build(), null, h)
     }
 
+    /**
+     * La vista previa llega girada según la orientación natural (vertical) del teléfono; con la pantalla apaisada
+     * hay que girarla para que coincida con las fotos (y con el recuadro de la zona), sin deformarla.
+     */
+    fun fitPreview() {
+        val w = view.width.toFloat(); val hh = view.height.toFloat()
+        if (w <= 0 || hh <= 0) return
+        @Suppress("DEPRECATION")
+        val rot = (ctx as? android.app.Activity)?.windowManager?.defaultDisplay?.rotation ?: return
+        val m = android.graphics.Matrix()
+        if (rot == android.view.Surface.ROTATION_90 || rot == android.view.Surface.ROTATION_270) {
+            val viewR = android.graphics.RectF(0f, 0f, w, hh)
+            val bufR = android.graphics.RectF(0f, 0f, 1080f, 1440f).apply { offset(viewR.centerX() - centerX(), viewR.centerY() - centerY()) }
+            m.setRectToRect(viewR, bufR, android.graphics.Matrix.ScaleToFit.FILL)
+            val sc = minOf(hh / 1080f, w / 1440f)
+            m.postScale(sc, sc, viewR.centerX(), viewR.centerY())
+            m.postRotate(90f * (rot - 2), viewR.centerX(), viewR.centerY())
+        } else if (rot == android.view.Surface.ROTATION_180) m.postRotate(180f, w / 2, hh / 2)
+        view.setTransform(m)
+    }
+
     fun open() {
         if (!view.isAvailable) {
             view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, hh: Int) = open()
-                override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, hh: Int) {}
+                override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, hh: Int) = fitPreview()
                 override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
                 override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
             }
@@ -100,6 +121,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
             }, h)
         }
         view.surfaceTexture!!.setDefaultBufferSize(1440, 1080)
+        view.post { fitPreview() }
         log("cámara: exposición ${ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)} ns, ISO " +
             "${ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)}, foco mín " +
             "${ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)} dioptrías")
