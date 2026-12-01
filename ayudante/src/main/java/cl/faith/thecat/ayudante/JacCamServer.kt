@@ -28,7 +28,10 @@ import java.util.concurrent.TimeUnit
  * El teléfono se hace pasar por la cámara del tablero "JAC-Cam" (la XIAO): mismo servicio BLE y mismo protocolo,
  * así The Cat Toolkit del Moto lo usa sin cambios (pantalla Cámara BLE, CamLink).
  * Comandos (texto escrito en CMD): "snap" foto completa, "crop x y w h [q]" recorte en milésimas (0..1000),
- * "status", "set size N" (9=800, 10=1024, 13=1600, 17=2048 px de ancho). Otros se responden con "ok".
+ * "status", "set size N" (9=800, 10=1024, 13=1600, 17=2048 px de ancho).
+ * Además: "buscar" (o "set af 2", el botón Enfocar del Moto) encuentra la pantalla del tablero y mide ahí la luz
+ * y el foco; "zona x y w h" la fija a mano (milésimas), "zona off" vuelve a todo el cuadro; "ev N" compensa la
+ * exposición. Con zona fijada, "snap" manda solo esa zona (con margen) a resolución completa.
  * Respuestas por notificaciones de DATA: 'J' + largo (4 bytes LE) + JPEG, o 'T' + largo + texto, en trozos de MTU−3.
  * 'L' + largo + JSON queda para lecturas continuas (Power/Charge, %) cuando la lectura en el teléfono esté lista.
  */
@@ -37,6 +40,7 @@ import java.util.concurrent.TimeUnit
 class JacCamServer(
     private val ctx: Context,
     private val log: (String) -> Unit,
+    private val cam: Cam,
     /** Saca una foto y devuelve el JPEG completo (bloqueante). */
     private val takePhoto: () -> ByteArray?,
 ) {
@@ -119,7 +123,19 @@ class JacCamServer(
         log("JAC-Cam: '$c'")
         try {
             when {
-                c.startsWith("snap") -> sendFrame('J', takePhoto()?.let { scaled(it, null, 80) } ?: return sendText("error: sin foto"))
+                c.startsWith("snap") -> {
+                    val z = cam.zone?.takeIf { !c.contains("full") }?.let { Tablero.margin(it, 0.15f) }
+                    val crop = z?.let { listOf((it.left * 1000).toInt(), (it.top * 1000).toInt(), (it.width() * 1000).toInt(), (it.height() * 1000).toInt()) }
+                    sendFrame('J', takePhoto()?.let { scaled(it, crop, 85) } ?: return sendText("error: sin foto"))
+                }
+                c.startsWith("buscar") || c.startsWith("set af") -> sendText(find())
+                c.startsWith("zona") -> {
+                    val p = c.split(Regex("\\s+")).drop(1).mapNotNull { it.toIntOrNull() }
+                    if (p.size >= 4) cam.setZone(android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f))
+                    else cam.setZone(null)
+                    sendText(status())
+                }
+                c.startsWith("ev") -> { cam.setEv(c.substringAfter("ev").trim().toIntOrNull() ?: 0); sendText(status()) }
                 c.startsWith("crop") -> {
                     val p = c.split(Regex("\\s+")).drop(1).mapNotNull { it.toIntOrNull() }
                     if (p.size < 4) return sendText("uso: crop x y w h [q]")
@@ -136,7 +152,20 @@ class JacCamServer(
         } catch (e: Exception) { sendText("error: $e") }
     }
 
-    private fun status() = "J6 cámara: ancho $width px, MTU $mtu, ${android.os.Build.MODEL}"
+    private fun status() = "${android.os.Build.MODEL}: ancho $width px, MTU $mtu, ev ${cam.ev} ${cam.evRange}, zona " +
+        (cam.zone?.let { String.format(java.util.Locale.US, "%.0f %.0f %.0f %.0f", it.left * 1000, it.top * 1000, it.width() * 1000, it.height() * 1000) } ?: "todo el cuadro")
+
+    /** Busca la pantalla del tablero en una foto nueva y mide ahí la luz y el foco. */
+    fun find(): String {
+        cam.setZone(null)
+        Thread.sleep(800)                                   // que la exposición se acomode al cuadro completo
+        val jpg = takePhoto() ?: return "error: sin foto"
+        val zs = Tablero.find(jpg)
+        if (zs.isEmpty()) return "no encontré pantallas encendidas (¿auto apagado o de día?)"
+        cam.setZone(zs[0].r)
+        log("JAC-Cam: tablero en ${zs[0]}")
+        return "tablero: ${zs[0]}" + (if (zs.size > 1) "\notras: " + zs.drop(1).take(3).joinToString("; ") else "") + "\n" + status()
+    }
 
     /** Achica al ancho elegido; con recorte (milésimas del cuadro) usa la resolución completa del recorte, hasta 2048 px. */
     private fun scaled(jpeg: ByteArray, crop: List<Int>?, quality: Int): ByteArray {

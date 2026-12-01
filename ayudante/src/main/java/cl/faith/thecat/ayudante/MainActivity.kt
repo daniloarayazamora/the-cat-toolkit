@@ -73,7 +73,7 @@ class MainActivity : Activity() {
         hid = Hid(this, ::log)
         ble = BleHid(this, ::log)
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
-        jac = JacCamServer(this, ::log) {
+        jac = JacCamServer(this, ::log, cam) {
             val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
             cam.onPhoto = { got.offer(it) }
             runOnUiThread { cam.shoot(null, null, null, 1f) }
@@ -127,6 +127,10 @@ class MainActivity : Activity() {
             "frente" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "ble" -> { ble.start(); act = Actions(ble) }
             "jaccam" -> jac.start()
+            "buscar" -> log(jac.find())
+            "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
+                cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
+            "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
                 .putExtra(android.bluetooth.BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION, 300))

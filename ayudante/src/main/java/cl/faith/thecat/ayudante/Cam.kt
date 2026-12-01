@@ -39,6 +39,41 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     /** Se llama una vez con el JPEG de la próxima foto (para mandarla por Bluetooth). */
     @Volatile var onPhoto: ((ByteArray) -> Unit)? = null
 
+    /**
+     * Zona de interés (la pantalla del tablero) como fracción del cuadro del sensor, en el mismo sentido que las
+     * fotos (que salen sin girar). La exposición y el enfoque se miden ahí: así la pantalla, lo único iluminado
+     * de noche, no sale quemada. Nula = todo el cuadro.
+     */
+    @Volatile var zone: android.graphics.RectF? = null; private set
+    /** Compensación de exposición en pasos de la cámara (negativo = más oscuro). */
+    @Volatile var ev = 0; private set
+    val evRange get() = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+
+    fun setZone(z: android.graphics.RectF?) { zone = z; restartPreview() }
+    fun setEv(v: Int) { ev = evRange?.let { v.coerceIn(it.lower, it.upper) } ?: 0; restartPreview() }
+
+    /** Regiones de medición (exposición y foco) y compensación, para la vista previa y para las fotos. */
+    private fun CaptureRequest.Builder.applyMetering() {
+        set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, ev)
+        val z = zone ?: return
+        val a = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!!
+        val r = android.graphics.Rect((a.left + z.left * a.width()).toInt(), (a.top + z.top * a.height()).toInt(),
+            (a.left + z.right * a.width()).toInt(), (a.top + z.bottom * a.height()).toInt())
+        val m = arrayOf(android.hardware.camera2.params.MeteringRectangle(r, android.hardware.camera2.params.MeteringRectangle.METERING_WEIGHT_MAX))
+        if ((ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0) set(CaptureRequest.CONTROL_AE_REGIONS, m)
+        if ((ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) set(CaptureRequest.CONTROL_AF_REGIONS, m)
+    }
+
+    private fun restartPreview() {
+        val d = dev ?: return; val s = session ?: return; val ps = previewSurface ?: return
+        val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(ps)
+            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            applyMetering()
+        }
+        s.setRepeatingRequest(b.build(), null, h)
+    }
+
     fun open() {
         if (!view.isAvailable) {
             view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
@@ -83,11 +118,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         d.createCaptureSession(listOf(ps, reader!!.surface), object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 session = s
-                val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                    addTarget(ps)
-                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
-                }
-                s.setRepeatingRequest(b.build(), null, h)
+                restartPreview()
                 log("cámara lista")
             }
             override fun onConfigureFailed(s: CameraCaptureSession) { log("no se pudo configurar la cámara") }
@@ -106,7 +137,8 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(reader!!.surface)
             set(CaptureRequest.JPEG_QUALITY, 92.toByte())
-            set(CaptureRequest.JPEG_ORIENTATION, ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
+            set(CaptureRequest.JPEG_ORIENTATION, 0)   // sin girar: los píxeles coinciden con la zona (coordenadas del sensor)
+            applyMetering()
             if (expMs != null) {
                 val er = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                 val sr = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
