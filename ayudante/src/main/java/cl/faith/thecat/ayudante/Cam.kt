@@ -1,0 +1,128 @@
+package cl.faith.thecat.ayudante
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.ImageReader
+import android.os.Handler
+import android.os.HandlerThread
+import android.view.Surface
+import android.view.TextureView
+import java.io.File
+
+/**
+ * Cámara trasera con vista previa automática y fotos con exposición manual a pedido (por adb).
+ * Sirve para leer una pantalla muy oscura: exposición larga + ISO alto + foco fijo cercano.
+ * La foto queda en getExternalFilesDir()/foto.jpg.
+ */
+@Suppress("DEPRECATION")
+class Cam(private val ctx: Context, private val view: TextureView, private val log: (String) -> Unit) {
+    private val mgr = ctx.getSystemService(CameraManager::class.java)
+    private val h = Handler(HandlerThread("cam").apply { start() }.looper)
+    private val id = mgr.cameraIdList.first {
+        mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+    }
+    private val ch = mgr.getCameraCharacteristics(id)
+    private var dev: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var reader: ImageReader? = null
+    private var previewSurface: Surface? = null
+    val out: File get() = File(ctx.getExternalFilesDir(null), "foto.jpg")
+
+    fun open() {
+        if (!view.isAvailable) {
+            view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
+                override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, hh: Int) = open()
+                override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, hh: Int) {}
+                override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
+                override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
+            }
+            return
+        }
+        if (dev != null) return
+        val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+        val size = map.getOutputSizes(ImageFormat.JPEG).filter { it.width <= 4096 }.maxBy { it.width * it.height }
+        reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2).apply {
+            setOnImageAvailableListener({ r ->
+                r.acquireLatestImage()?.use { img ->
+                    val buf = img.planes[0].buffer
+                    out.writeBytes(ByteArray(buf.remaining()).also { buf.get(it) })
+                    log("foto lista ${img.width}x${img.height}")
+                }
+            }, h)
+        }
+        view.surfaceTexture!!.setDefaultBufferSize(1440, 1080)
+        log("cámara: exposición ${ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)} ns, ISO " +
+            "${ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)}, foco mín " +
+            "${ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)} dioptrías")
+        openDevice()
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun openDevice() = mgr.openCamera(id, object : CameraDevice.StateCallback() {
+        override fun onOpened(d: CameraDevice) { dev = d; startSession(d) }
+        override fun onDisconnected(d: CameraDevice) { d.close(); dev = null }
+        override fun onError(d: CameraDevice, e: Int) { log("error de cámara $e"); d.close(); dev = null }
+    }, h)
+
+    private fun startSession(d: CameraDevice) {
+        val ps = Surface(view.surfaceTexture).also { previewSurface = it }
+        d.createCaptureSession(listOf(ps, reader!!.surface), object : CameraCaptureSession.StateCallback() {
+            override fun onConfigured(s: CameraCaptureSession) {
+                session = s
+                val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    addTarget(ps)
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                }
+                s.setRepeatingRequest(b.build(), null, h)
+                log("cámara lista")
+            }
+            override fun onConfigureFailed(s: CameraCaptureSession) { log("no se pudo configurar la cámara") }
+        }, h)
+    }
+
+    fun close() { session?.close(); dev?.close(); session = null; dev = null }
+
+    /**
+     * Foto. expMs/iso nulos = exposición automática; focusM nulo = autofoco, si no foco fijo a esa distancia en metros.
+     * zoom > 1 recorta el centro (en el sensor).
+     */
+    fun shoot(expMs: Double?, iso: Int?, focusM: Double?, zoom: Float) {
+        val d = dev ?: return log("cámara no abierta")
+        val s = session ?: return log("cámara sin sesión")
+        val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(reader!!.surface)
+            set(CaptureRequest.JPEG_QUALITY, 92.toByte())
+            set(CaptureRequest.JPEG_ORIENTATION, ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90)
+            if (expMs != null) {
+                val er = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
+                val sr = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
+                val ns = (expMs * 1e6).toLong().coerceIn(er.lower, er.upper)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                set(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
+                set(CaptureRequest.SENSOR_FRAME_DURATION, ns)
+                set(CaptureRequest.SENSOR_SENSITIVITY, (iso ?: 800).coerceIn(sr.lower, sr.upper))
+            }
+            if (focusM != null) {
+                val min = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                set(CaptureRequest.LENS_FOCUS_DISTANCE, (1 / focusM).toFloat().coerceIn(0f, min))
+            } else set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            if (zoom > 1f) {
+                val a = ch.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)!!
+                val w = (a.width() / zoom).toInt(); val hh = (a.height() / zoom).toInt()
+                set(CaptureRequest.SCALER_CROP_REGION, android.graphics.Rect(
+                    a.centerX() - w / 2, a.centerY() - hh / 2, a.centerX() + w / 2, a.centerY() + hh / 2))
+            }
+        }
+        out.delete()
+        s.capture(b.build(), null, h)
+        log("disparo exp=${expMs ?: "auto"} ms iso=${iso ?: "auto"} foco=${focusM ?: "auto"} zoom=$zoom")
+    }
+}
