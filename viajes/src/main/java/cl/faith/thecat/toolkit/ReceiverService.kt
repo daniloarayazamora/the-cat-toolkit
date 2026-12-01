@@ -31,6 +31,7 @@ class ReceiverService : Service() {
     override fun onCreate() {
         super.onCreate()
         Config.init(this)
+        if (!Edition.amigos) runCatching { Vigilancia.start(this) }   // avisos del teléfono cámara del auto (Firebase)
         val nm = getSystemService(NotificationManager::class.java)
         // Importancia normal (las "silenciosas" Android las esconde en el bloqueo) pero SIN sonido ni vibración,
         // y pública: así la pila se ve en la pantalla de bloqueo

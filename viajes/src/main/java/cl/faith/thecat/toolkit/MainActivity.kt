@@ -261,6 +261,7 @@ class MainActivity : Activity() {
             if (Config.camPass(c).isNotEmpty()) {
                 menu.add(0, 7, 5, "Calibrar cámara")
                 menu.add(0, 6, 6, "Cámara BLE (prueba)")
+                if (!Edition.amigos) menu.add(0, 16, 16, "Vigilancia del auto")
             }
             menu.add(0, 9, 7, "Google (planilla y respaldo)")
             if (Charger.configured(c) && Config.shareKey(c).isNotEmpty()) menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
@@ -274,6 +275,7 @@ class MainActivity : Activity() {
                     4 -> startActivity(Intent(this@MainActivity, EventsActivity::class.java))
                     5 -> startActivity(Intent(this@MainActivity, GalleryActivity::class.java))
                     6 -> startActivity(Intent(this@MainActivity, CamTestActivity::class.java))
+                    16 -> startActivity(Intent(this@MainActivity, VigilanciaActivity::class.java))
                     7 -> startActivity(Intent(this@MainActivity, CamSetupActivity::class.java))
                     9 -> startActivity(Intent(this@MainActivity, CloudActivity::class.java))
                     10 -> startActivity(Intent(this@MainActivity, WizardActivity::class.java))

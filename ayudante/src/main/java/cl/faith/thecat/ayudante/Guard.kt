@@ -1,0 +1,238 @@
+package cl.faith.thecat.ayudante
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.ImageFormat
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.location.Location
+import android.location.LocationManager
+import android.media.ImageReader
+import android.media.MediaRecorder
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.util.Base64
+import android.view.Surface
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * Vigilancia del auto (con chip y datos): avisa al Moto por Firebase si suena la alarma, y obedece sus órdenes:
+ * "robo" on/off (ubicación + fotos de ambas cámaras cada 3 min), "fotos", "ubicacion", "audio" (30 s), "estado", "prueba".
+ * Las fotos y el audio se suben a Drive (carpeta "Auto vigilancia") por el web app del proyecto y el aviso trae el enlace.
+ */
+class Guard(
+    private val ctx: Context,
+    private val log: (String) -> Unit,
+    /** Foto con la cámara trasera (la del tablero), bloqueante. */
+    private val backPhoto: () -> ByteArray?,
+    /** Suelta y vuelve a tomar la cámara trasera (para usar la delantera). */
+    private val releaseBack: (Boolean) -> Unit,
+) {
+    val detector = AlarmDetector(ctx, log) { onAlarm() }
+    private val prefs = ctx.getSharedPreferences("vigilancia", Context.MODE_PRIVATE)
+    private val work = Executors.newSingleThreadExecutor()
+    @Volatile var robbery = prefs.getBoolean("robo", false); private set
+    @Volatile var lastSent: String = "—"; private set
+    private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+
+    fun start() {
+        instance = this
+        Fcm.init(ctx, Fcm.TOPIC_COMMANDS, log)
+        detector.start()
+        if (robbery) startRobbery()
+    }
+
+    // ---------- Avisos al Moto ----------
+    private fun notifyMoto(type: String, fields: JSONObject) {
+        try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(type, fields)); lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}" }
+        catch (e: Exception) { log("aviso al Moto falló: ${e.message}") }
+    }
+
+    private fun onAlarm() = work.execute {
+        notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))
+        // Después, evidencia: ubicación, fotos de ambas cámaras y audio
+        evidence("Alarma: fotos, ubicación y audio", withAudio = true)
+    }
+
+    fun onCommand(j: JSONObject) = work.execute {
+        log("orden del Moto: ${j.optString("t")}")
+        when (j.optString("t")) {
+            "prueba" -> notifyMoto("prueba", JSONObject().put("texto", "Prueba OK: el teléfono del auto recibe órdenes y avisa."))
+            "robo" -> if (j.optBoolean("on")) startRobbery() else stopRobbery()
+            "fotos" -> evidence("Fotos pedidas", withAudio = false)
+            "ubicacion" -> location()?.let { notifyMoto("info", locFields(it).put("texto", "Ubicación del auto")) }
+                ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
+            "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
+            "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
+        }
+    }
+
+    fun status(): String {
+        val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: -1
+        val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
+        return "Batería $pct %${if (plugged) " (cargando)" else ""} · alarma ${if (detector.calibrated) "calibrada" else "SIN calibrar"}" +
+            " · ${if (detector.listening) "escuchando" else "micrófono apagado"} · modo robo ${if (robbery) "ACTIVO" else "apagado"}"
+    }
+
+    // ---------- Modo robo ----------
+    private var robberyThread: Thread? = null
+
+    private fun startRobbery() {
+        robbery = true; prefs.edit().putBoolean("robo", true).apply()
+        if (robberyThread?.isAlive == true) return
+        notifyMoto("info", JSONObject().put("texto", "Modo robo activado: ubicación y fotos cada 3 minutos."))
+        robberyThread = Thread {
+            while (robbery) {
+                runCatching { evidence("Modo robo", withAudio = false) }.onFailure { log("modo robo: $it") }
+                repeat(180) { if (robbery) Thread.sleep(1_000) }
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun stopRobbery() {
+        robbery = false; prefs.edit().putBoolean("robo", false).apply()
+        notifyMoto("info", JSONObject().put("texto", "Modo robo desactivado."))
+    }
+
+    /** Ubicación + fotos de ambas cámaras (+ audio), subidas a Drive; un aviso con todo. */
+    private fun evidence(title: String, withAudio: Boolean, photos: Boolean = true) {
+        val stamp = fmt.format(Date())
+        val links = mutableListOf<String>()
+        val loc = location()
+        if (photos) {
+            backPhoto()?.let { upload("trasera_$stamp.jpg", "image/jpeg", it) }?.let { links += "Trasera: $it" }
+            frontPhoto()?.let { upload("delantera_$stamp.jpg", "image/jpeg", it) }?.let { links += "Delantera: $it" }
+        }
+        if (withAudio) recordAudio(30_000)?.let { upload("audio_$stamp.m4a", "audio/mp4", it) }?.let { links += "Audio: $it" }
+        val f = (loc?.let { locFields(it) } ?: JSONObject())
+            .put("texto", title + (if (loc == null) " (sin ubicación)" else "") + if (links.isEmpty()) "" else "\n" + links.joinToString("\n"))
+        links.firstOrNull()?.substringAfter(": ")?.let { f.put("url", it) }
+        notifyMoto("info", f)
+    }
+
+    private fun locFields(l: Location) = JSONObject().put("lat", l.latitude).put("lon", l.longitude).put("precision_m", l.accuracy.toInt())
+
+    @SuppressLint("MissingPermission")
+    private fun location(): Location? {
+        val lm = ctx.getSystemService(LocationManager::class.java)
+        val got = ArrayBlockingQueue<Location>(1)
+        val looper = HandlerThread("gps").apply { start() }.looper
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) runCatching {
+            @Suppress("DEPRECATION")
+            lm.requestSingleUpdate(p, { got.offer(it) }, looper)
+        }
+        val l = got.poll(60, TimeUnit.SECONDS)
+        looper.quitSafely()
+        return l ?: runCatching { lm.getLastKnownLocation(LocationManager.GPS_PROVIDER) ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+    }
+
+    /** Foto con la cámara delantera (mira a quien maneja): suelta la trasera, saca y la devuelve. */
+    @SuppressLint("MissingPermission")
+    private fun frontPhoto(): ByteArray? {
+        val mgr = ctx.getSystemService(CameraManager::class.java)
+        val id = mgr.cameraIdList.firstOrNull { mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT } ?: return null
+        releaseBack(true)
+        Thread.sleep(700)
+        val h = Handler(HandlerThread("delantera").apply { start() }.looper)
+        val got = ArrayBlockingQueue<ByteArray>(1)
+        var dev: CameraDevice? = null
+        try {
+            val size = mgr.getCameraCharacteristics(id).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
+                .getOutputSizes(ImageFormat.JPEG).maxBy { it.width * it.height }
+            val reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 1)
+            reader.setOnImageAvailableListener({ r -> r.acquireLatestImage()?.use { val b = it.planes[0].buffer; got.offer(ByteArray(b.remaining()).also { a -> b.get(a) }) } }, h)
+            val dummy = Surface(SurfaceTexture(0).apply { setDefaultBufferSize(640, 480) })
+            val opened = ArrayBlockingQueue<CameraDevice>(1)
+            mgr.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(d: CameraDevice) { opened.offer(d) }
+                override fun onDisconnected(d: CameraDevice) { d.close() }
+                override fun onError(d: CameraDevice, e: Int) { d.close() }
+            }, h)
+            dev = opened.poll(5, TimeUnit.SECONDS) ?: return null
+            val ready = ArrayBlockingQueue<CameraCaptureSession>(1)
+            @Suppress("DEPRECATION")
+            dev.createCaptureSession(listOf(dummy, reader.surface), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(s: CameraCaptureSession) { ready.offer(s) }
+                override fun onConfigureFailed(s: CameraCaptureSession) {}
+            }, h)
+            val s = ready.poll(5, TimeUnit.SECONDS) ?: return null
+            // Un segundo de vista previa para que la exposición se acomode
+            s.setRepeatingRequest(dev.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(dummy) }.build(), null, h)
+            Thread.sleep(1_200)
+            s.capture(dev.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+                addTarget(reader.surface); set(CaptureRequest.JPEG_QUALITY, 85.toByte())
+            }.build(), null, h)
+            return got.poll(6, TimeUnit.SECONDS)
+        } catch (e: Exception) {
+            log("cámara delantera: $e"); return null
+        } finally {
+            runCatching { dev?.close() }
+            h.looper.quitSafely()
+            Thread.sleep(300)
+            releaseBack(false)
+        }
+    }
+
+    private fun recordAudio(ms: Long): ByteArray? {
+        val f = File(ctx.cacheDir, "audio.m4a")
+        detector.pause(true); Thread.sleep(600)
+        return try {
+            @Suppress("DEPRECATION")
+            val r = MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC); setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC); setAudioEncodingBitRate(64_000); setAudioSamplingRate(22_050)
+                setOutputFile(f.path); prepare(); start()
+            }
+            Thread.sleep(ms); r.stop(); r.release()
+            f.readBytes()
+        } catch (e: Exception) { log("audio: $e"); null }
+        finally { detector.pause(false); f.delete() }
+    }
+
+    /** Sube un archivo a Drive (carpeta "Auto vigilancia") por el web app; devuelve el enlace o null. */
+    private fun upload(name: String, type: String, bytes: ByteArray): String? {
+        if (BuildConfig.WEBAPP_URL.isEmpty()) return null
+        return try {
+            val body = JSONObject().put("clave", BuildConfig.WEBAPP_CLAVE).put("archivo", JSONObject()
+                .put("nombre", name).put("carpeta", "Auto vigilancia").put("tipo", type)
+                .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))).toString()
+            var c = URL(BuildConfig.WEBAPP_URL).openConnection() as HttpURLConnection
+            c.connectTimeout = 20_000; c.readTimeout = 90_000; c.instanceFollowRedirects = false
+            c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toByteArray()) }
+            // Apps Script responde con una redirección a la respuesta: se sigue con GET
+            if (c.responseCode in 300..399) { val to = c.getHeaderField("Location"); c.disconnect(); c = URL(to).openConnection() as HttpURLConnection }
+            val text = c.inputStream.bufferedReader().readText(); c.disconnect()
+            JSONObject(text).optString("url").takeIf { it.isNotEmpty() }
+        } catch (e: Exception) { log("subida $name: $e"); null }
+    }
+
+    companion object { @Volatile var instance: Guard? = null }
+}
+
+/** Órdenes del Moto por Firebase (firmadas). */
+class AyFcmService : FirebaseMessagingService() {
+    override fun onMessageReceived(m: RemoteMessage) {
+        val j = Fcm.unpack(m.data) ?: return
+        Guard.instance?.onCommand(j)
+    }
+}

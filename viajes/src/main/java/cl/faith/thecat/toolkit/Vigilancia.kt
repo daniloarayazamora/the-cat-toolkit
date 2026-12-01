@@ -1,0 +1,101 @@
+package cl.faith.thecat.toolkit
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
+import com.google.firebase.messaging.FirebaseMessagingService
+import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Avisos del teléfono cámara que queda en el auto (por Firebase):
+ *  "alarma"  sonó la alarma del auto → alerta a pantalla completa con sonido de alarma (suena aunque esté en silencio)
+ *  "golpe"   movimiento o golpe con el auto estacionado → notificación
+ *  "info"    respuestas del modo robo: ubicación, fotos y audio (con enlace a Drive) → notificación
+ *  "prueba"  prueba de punta a punta → alerta como la de alarma, para comprobar que despierta
+ * Órdenes hacia el auto (tema de órdenes): robo on/off, fotos, ubicacion, audio, prueba, estado.
+ */
+object Vigilancia {
+    private const val CH_ALARM = "auto_alarma"
+    private const val CH_INFO = "auto_info"
+
+    fun start(c: Context) = run { Events.init(c); Fcm.init(c, Fcm.TOPIC_ALERTS) { Events.add(it) } }
+
+    /** Manda una orden al teléfono del auto (bloqueante; llamar fuera del hilo principal). */
+    fun command(cmd: String, extra: JSONObject = JSONObject()) = Fcm.send(Fcm.TOPIC_COMMANDS, Fcm.pack(cmd, extra))
+
+    fun history(c: Context): JSONArray = runCatching {
+        JSONArray(c.getSharedPreferences("vigilancia", 0).getString("historial", "[]"))
+    }.getOrDefault(JSONArray())
+
+    fun onMessage(c: Context, j: JSONObject) {
+        // Historial (últimos 40)
+        val h = history(c); h.put(j)
+        val keep = JSONArray(); for (i in maxOf(0, h.length() - 40) until h.length()) keep.put(h.get(i))
+        c.getSharedPreferences("vigilancia", 0).edit().putString("historial", keep.toString()).apply()
+        Events.init(c); Events.add("Auto: ${j.optString("t")} ${j.optString("texto")}")
+        when (j.optString("t")) {
+            "alarma", "prueba" -> alarm(c, j)
+            else -> info(c, j)
+        }
+    }
+
+    private fun channels(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_ALARM) == null) nm.createNotificationChannel(
+            NotificationChannel(CH_ALARM, "Alarma del auto", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Sonó la alarma del auto (o una prueba)"
+                setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build())
+                enableVibration(true); vibrationPattern = longArrayOf(0, 800, 400, 800, 400, 800)
+                setBypassDnd(true)
+            })
+        if (nm.getNotificationChannel(CH_INFO) == null) nm.createNotificationChannel(
+            NotificationChannel(CH_INFO, "Avisos del auto", NotificationManager.IMPORTANCE_HIGH))
+    }
+
+    private fun alarm(c: Context, j: JSONObject) {
+        channels(c)
+        val open = Intent(c, AlertActivity::class.java).putExtra("aviso", j.toString())
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val pi = PendingIntent.getActivity(c, 7, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val title = if (j.optString("t") == "prueba") "Prueba: aviso del auto" else "🚨 ¡Sonó la alarma del auto!"
+        val n = Notification.Builder(c, CH_ALARM).setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle(title).setContentText(j.optString("texto"))
+            .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true)
+            .build()
+        c.getSystemService(NotificationManager::class.java).notify(70, n)
+        runCatching { c.startActivity(open) }   // si Android lo permite, la alerta aparece directo
+    }
+
+    private fun info(c: Context, j: JSONObject) {
+        channels(c)
+        val url = j.optString("url").takeIf { it.isNotEmpty() }
+            ?: if (j.has("lat")) "https://maps.google.com/?q=${j.optDouble("lat")},${j.optDouble("lon")}" else null
+        val pi = url?.let {
+            PendingIntent.getActivity(c, 8, Intent(Intent.ACTION_VIEW, Uri.parse(it)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE)
+        } ?: PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; else -> "Auto" })
+            .setContentText(j.optString("texto")).setStyle(Notification.BigTextStyle().bigText(j.optString("texto")))
+            .setContentIntent(pi).setAutoCancel(true).build()
+        c.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
+    }
+}
+
+/** Recibe los mensajes de Firebase (firmados) y se los pasa a Vigilancia. */
+class FcmService : FirebaseMessagingService() {
+    override fun onMessageReceived(m: RemoteMessage) {
+        val j = Fcm.unpack(m.data) ?: run { Events.init(this); Events.add("Firebase: mensaje sin firma válida (ignorado)"); return }
+        Vigilancia.onMessage(this, j)
+    }
+    override fun onNewToken(token: String) { Vigilancia.start(this) }
+}

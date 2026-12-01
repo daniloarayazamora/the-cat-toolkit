@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var ble: BleHid
     private lateinit var jac: JacCamServer
     private lateinit var rec: Recorder
+    private lateinit var guard: Guard
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
@@ -58,6 +59,7 @@ class MainActivity : Activity() {
     private lateinit var cover: FrameLayout
     private lateinit var button: android.widget.Button
     private lateinit var info: TextView
+    private lateinit var calib: android.widget.Button
     private lateinit var zoneView: ZoneView
     private var shownUntil = 0L
     private val ui = android.os.Handler(android.os.Looper.getMainLooper())
@@ -77,6 +79,19 @@ class MainActivity : Activity() {
             setTextColor(0xFF606060.toInt()); setBackgroundColor(0xFF101010.toInt())
             setOnClickListener { show() }
         }
+        calib = android.widget.Button(this).apply {
+            text = "Calibrar alarma"; isAllCaps = false
+            setOnClickListener {
+                shownUntil = System.currentTimeMillis() + 60_000
+                Thread {
+                    tts?.speak("Haz sonar la alarma del auto ahora, durante diez segundos.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "c")
+                    Thread.sleep(4_000)
+                    val r = guard.detector.calibrate()
+                    tts?.speak(r, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "c")
+                    log(r)
+                }.start()
+            }
+        }
         cover = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(button, FrameLayout.LayoutParams((140 * dp).toInt(), (48 * dp).toInt()))
@@ -85,6 +100,7 @@ class MainActivity : Activity() {
             setBackgroundColor(Color.BLACK)
             addView(preview, FrameLayout.LayoutParams(-1, -1).apply { gravity = android.view.Gravity.CENTER })
             addView(info, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.BOTTOM })
+            addView(calib, FrameLayout.LayoutParams(-2, -2).apply { gravity = android.view.Gravity.TOP or android.view.Gravity.END })
             addView(cover, FrameLayout.LayoutParams(-1, -1))
             setOnClickListener { hide() }
         })
@@ -101,6 +117,7 @@ class MainActivity : Activity() {
         shownUntil = System.currentTimeMillis() + 60_000
         cover.visibility = android.view.View.GONE
         info.visibility = android.view.View.VISIBLE
+        calib.visibility = android.view.View.VISIBLE
         window.attributes = window.attributes.apply { screenBrightness = android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE }
         refresh()
     }
@@ -119,6 +136,7 @@ class MainActivity : Activity() {
         shownUntil = 0
         cover.visibility = android.view.View.VISIBLE
         info.visibility = android.view.View.GONE
+        calib.visibility = android.view.View.GONE
         window.attributes = window.attributes.apply { screenBrightness = 0.02f }   // negro y al mínimo
         moveButton()
         immersive()
@@ -179,6 +197,11 @@ class MainActivity : Activity() {
         }
         lines += "Lecturas (%, Power/Charge): todavía no — en calibración con los viajes grabados"
         lines += "Moto por Bluetooth: " + if (jac.connected) "conectado" else "sin conexión (se conecta al abrir Cámara BLE)"
+        val d = guard.detector
+        lines += "Alarma del auto: " + (if (d.calibrated) "calibrada" else "SIN calibrar (botón arriba a la derecha)") +
+            (if (d.listening) " · escuchando (${d.level.toInt()} dB, fondo ${d.floor.toInt()} dB)" else " · micrófono apagado")
+        lines += "Aviso al Moto: " + (if (Fcm.configured) "Firebase listo · último: ${guard.lastSent}" else "falta configurar Firebase") +
+            if (guard.robbery) " · MODO ROBO ACTIVO" else ""
         lines += "Batería: $pct %" + if (plugged) " (cargando)" else ""
         rec.problem?.let { lines += "⚠ $it" }
         if (pct < 15 && !plugged) lines += "⚠ Batería baja: enchufa el teléfono."
@@ -208,6 +231,7 @@ class MainActivity : Activity() {
         ble = BleHid(this, ::log)
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
+        guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
         rec = Recorder(this, cam, ::log, { tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
@@ -218,6 +242,7 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
         rec.startAuto()   // graba solo cuando el auto se mueve
+        guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
         log("Ayudante listo")
     }
@@ -225,7 +250,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
     override fun onResume() { super.onResume(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     override fun onPause() { super.onPause(); cam.close() }
-    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); super.onDestroy() }
+    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {

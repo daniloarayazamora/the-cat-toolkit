@@ -30,6 +30,8 @@
         <provider android:authorities="androidx.car.app.connection" />
     </queries>
 
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
     <application
         android:networkSecurityConfig="@xml/network_security_config"
         android:label="${appLabel}"
@@ -50,6 +52,12 @@
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
         <activity android:name=".CamTestActivity" android:exported="false" android:label="Cámara BLE" />
+        <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Vigilancia del auto" />
+        <activity android:name=".AlertActivity" android:exported="false" android:label="Alarma del auto"
+            android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
+        <service android:name=".FcmService" android:exported="false">
+            <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
+        </service>
         <activity android:name=".CamSetupActivity" android:exported="false" android:label="Calibrar cámara"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity android:name=".GalleryActivity" android:exported="false" android:label="Fotos" />

@@ -1,5 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
+}
+
+val localProps = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.reader()?.use { load(it) }
+}
+fun localProp(k: String) = "\"" + (localProps.getProperty(k) ?: "") + "\""
+
+// Firebase (avisos del teléfono cámara del auto): proyecto en local.properties y cuenta de servicio en un JSON privado
+fun firebaseSa(): Pair<String, String> {
+    val path = localProps.getProperty("firebase.serviceAccount") ?: return "" to ""
+    val f = File(path.replace("~", System.getProperty("user.home")))
+    if (!f.exists()) return "" to ""
+    @Suppress("UNCHECKED_CAST")
+    val m = groovy.json.JsonSlurper().parse(f) as Map<String, Any>
+    return (m["client_email"] as String) to (m["private_key"] as String).replace("\n", "\\n")
+}
+
+// Web app de Apps Script (sube fotos y audio a Drive): ~/.config/thecat/webapp.json, fuera del repo
+fun webapp(k: String): String {
+    val f = File(System.getProperty("user.home"), ".config/thecat/webapp.json")
+    if (!f.exists()) return ""
+    @Suppress("UNCHECKED_CAST")
+    return ((groovy.json.JsonSlurper().parse(f) as Map<String, Any>)[k] as? String) ?: ""
 }
 
 // Ayudante: herramienta de desarrollo para el Moto. Cámara con exposición manual y mouse/teclado/toque
@@ -14,10 +39,26 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        val (saEmail, saKey) = firebaseSa()
+        buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // firma de los mensajes con el Moto
+        buildConfigField("String", "FCM_PROJECT", localProp("firebase.projectId"))
+        buildConfigField("String", "FCM_API_KEY", localProp("firebase.apiKey"))
+        buildConfigField("String", "FCM_SENDER", localProp("firebase.senderId"))
+        buildConfigField("String", "FCM_APP_ID", localProp("firebase.appId.ayudante"))
+        buildConfigField("String", "FCM_SA_EMAIL", "\"$saEmail\"")
+        buildConfigField("String", "FCM_SA_KEY", "\"$saKey\"")
+        buildConfigField("String", "WEBAPP_URL", "\"${webapp("url")}\"")
+        buildConfigField("String", "WEBAPP_CLAVE", "\"${webapp("clave")}\"")
     }
+
+    buildFeatures { buildConfig = true }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
 }

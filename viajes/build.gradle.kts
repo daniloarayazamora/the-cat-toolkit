@@ -12,6 +12,16 @@ val localProps = Properties().apply {
 val limpio = project.hasProperty("limpio")
 fun localProp(k: String) = "\"" + (if (limpio) "" else localProps.getProperty(k) ?: "") + "\""
 
+// Firebase (avisos del teléfono cámara del auto): proyecto en local.properties y cuenta de servicio en un JSON privado
+fun firebaseSa(): Pair<String, String> {
+    val path = localProps.getProperty("firebase.serviceAccount") ?: return "" to ""
+    val f = File(path.replace("~", System.getProperty("user.home")))
+    if (!f.exists()) return "" to ""
+    @Suppress("UNCHECKED_CAST")
+    val m = groovy.json.JsonSlurper().parse(f) as Map<String, Any>
+    return (m["client_email"] as String) to (m["private_key"] as String).replace("\n", "\\n")
+}
+
 android {
     namespace = "cl.faith.thecat.toolkit"
     compileSdk = 37
@@ -33,6 +43,13 @@ android {
         buildConfigField("String", "CHARGER_IP", localProp("charger.ip"))
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))
         buildConfigField("String", "CHARGER_ID", localProp("charger.id"))
+        val (saEmail, saKey) = if (limpio) "" to "" else firebaseSa()
+        buildConfigField("String", "FCM_PROJECT", localProp("firebase.projectId"))
+        buildConfigField("String", "FCM_API_KEY", localProp("firebase.apiKey"))
+        buildConfigField("String", "FCM_SENDER", localProp("firebase.senderId"))
+        buildConfigField("String", "FCM_APP_ID", localProp("firebase.appId.toolkit"))
+        buildConfigField("String", "FCM_SA_EMAIL", "\"$saEmail\"")
+        buildConfigField("String", "FCM_SA_KEY", "\"$saKey\"")
         ndk { abiFilters += "arm64-v8a" }   // solo el Moto: el lector de texto pesa mucho por arquitectura
         manifestPlaceholders["appLabel"] = "The Cat Toolkit"
     }
@@ -47,7 +64,8 @@ android {
             versionNameSuffix = "-amigos"
             manifestPlaceholders["appLabel"] = "Viajes EV"
             // Nada de local.properties: ni claves, ni casa, ni cargador
-            for (k in listOf("SHARE_KEY", "ABRP_API_KEY", "ABRP_TOKEN", "JACCAM_PASS", "HOME_SEED", "CHARGER_IP", "CHARGER_KEY", "CHARGER_ID", "OWNER_NAME"))
+            for (k in listOf("SHARE_KEY", "ABRP_API_KEY", "ABRP_TOKEN", "JACCAM_PASS", "HOME_SEED", "CHARGER_IP", "CHARGER_KEY", "CHARGER_ID", "OWNER_NAME",
+                    "FCM_PROJECT", "FCM_API_KEY", "FCM_SENDER", "FCM_APP_ID", "FCM_SA_EMAIL", "FCM_SA_KEY"))
                 buildConfigField("String", k, "\"\"")
             ndk { abiFilters.clear(); abiFilters += listOf("arm64-v8a", "armeabi-v7a") }   // teléfonos de los amigos
         }
@@ -85,6 +103,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-mlkit-text-recognition:19.0.1")
     // Conectar con Google (Drive: planilla y respaldos)
     implementation("com.google.android.gms:play-services-auth:21.3.0")
+    // Avisos del teléfono cámara del auto (alarma, golpes, modo robo) y órdenes hacia él
+    implementation("com.google.firebase:firebase-messaging:24.1.0")
     // Código QR para vincular Mini Cat
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")
