@@ -35,6 +35,15 @@ class MainActivity : Activity() {
     private lateinit var hid: Hid
     private lateinit var ble: BleHid
     private lateinit var jac: JacCamServer
+    private lateinit var rec: Recorder
+
+    /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
+    @Synchronized private fun takePhoto(): ByteArray? {
+        val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
+        cam.onPhoto = { got.offer(it) }
+        runOnUiThread { cam.shoot(null, null, null, 1f) }
+        return got.poll(12, java.util.concurrent.TimeUnit.SECONDS)
+    }
     private var act: Actions? = null   // sobre el BLE o el clásico, según cuál se activó
     private fun inp() = act ?: Actions(ble).also { act = it }
     private val worker = Executors.newSingleThreadExecutor()
@@ -73,12 +82,8 @@ class MainActivity : Activity() {
         hid = Hid(this, ::log)
         ble = BleHid(this, ::log)
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
-        jac = JacCamServer(this, ::log, cam) {
-            val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
-            cam.onPhoto = { got.offer(it) }
-            runOnUiThread { cam.shoot(null, null, null, 1f) }
-            got.poll(12, java.util.concurrent.TimeUnit.SECONDS)
-        }
+        jac = JacCamServer(this, ::log, cam) { takePhoto() }
+        rec = Recorder(this, cam, ::log, { tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
         val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(
@@ -87,13 +92,14 @@ class MainActivity : Activity() {
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
+        rec.startAuto()   // graba solo cuando ve el tablero encendido
         log("Ayudante listo")
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
     override fun onResume() { super.onResume(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     override fun onPause() { super.onPause(); cam.close() }
-    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); super.onDestroy() }
+    override fun onDestroy() { stopService(Intent(this, KeepAlive::class.java)); unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -127,6 +133,7 @@ class MainActivity : Activity() {
             "frente" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "ble" -> { ble.start(); act = Actions(ble) }
             "jaccam" -> jac.start()
+            "grabar" -> when (a.getOrNull(1)) { "off" -> rec.stopAuto(); "ya" -> rec.forceStart(); else -> rec.startAuto() }
             "buscar" -> log(jac.find())
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }

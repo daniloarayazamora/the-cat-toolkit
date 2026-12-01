@@ -1,0 +1,143 @@
+package cl.faith.thecat.ayudante
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
+import java.io.BufferedWriter
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Grabador del viaje para calibrar (cámara fija en el techo):
+ * - Cada [EVERY_MS] una foto; se guarda solo el recorte de la pantalla del tablero (con margen), y cada minuto
+ *   la foto completa. El nombre lleva la hora en milisegundos, para cruzarla con el viaje del Moto.
+ * - El acelerómetro a ~50 Hz en acel.csv (hora en ms, ax, ay, az en m/s²): sirve para la pendiente.
+ * Arranca solo cuando el auto se mueve (vibración en el acelerómetro) y se pausa tras [STILL_MS] quieto.
+ * Si encuentra la pantalla del tablero guarda ese recorte; si no (de día puede no distinguirla), el cuadro
+ * completo a media resolución. La zona se revisa cada 30 fotos, por si el soporte se movió.
+ * Todo queda en files/viajes/AAAAMMDD_HHMMSS/.
+ */
+class Recorder(
+    private val ctx: Context,
+    private val cam: Cam,
+    private val log: (String) -> Unit,
+    private val say: (String) -> Unit,
+    /** Saca una foto y devuelve el JPEG completo (bloqueante). */
+    private val takePhoto: () -> ByteArray?,
+) : SensorEventListener {
+    @Volatile var active = false; private set
+    @Volatile private var auto = false
+    @Volatile private var gen = 0          // cada startAuto tiene su número: un bucle viejo que despierta se retira
+    private var dir: File? = null
+    private var acc: BufferedWriter? = null
+    private var lastFull = 0L
+    private var frames = 0
+    private val sm = ctx.getSystemService(SensorManager::class.java)
+    private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+
+    /** Modo automático: escucha el acelerómetro siempre y graba mientras el auto se mueve. */
+    fun startAuto() {
+        if (auto) return
+        auto = true
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 20_000) }
+        val g = ++gen
+        Thread { loop(g) }.apply { isDaemon = true; name = "grabador" }.start()
+        log("grabador automático: graba cuando el auto se mueva")
+    }
+
+    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this) }
+
+    @Volatile private var lastMotion = 0L
+    private var gAvg = -1.0
+    private var samples = 0
+
+    private fun loop(g: Int) {
+        while (auto && g == gen) {
+            try {
+                val moving = System.currentTimeMillis() - lastMotion < STILL_MS
+                if (!active) {
+                    if (moving) start() else { Thread.sleep(1_000); continue }
+                }
+                if (!moving) { stop(); continue }
+                val t0 = System.currentTimeMillis()
+                val jpg = takePhoto()
+                if (jpg != null) {
+                    if (frames % 30 == 0) Tablero.find(jpg).firstOrNull()?.let { if (moved(it.r)) { cam.setZone(it.r); log("grabador: tablero en $it") } }
+                    save(jpg, t0)
+                }
+                Thread.sleep((EVERY_MS - (System.currentTimeMillis() - t0)).coerceAtLeast(50))
+            } catch (e: Exception) { log("grabador: $e"); Thread.sleep(2_000) }
+        }
+    }
+
+    private fun moved(r: android.graphics.RectF): Boolean {
+        val z = cam.zone ?: return true
+        return kotlin.math.abs(z.centerX() - r.centerX()) > 0.03f || kotlin.math.abs(z.centerY() - r.centerY()) > 0.03f
+    }
+
+    /** Empieza ya, como si el auto se moviera (para probar). */
+    fun forceStart() { lastMotion = System.currentTimeMillis(); start() }
+
+    @Synchronized fun start() {
+        if (active) return
+        val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
+        dir = d; frames = 0; lastFull = 0
+        acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
+        active = true
+        log("grabando en ${d.name}")
+        say("Auto en movimiento. Empiezo a grabar.")
+    }
+
+    @Synchronized fun stop() {
+        if (!active) return
+        active = false
+        runCatching { acc?.close() }; acc = null
+        log("grabación terminada: $frames fotos en ${dir?.name}")
+        say("Auto detenido hace rato. Grabé $frames fotos.")
+        cam.setZone(null)
+    }
+
+    private fun save(jpg: ByteArray, t: Long) {
+        val d = dir ?: return
+        frames++
+        if (t - lastFull > 60_000) { File(d, "completa_$t.jpg").writeBytes(jpg); lastFull = t }
+        val z = cam.zone?.let { Tablero.margin(it, 0.15f) }
+        if (z == null) {
+            // Sin pantalla encontrada: el cuadro completo a media resolución
+            val half = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 }) ?: return
+            File(d, "cuadro_$t.jpg").outputStream().use { half.compress(Bitmap.CompressFormat.JPEG, 85, it) }
+            half.recycle(); return
+        }
+        val bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.size) ?: return
+        val r = Rect((z.left * bmp.width).toInt(), (z.top * bmp.height).toInt(), (z.right * bmp.width).toInt(), (z.bottom * bmp.height).toInt())
+        val crop = Bitmap.createBitmap(bmp, r.left, r.top, maxOf(1, r.width()), maxOf(1, r.height()))
+        File(d, "tablero_$t.jpg").outputStream().use { crop.compress(Bitmap.CompressFormat.JPEG, 90, it) }
+        crop.recycle(); bmp.recycle()
+    }
+
+    override fun onSensorChanged(e: SensorEvent) {
+        // Hora de pared del evento (el sensor usa el reloj desde el encendido)
+        val t = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000
+        val m = kotlin.math.sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble())
+        if (gAvg < 0) gAvg = m else gAvg += (m - gAvg) * 0.01
+        // los primeros 3 s no cuentan (el sensor recién encendido salta)
+        if (++samples > 150 && kotlin.math.abs(m - gAvg) > MOTION) lastMotion = System.currentTimeMillis()   // vibración o aceleración: el auto se mueve
+        if (active) runCatching { acc?.write("$t,${e.values[0]},${e.values[1]},${e.values[2]}\n") }
+    }
+
+    override fun onAccuracyChanged(s: Sensor?, a: Int) {}
+
+    companion object {
+        const val EVERY_MS = 1_000L
+        const val STILL_MS = 600_000L      // 10 min quieto = estacionado
+        const val MOTION = 0.25            // m/s² sobre la gravedad promedio
+    }
+}
