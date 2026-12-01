@@ -121,6 +121,7 @@ class MainActivity : Activity() {
         info.visibility = android.view.View.GONE
         window.attributes = window.attributes.apply { screenBrightness = 0.02f }   // negro y al mínimo
         moveButton()
+        immersive()
     }
 
     /** El botón cambia de lugar cada minuto, para no marcar la pantalla (AMOLED). */
@@ -136,6 +137,7 @@ class MainActivity : Activity() {
             if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
             else if (++tick % 60 == 0) moveButton()
             checkBattery()
+            if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
         }
     }
