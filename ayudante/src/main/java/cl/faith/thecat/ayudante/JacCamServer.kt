@@ -134,6 +134,24 @@ class JacCamServer(
 
     fun stop() { mgr.adapter.bluetoothLeAdvertiser?.stopAdvertising(adv); server?.close(); server = null; started = false }
 
+    private var wasOff = false
+    /** Llamar seguido: si alguien apagó el Bluetooth lo vuelve a prender, y al volver rearma el servidor y el anuncio. */
+    @android.annotation.SuppressLint("MissingPermission")
+    fun ensure() {
+        val ad = mgr.adapter ?: return
+        if (!ad.isEnabled) {
+            if (!wasOff) log("JAC-Cam: Bluetooth apagado, prendiéndolo")
+            wasOff = true
+            runCatching { @Suppress("DEPRECATION") ad.enable() }
+            return
+        }
+        if (wasOff || (started && server == null)) {
+            wasOff = false
+            log("JAC-Cam: Bluetooth de vuelta, rearmando")
+            runCatching { stop() }; start()
+        }
+    }
+
     private fun handle(c: String) {
         log("JAC-Cam: '$c'")
         try {

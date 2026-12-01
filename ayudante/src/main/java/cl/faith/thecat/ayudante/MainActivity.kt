@@ -155,6 +155,7 @@ class MainActivity : Activity() {
             if (shownUntil > 0) { if (System.currentTimeMillis() > shownUntil) hide() else refresh() }
             else if (++tick % 60 == 0) moveButton()
             checkBattery()
+            if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
         }
