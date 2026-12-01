@@ -115,7 +115,21 @@ class JacCamServer(
             AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
                 .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).setConnectable(true).setTimeout(0).build(),
             AdvertiseData.Builder().addServiceUuid(ParcelUuid(SERVICE)).build(),
-            AdvertiseData.Builder().setIncludeDeviceName(true).build(), adv)
+            // Estado en la respuesta al escaneo: el Moto lo lee al pasar cerca, sin conectarse
+            AdvertiseData.Builder().addServiceData(ParcelUuid(SERVICE), status).build(), adv)
+        lastAdvert = System.currentTimeMillis()
+    }
+
+    /** [versión, batería %, banderas: 1 cargando, 2 alarma hace < 10 min, 4 modo robo, 8 alarma calibrada]. */
+    @Volatile private var status = byteArrayOf(0, 0, 0)   // versión 0 = todavía sin medir (el Moto lo ignora)
+    private var lastAdvert = 0L
+
+    /** Cambia el estado anunciado; se vuelve a anunciar si cambió (a lo más cada 30 s, salvo la alarma: altiro). */
+    @Synchronized fun setStatus(s: ByteArray) {
+        if (s.contentEquals(status)) return
+        val urgent = status[0].toInt() == 0 || ((s[2].toInt() and 2) != 0 && (status[2].toInt() and 2) == 0)
+        status = s
+        if (server != null && (urgent || System.currentTimeMillis() - lastAdvert > 30_000)) advertise()
     }
 
     fun stop() { mgr.adapter.bluetoothLeAdvertiser?.stopAdvertising(adv); server?.close(); server = null; started = false }

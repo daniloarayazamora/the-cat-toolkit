@@ -45,6 +45,16 @@ class VigilanciaActivity : Activity() {
             textSize = 14f; alpha = 0.8f
             text = "El teléfono del auto avisa si suena la alarma. Con el modo robo manda ubicación, fotos de ambas cámaras y audio cada pocos minutos.\n"
         })
+        CarPhoneWatch.lastSeen(this)?.let { b ->
+            val min = (System.currentTimeMillis() - b.optLong("ts")) / 60_000
+            list.addView(TextView(this).apply {
+                textSize = 14f
+                text = "Visto por Bluetooth hace $min min · batería ${b.optInt("bateria")} %" +
+                    (if (b.optBoolean("cargando")) " (cargando)" else "") +
+                    (if (b.optBoolean("calibrada")) " · alarma calibrada" else " · alarma SIN calibrar") +
+                    (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "\n"
+            })
+        }
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
         btn("🔔 Probar aviso (ida y vuelta)") { send("prueba", done = "Enviado. En unos segundos debería sonar la prueba.") }
         btn("🚨 Activar modo robo") { send("robo", JSONObject().put("on", true), "Modo robo activado: irán llegando ubicación y fotos.") }

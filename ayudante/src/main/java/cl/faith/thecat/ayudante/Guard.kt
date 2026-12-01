@@ -51,6 +51,9 @@ class Guard(
     private val work = Executors.newSingleThreadExecutor()
     @Volatile var robbery = prefs.getBoolean("robo", false); private set
     @Volatile var lastSent: String = "—"; private set
+    /** Recibe el estado para anunciarlo por Bluetooth (respaldo sin internet). */
+    @Volatile var statusSink: ((ByteArray) -> Unit)? = null
+    @Volatile private var alarmAt = 0L
     private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
     fun start() {
@@ -69,6 +72,7 @@ class Guard(
                 val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 100
                 val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
+                publishStatus(pct, plugged)
                 if (plugged) warned = 101
                 else for (t in intArrayOf(20, 10, 5)) if (pct <= t && warned > t) {
                     warned = t
@@ -77,8 +81,20 @@ class Guard(
                     break
                 }
             }
-            Thread.sleep(5 * 60_000)
+            Thread.sleep(60_000)
         }
+    }
+
+    private fun publishStatus(pct: Int? = null, plugged: Boolean? = null) {
+        val b = if (pct == null) ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) else null
+        val p = pct ?: b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 0
+        val ch = plugged ?: ((b?.getIntExtra("plugged", 0) ?: 0) != 0)
+        var f = 0
+        if (ch) f = f or 1
+        if (System.currentTimeMillis() - alarmAt < 600_000) f = f or 2
+        if (robbery) f = f or 4
+        if (detector.calibrated) f = f or 8
+        statusSink?.invoke(byteArrayOf(1, p.toByte(), f.toByte()))
     }
 
     // ---------- Avisos al Moto ----------
@@ -88,6 +104,7 @@ class Guard(
     }
 
     private fun onAlarm() = work.execute {
+        alarmAt = System.currentTimeMillis(); publishStatus()
         notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))
         // Después, evidencia: ubicación, fotos de ambas cámaras y audio
         evidence("Alarma: fotos, ubicación y audio", withAudio = true)

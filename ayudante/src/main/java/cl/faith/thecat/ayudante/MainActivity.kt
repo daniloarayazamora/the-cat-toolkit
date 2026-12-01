@@ -242,6 +242,7 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))
         rec.startAuto()   // graba solo cuando el auto se mueve
+        guard.statusSink = { jac.setStatus(it) }   // estado también por Bluetooth (respaldo sin internet)
         guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
         log("Ayudante listo")
