@@ -43,6 +43,8 @@ class Recorder(
     /** Último resultado de la búsqueda del tablero: true = lo vio, false = no, null = todavía no se busca. */
     @Volatile var seen: Boolean? = null; private set
     @Volatile var lastPhotoAt = 0L; private set
+    private var startedAt = 0L
+    private var misses = 0      // revisiones seguidas sin ver el tablero (de noche)
     private val lastSaid = mutableMapOf<String, Long>()
 
     /** Voz solo para corregir algo, y cada aviso a lo más cada 5 min. */
@@ -88,12 +90,17 @@ class Recorder(
                     if (frames % 30 == 0) {
                         val z = Tablero.find(jpg).firstOrNull()
                         seen = z != null
-                        if (z != null) { problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
+                        if (z != null) { misses = 0; problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
                         else if (Tablero.lastMean < 60) {
-                            // De noche la pantalla debería verse sí o sí: está mal apuntado o tapado
-                            problem = "No veo el tablero. Apunta el teléfono hacia la pantalla de la velocidad, por el hueco del volante."
-                            correct("tablero", "No veo el tablero. Apunta el teléfono hacia el volante.")
-                        } else problem = null   // de día puede no distinguirla: se guarda el cuadro completo
+                            // De noche la pantalla debería verse sí o sí: mal apuntado o tapado. Pero solo se avisa si
+                            // parece un viaje de verdad (3 min moviéndose y 3 revisiones seguidas sin verla), no al
+                            // mover el teléfono en la casa.
+                            misses++
+                            if (misses >= 3 && System.currentTimeMillis() - startedAt > 180_000) {
+                                problem = "No veo el tablero. Apunta el teléfono hacia la pantalla de la velocidad, por el hueco del volante."
+                                correct("tablero", "No veo el tablero. Apunta el teléfono hacia el volante.")
+                            }
+                        } else { misses = 0; problem = null }   // de día puede no distinguirla: se guarda el cuadro completo
                     }
                     save(jpg, t0)
                 }
@@ -113,7 +120,7 @@ class Recorder(
     @Synchronized fun start() {
         if (active) return
         val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
-        dir = d; frames = 0; lastFull = 0
+        dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
         active = true
         log("grabando en ${d.name}")
