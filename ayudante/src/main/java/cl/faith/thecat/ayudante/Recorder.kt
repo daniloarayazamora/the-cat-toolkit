@@ -62,6 +62,9 @@ class Recorder(
     /** Modo automático: escucha el acelerómetro siempre y graba mientras el auto se mueve. */
     fun startAuto() {
         if (auto) return
+        // Uno solo por proceso: si la pantalla se volvió a crear, el grabador anterior se retira
+        running?.takeIf { it !== this }?.let { log("grabador: se retira el anterior"); it.stopAuto() }
+        running = this
         auto = true
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 20_000) }
         val g = ++gen
@@ -69,7 +72,7 @@ class Recorder(
         log("grabador automático: graba cuando el auto se mueva")
     }
 
-    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this) }
+    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null }
 
     @Volatile private var lastMotion = 0L
     private var gAvg = -1.0
@@ -168,5 +171,6 @@ class Recorder(
         const val EVERY_MS = 1_000L
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
+        @Volatile private var running: Recorder? = null
     }
 }
