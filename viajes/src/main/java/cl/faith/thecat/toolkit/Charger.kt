@@ -774,6 +774,19 @@ object Charger {
      * En casa el % estimado llegó a 100 pero aún no se valida el lleno (2 encendidos sin que el auto vuelva a cargar):
      * la pila parpadea. Tras markFull, o si tú indicaste/leíste 100 %, el punto de partida es 100 y ya no parpadea.
      */
+    /**
+     * El % que se muestra es un dato, no una estimación: el lleno ya validado, o un % leído (cámara) o indicado por ti
+     * sin nada estimado sumado después (carga en curso o viaje sin % final). Entonces la pila va sin "≈".
+     */
+    fun socExact(c: Context): Boolean {
+        val s = estimatedSoc ?: return false
+        val p = prefs(c)
+        val a = p.getInt("arrival_soc", -1)
+        if (a < 0 || p.getBoolean("arrival_est", false)) return false
+        if (s >= 99.5 && a >= 100) return true
+        return p.getFloat("kwh_since_arrival", 0f) < 0.05f && kotlin.math.abs(s - a) < 0.5
+    }
+
     fun fullUnverified(c: Context): Boolean {
         val s = estimatedSoc ?: return false
         return s >= 99.5 && prefs(c).getInt("arrival_soc", -1) < 100

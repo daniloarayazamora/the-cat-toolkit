@@ -51,6 +51,7 @@ class ChargerActivity : Activity() {
             charging = (st != null && st.fresh() && st.charging) || ext != null
             target = Charger.target(this@ChargerActivity)
             blink = soc != null && Charger.fullUnverified(this@ChargerActivity)
+            exact = soc != null && Charger.socExact(this@ChargerActivity)
             isClickable = true
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })

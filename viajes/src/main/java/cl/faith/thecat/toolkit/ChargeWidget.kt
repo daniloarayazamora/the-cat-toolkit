@@ -28,7 +28,8 @@ class ChargeWidget : AppWidgetProvider() {
         private fun render(c: Context, m: AppWidgetManager, ids: IntArray) {
             val s = ChargeSummary.from(c)
             val v = RemoteViews(c.packageName, R.layout.widget_carga)
-            v.setTextViewText(R.id.w_soc, s.soc?.let { "≈ $it %" } ?: "— %")
+            val exact = s.soc != null && Charger.socExact(c) && Charger.estimatedSoc?.let { kotlin.math.round(it).toInt() } == s.soc
+            v.setTextViewText(R.id.w_soc, s.soc?.let { (if (exact) "" else "≈ ") + "$it %" } ?: "— %")
             v.setTextViewText(R.id.w_title, if (s.active) "Cargando" else s.title.substringAfter(" · ", s.title))
             v.setProgressBar(R.id.w_bar, 100, s.soc ?: 0, false)
             v.setViewVisibility(R.id.w_bar, if (s.soc != null) View.VISIBLE else View.INVISIBLE)
