@@ -94,6 +94,7 @@ class Prueba(
             else if (kotlin.math.abs(cx) > 0.2f || kotlin.math.abs(cy) > 0.2f)
                 fixes += "Tablero hacia " + (if (kotlin.math.abs(cx) >= kotlin.math.abs(cy)) (if (cx > 0) "la derecha" else "la izquierda")
                          else (if (cy > 0) "abajo" else "arriba")) + " de la imagen: gira la cámara para centrarlo."
+            if (r.width() > 0.85f) fixes += "Muy cerca: el tablero llena toda la imagen. Aleja la cámara (más de 15 cm) para que se vea entero con borde."
             if (r.width() < 0.10f) fixes += "El tablero se ve chico (${(r.width() * 100).toInt()} % del ancho): acerca la cámara o apúntala más directo."
             // Medir la luz sobre el tablero (si se movió harto)
             val cur = cam.zone
@@ -113,13 +114,22 @@ class Prueba(
                 sat > 0.20 -> { cam.setEv(cam.ev - 1); fixes += "Sobreexpuesta (${(sat * 100).toInt()} % quemado): bajando la exposición (EV ${cam.ev})." }
                 mean < 35 && sat < 0.02 -> { cam.setEv(cam.ev + 1); fixes += "Muy oscura: subiendo la exposición (EV ${cam.ev})." }
             }
-            if (sharp < 25) fixes += "Imagen borrosa o movida: afirma el soporte y espera que enfoque."
+            if (sharp < 25) fixes += "Imagen borrosa: si está a menos de 15 cm no alcanza a enfocar (aléjala); si no, afirma el soporte."
             // Leer el texto (si no sale nada, prueba dado vuelta por si el teléfono quedó invertido)
             var words = recognize(bmp)
             if (words.none { it.any(Char::isDigit) }) {
                 val rot = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(180f) }, true)
                 val w2 = recognize(rot)
                 if (w2.count { it.any(Char::isDigit) } > 0) { words = w2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
+            }
+            // Si el recorte no se lee, probar la foto entera (por si eligió solo un pedazo del tablero)
+            if (!Vision.isDashboard(words)) {
+                val full = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
+                val (w3, rotated) = Vision.readEitherWay(full)
+                if (Vision.isDashboard(w3)) {
+                    words = w3; bmp = full
+                    fixes += "Leo la foto entera, pero no reconozco bien el borde del tablero" + if (rotated) " (y está dado vuelta)." else "."
+                } else full.recycle()
             }
             crop = bmp
             Vision.saw(true, Vision.isDashboard(words))

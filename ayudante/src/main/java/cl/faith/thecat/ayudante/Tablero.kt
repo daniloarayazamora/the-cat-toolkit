@@ -46,10 +46,24 @@ object Tablero {
                 }
             }
             val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
-            val frac = bw.toFloat() * bh / (w * h)
-            if (frac < 0.002f || bw < bh) continue           // muy chica, o más alta que ancha (no es una pantalla)
-            out += Zona(RectF(x0.toFloat() / w, y0.toFloat() / h, (x1 + 1f) / w, (y1 + 1f) / h), frac, (sum / n).toInt())
+            if (bw * bh < 4) continue
+            out += Zona(RectF(x0.toFloat() / w, y0.toFloat() / h, (x1 + 1f) / w, (y1 + 1f) / h), bw.toFloat() * bh / (w * h), (sum / n).toInt())
         }
+        // De cerca, los números, el anillo y los textos de una misma pantalla salen como manchas separadas:
+        // se juntan las que quedan a menos de un 4 % del cuadro entre sí.
+        var merged = true
+        while (merged) {
+            merged = false
+            loop@ for (i in out.indices) for (j in i + 1 until out.size) {
+                val a = out[i].r; val b = out[j].r
+                if (b.left - a.right < 0.04f && a.left - b.right < 0.04f && b.top - a.bottom < 0.04f && a.top - b.bottom < 0.04f) {
+                    val u = RectF(a).apply { union(b) }
+                    val bri = ((out[i].brillo * out[i].area + out[j].brillo * out[j].area) / (out[i].area + out[j].area)).toInt()
+                    out[i] = Zona(u, u.width() * u.height(), bri); out.removeAt(j); merged = true; break@loop
+                }
+            }
+        }
+        out.removeAll { it.area < 0.002f || it.r.width() * w < it.r.height() * h }  // muy chica, o más alta que ancha (no es una pantalla)
         // Más probable: la más cercana al centro del cuadro (la del tablero, por el volante)
         return out.sortedBy { val cx = it.r.centerX() - 0.5f; val cy = it.r.centerY() - 0.5f; cx * cx + cy * cy }
     }
