@@ -46,6 +46,14 @@ class MiniService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastUpdate > 5_000) { lastUpdate = now; nm.notify(ID_STATE, stateNotification()) }
         }
+        Update.onNew = { u ->
+            nm.notify(ID_UPDATE, Notification.Builder(this, CH_EVENTS)
+                .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle("Hay una versión nueva de Mini Cat (${u.name})")
+                .setContentText(u.notes.ifEmpty { "Toca para descargarla e instalarla" })
+                .setStyle(Notification.BigTextStyle().bigText((u.notes.takeIf { it.isNotEmpty() }?.let { "$it\n" } ?: "") + "Toca para descargarla e instalarla."))
+                .setContentIntent(PendingIntent.getActivity(this, 3, Update.downloadIntent(), PendingIntent.FLAG_IMMUTABLE))
+                .setAutoCancel(true).build())
+        }
         Mini.start(this)
     }
 
@@ -72,7 +80,7 @@ class MiniService : Service() {
     private fun stateNotification(): Notification {
         val st = Mini.last?.takeIf { it.fresh() }
         val soc = Mini.soc()
-        val title = soc?.let { (Mini.carName(this).takeIf { n -> n != "el auto" } ?: "Auto") + " ≈ %.0f %%".fmt(it) } ?: "Mini Cat"
+        val title = soc?.let { (Mini.carName(this).takeIf { n -> n != "el auto" } ?: "Auto") + " ${Mini.approx()}%.0f %%".fmt(it) } ?: "Mini Cat"
         val text = listOfNotNull(
             when {
                 st == null -> Mini.error?.let { "Cargador: $it" } ?: "Leyendo el cargador…"
@@ -125,6 +133,7 @@ class MiniService : Service() {
         private const val CH_EVENTS = "avisos"
         private const val ID_STATE = 1
         private const val ID_EVENT = 100
+        private const val ID_UPDATE = 50
 
         fun start(c: Context) = c.startForegroundService(Intent(c, MiniService::class.java))
     }

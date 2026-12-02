@@ -479,6 +479,7 @@ object CloudSync {
             .put("meta", Charger.target(c))
             .put("eficiencia", Math.round(Charger.efficiency(c) * 1000) / 1000.0)
             .put("lleno_sin_validar", Charger.fullUnverified(c))
+            .put("exacto", soc != null && Charger.socExact(c))
             .put("llegada", Charger.arrivalSoc(c) ?: JSONObject.NULL)
     }
 

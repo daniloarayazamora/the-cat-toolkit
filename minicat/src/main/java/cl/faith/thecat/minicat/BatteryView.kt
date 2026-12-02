@@ -19,6 +19,8 @@ class BatteryView(context: Context) : View(context) {
     var charging = false; set(v) { field = v; invalidate() }
     var target = 0; set(v) { field = v; invalidate() }
     var blink = false; set(v) { field = v; invalidate() }
+    /** El % es un dato (no una estimación): sin "≈". */
+    var exact = false; set(v) { field = v; invalidate() }
     /** Cómo se ve el cargador: Wi-Fi local (manda), nube de Tuya, o ninguna (nube con ✕ roja); null = sin ícono. */
     enum class Link { WIFI, CLOUD, NONE }
     var link: Link? = null; set(v) { field = v; invalidate() }
@@ -80,7 +82,7 @@ class BatteryView(context: Context) : View(context) {
         c.drawRoundRect(RectF(body.right + 2 * d, h * 0.32f, body.right + capW, h * 0.68f), 4 * d, 4 * d, fill)
         // Número (y rayo si carga)
         text.textSize = body.height() * 0.42f
-        val label = (if (charging) "⚡ " else "") + (v?.let { "≈ %.0f %%".fmt(it) } ?: "? %")
+        val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".fmt(it) } ?: "? %")
         text.alpha = maxOf(alpha, 90)
         c.drawText(label, body.centerX(), body.centerY() + text.textSize * 0.35f, text)
         text.alpha = 255

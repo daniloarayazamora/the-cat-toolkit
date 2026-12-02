@@ -38,12 +38,13 @@ data class Status(val state: String, val switchOn: Boolean, val amps: Int, val p
 }
 
 /** Lo que publica The Cat Toolkit (Moto del papá) en Drive: % estimado, si carga, eficiencia… */
-data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long) {
+data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long,
+                  val exact: Boolean = false) {
     companion object {
         fun parse(json: String): Shared {
             val j = JSONObject(json)
             return Shared(if (j.isNull("soc")) null else j.optDouble("soc"), j.optBoolean("cargando"),
-                j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"))
+                j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"), j.optBoolean("exacto"))
         }
     }
 }
@@ -137,6 +138,16 @@ object Mini {
     fun applyKeys(c: Context) { ShareCrypto.keyB64 = prefs(c).getString("cifrado", null) ?: BuildConfig.SHARE_KEY }
     fun soc(): Double? = estimator.soc
 
+    /** El % es un dato (el Moto lo leyó, lo indicaste o el lleno está validado) y no se le ha sumado nada estimado: sin "≈". */
+    fun exact(): Boolean {
+        val s = shared ?: return false
+        val b = estimator.baseSoc ?: return false
+        return s.exact && s.soc != null && kotlin.math.abs(b - s.soc) < 0.5 && estimator.kwh < 0.05
+    }
+
+    /** "≈ " si el % es estimado, nada si es un dato. */
+    fun approx() = if (exact()) "" else "≈ "
+
     fun start(c: Context) {
         if (started) return
         started = true
@@ -155,6 +166,7 @@ object Mini {
                 "no se pudo descifrar el % (¿app de otra versión?)" else "no se pudo leer el % del teléfono principal"
         }
         runCatching { poll(c) }.onFailure { Log.w(TAG, "cargador", it) }
+        runCatching { Update.check(c) }.onFailure { Log.w(TAG, "versión", it) }
         saveEstimator(c)
         listener?.invoke(); serviceListener?.invoke()
     }
@@ -219,7 +231,7 @@ object Mini {
         }
     }
 
-    private fun socText() = soc()?.let { " · auto ≈ %.0f %%".fmt(it) } ?: ""
+    private fun socText() = soc()?.let { " · auto ${approx()}%.0f %%".fmt(it) } ?: ""
 
     /** Estaba cargando y el cargador dejó de responder 5 min (¿saltó el automático?). */
     private fun checkLost(c: Context) {

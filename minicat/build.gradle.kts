@@ -19,12 +19,14 @@ android {
         minSdk = 26
         // 36: en Android 17 las apps que apuntan a 37 necesitan un permiso extra para la red local (el cargador)
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.8"
+        versionCode = 9
+        versionName = "1.9"
         buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // cifrado del % compartido
         buildConfigField("String", "CHARGER_IP", localProp("charger.ip"))
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))
         buildConfigField("String", "SHARED_ID", localProp("minicat.sharedId"))
+        // Enlace de la APK en Drive (privada, compartida con los hijos): el aviso de versión nueva la abre
+        buildConfigField("String", "APK_URL", localProps.getProperty("minicat.apkId")?.let { "\"https://drive.google.com/file/d/$it/view\"" } ?: "\"\"")
     }
 
     buildFeatures { buildConfig = true }

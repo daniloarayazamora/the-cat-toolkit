@@ -100,11 +100,17 @@ class MainActivity : Activity() {
             addView(Button(context).apply { text = "⚙"; textSize = 20f; setOnClickListener { settings() } })
         })
 
+        Update.available?.let { u -> list.addView(Button(this).apply {
+            isAllCaps = false; textSize = 16f
+            text = "⬆ Hay una versión nueva (${u.name}): descargar"
+            setOnClickListener { startActivity(Update.downloadIntent()) }
+        }) }
         list.addView(BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true
             target = Mini.target(this@MainActivity)
             blink = soc != null && soc >= 99.5 && Mini.shared?.fullUnverified != false
+            exact = soc != null && Mini.exact()
             link = if (st != null) BatteryView.Link.WIFI else BatteryView.Link.NONE
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * d).toInt() })
         Mini.eta(this)?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; text = e }) }
