@@ -43,7 +43,7 @@ class AlertActivity : Activity() {
                 addView(Button(context).apply { text = "Ver fotos y audio"; setOnClickListener { stop(); startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } })
             }
             addView(Button(context).apply { text = "Vigilancia del auto"; setOnClickListener { stop(); startActivity(Intent(context, VigilanciaActivity::class.java)) } })
-            addView(Button(context).apply { text = "Detener"; textSize = 22f; setOnClickListener { stop(); finish() } })
+            addView(Button(context).apply { text = "Detener"; textSize = 22f; setOnClickListener { stop(); getSystemService(android.app.NotificationManager::class.java).cancel(70); finish() } })
         })
         player = runCatching {
             MediaPlayer().apply {
@@ -54,7 +54,7 @@ class AlertActivity : Activity() {
         }.getOrNull()
     }
 
-    private fun stop() { runCatching { player?.stop(); player?.release() }; player = null
-        getSystemService(android.app.NotificationManager::class.java).cancel(70) }
+    /** Calla el sonido; la notificación queda hasta "Detener" (o su botón Apagar). */
+    private fun stop() { runCatching { player?.stop(); player?.release() }; player = null }
     override fun onDestroy() { stop(); super.onDestroy() }
 }

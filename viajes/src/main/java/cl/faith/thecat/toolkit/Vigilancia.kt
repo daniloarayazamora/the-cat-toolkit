@@ -84,7 +84,11 @@ object Vigilancia {
         val title = if (j.optString("t") == "prueba") "Prueba: aviso del auto" else "🚨 ¡Sonó la alarma del auto!"
         val n = Notification.Builder(c, CH_ALARM).setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(title).setContentText(j.optString("texto"))
-            .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(pi, true).setContentIntent(pi).setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(pi, true).setContentIntent(pi)
+            // Queda fija (no se borra al tocarla ni deslizándola) hasta apagarla con su botón o con Detener en la alerta
+            .setOngoing(true).setAutoCancel(false)
+            .addAction(Notification.Action.Builder(null, "Apagar", PendingIntent.getBroadcast(c, 71,
+                Intent(c, AlarmOff::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
         c.getSystemService(NotificationManager::class.java).notify(70, n)
         runCatching { c.startActivity(open) }   // si Android lo permite, la alerta aparece directo
@@ -105,6 +109,11 @@ object Vigilancia {
         }
         c.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 100, b.build())
     }
+}
+
+/** Botón "Apagar" de la notificación de alarma. */
+class AlarmOff : android.content.BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) { c.getSystemService(NotificationManager::class.java).cancel(70) }
 }
 
 /** Recibe los mensajes de Firebase (firmados) y se los pasa a Vigilancia. */
