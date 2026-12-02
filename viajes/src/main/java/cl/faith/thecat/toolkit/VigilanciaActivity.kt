@@ -124,17 +124,25 @@ class VigilanciaActivity : Activity() {
         val missing = perms.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 6)
         val edit = android.widget.EditText(this).apply {
-            hint = "+569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(prefs.getString("tel_mio", ""))
+            hint = "Tu número: +569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(prefs.getString("tel_mio", ""))
         }
-        val car = AvisoSinRed.carNumber(this)
+        // Número del chip del teléfono del auto: las llamadas desde él se toman como alarma (el SMS firmado también lo enseña)
+        val carEdit = android.widget.EditText(this).apply {
+            hint = "Número del auto: +569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(AvisoSinRed.carNumber(this@VigilanciaActivity) ?: "")
+        }
+        val box = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 8, 48, 0)
+            addView(android.widget.TextView(context).apply { text = "Tu número (a donde avisa):" }); addView(edit)
+            addView(android.widget.TextView(context).apply { text = "Número del chip del auto:" }); addView(carEdit)
+        }
         android.app.AlertDialog.Builder(this).setTitle("Aviso sin internet")
-            .setMessage("Si suena la alarma y el teléfono del auto no tiene internet, manda un SMS a este número y luego llama " +
-                "(no hace falta contestar: el número basta). Necesita chip en el teléfono del auto.\n\nTu número:" +
-                (if (car != null) "\n(El auto avisa desde $car)" else ""))
-            .setView(edit)
+            .setMessage("Si suena la alarma y el teléfono del auto no tiene internet, manda un SMS a tu número y luego llama " +
+                "(no hace falta contestar: el número basta).")
+            .setView(box)
             .setPositiveButton("Guardar") { _, _ ->
                 val n = edit.text.toString().trim()
-                prefs.edit().putString("tel_mio", n).apply()
+                val carN = carEdit.text.toString().filter { it.isDigit() || it == '+' }
+                prefs.edit().putString("tel_mio", n).apply { if (carN.length >= 8) putString("tel_auto", carN) }.apply()
                 send("telefono", JSONObject().put("arg", n), "Enviado. Llega la confirmación como aviso.")
             }
             .setNeutralButton("Probar SMS y llamada") { _, _ -> send("prueba", JSONObject().put("arg", "sms"), "Pedido: en ~1 min llega el SMS y luego la llamada.") }
