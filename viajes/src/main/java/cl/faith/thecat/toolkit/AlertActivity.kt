@@ -42,6 +42,9 @@ class AlertActivity : Activity() {
             j.optString("url").takeIf { it.isNotEmpty() }?.let { url ->
                 addView(Button(context).apply { text = "Ver fotos y audio"; setOnClickListener { stop(); startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } })
             }
+            addView(Button(context).apply { text = "🚨 Sirena en el auto (1 min)"; setOnClickListener {
+                stop(); kotlin.concurrent.thread { runCatching { Vigilancia.command("sirena", org.json.JSONObject().put("arg", "60")) } }
+                android.widget.Toast.makeText(context, "Pedido: la sirena suena 1 minuto.", android.widget.Toast.LENGTH_LONG).show() } })
             addView(Button(context).apply { text = "Vigilancia del auto"; setOnClickListener { stop(); startActivity(Intent(context, VigilanciaActivity::class.java)) } })
             addView(Button(context).apply { text = "Detener"; textSize = 22f; setOnClickListener { stop(); getSystemService(android.app.NotificationManager::class.java).cancel(70); finish() } })
         })

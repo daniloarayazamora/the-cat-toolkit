@@ -235,6 +235,11 @@ class Guard(
                 notifyMoto("info", JSONObject().put("texto", "Mensaje a los ladrones " + (if (messageOn) "ACTIVO" else "apagado") + ": " +
                     if (useVoice) "tu grabación" else "\"$message\""))
             }
+            // Sirena a todo volumen: arg = segundos (por omisión 60) u "off"
+            "sirena" -> if (j.optString("arg") == "off") { Sirena.stop(); notifyMoto("info", JSONObject().put("texto", "Sirena apagada.")) }
+                else { val sec = j.optString("arg").toIntOrNull() ?: 60
+                    Sirena.start(ctx, sec, log)
+                    notifyMoto("info", JSONObject().put("texto", "Sirena sonando a todo volumen por $sec s.")) }
             "decir" -> { warn(1); notifyMoto("info", JSONObject().put("texto", "Dije el mensaje por el parlante" + if (useVoice) " (tu grabación)." else ".")) }
             "voz" -> voicePart(j)
             else -> extra?.invoke((j.optString("t").removePrefix("cam") + " " + j.optString("arg")).trim())

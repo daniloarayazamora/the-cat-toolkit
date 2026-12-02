@@ -118,6 +118,15 @@ class VigilanciaActivity : Activity() {
      * Si el auto no tiene internet, su teléfono (con chip) manda un SMS firmado a este número y llama. Aquí se le da el
      * número y se piden los permisos para reconocer el SMS y la llamada.
      */
+    /** Sirena áspera a todo volumen en el teléfono del auto (para espantar ladrones), por el tiempo elegido. */
+    private fun sirenDialog() {
+        val opts = arrayOf("30 segundos", "1 minuto", "3 minutos", "5 minutos")
+        val secs = intArrayOf(30, 60, 180, 300)
+        android.app.AlertDialog.Builder(this).setTitle("🚨 Sirena en el auto")
+            .setItems(opts) { _, i -> send("sirena", JSONObject().put("arg", secs[i].toString()), "Pedido: la sirena suena ${opts[i]}.") }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     private fun noNetDialog() {
         val prefs = getSharedPreferences("vigilancia", 0)
         val perms = arrayOf(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.READ_CALL_LOG)
@@ -197,6 +206,8 @@ class VigilanciaActivity : Activity() {
         btn("📍 Ubicación ahora") { send("ubicacion", done = "Pedido.") }
         btn("🎙 Grabar audio 30 s") { send("audio", done = "Pedido. Llega en un minuto aprox.") }
         btn("Estado del teléfono del auto") { send("estado", done = "Pedido.") }
+        btn("🚨 Sirena a todo volumen en el auto…") { sirenDialog() }
+        btn("🔇 Apagar sirena") { send("sirena", JSONObject().put("arg", "off"), "Pedido: se apaga en unos segundos.") }
         btn("🗣 Mensaje a los ladrones (lo dice al sonar la alarma)…") { messageDialog() }
         btn("📵 Aviso sin internet (SMS y llamada)…") { noNetDialog() }
 
