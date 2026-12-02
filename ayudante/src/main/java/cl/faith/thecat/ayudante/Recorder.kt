@@ -81,10 +81,44 @@ class Recorder(
     /** Segundo (hora de pared / 1000) en que hubo vibración, uno por casilla: cuenta los segundos con movimiento del último minuto. */
     private val motionSec = LongArray(60)
 
-    /** El auto anda de verdad: vibración en al menos [ANDA_S] de los últimos 60 s (un portazo o subirse no alcanza). */
+    /** Dirección de la gravedad promedio de cada segundo (para notar que alguien tomó el teléfono). */
+    private val gravSec = Array(60) { DoubleArray(4) }   // x, y, z, segundo
+    private var curSec = 0L
+    private val curSum = DoubleArray(4)
+
+    /**
+     * El auto anda de verdad: vibración en al menos [ANDA_S] de los últimos 60 s (un portazo o subirse no alcanza) y el
+     * teléfono quieto en el soporte: si la gravedad de algún segundo se aparta más de [TOMADO_DEG] del promedio, lo
+     * están moviendo con la mano (2-dic: sacarlo del soporte empezó un viaje falso).
+     */
     private fun sustained(): Boolean {
         val now = System.currentTimeMillis() / 1000
-        return motionSec.count { now - it < 60 } >= ANDA_S
+        if (motionSec.count { now - it < 60 } < ANDA_S) return false
+        val g = gravSec.filter { now - it[3] < 60 }
+        if (g.size < 20) return false
+        // Contra la posición en el soporte (la de la última vez que leyó el tablero); sin ella, contra el promedio del minuto
+        val ref = mountGrav ?: doubleArrayOf(g.sumOf { it[0] } / g.size, g.sumOf { it[1] } / g.size, g.sumOf { it[2] } / g.size)
+        val lim = if (mountGrav != null) SOPORTE_DEG else TOMADO_DEG
+        return g.all { angle(it, ref) < lim }
+    }
+
+    private fun angle(a: DoubleArray, b: DoubleArray): Double {
+        val na = kotlin.math.sqrt(a[0] * a[0] + a[1] * a[1] + a[2] * a[2]); val nb = kotlin.math.sqrt(b[0] * b[0] + b[1] * b[1] + b[2] * b[2])
+        if (na < 1e-6 || nb < 1e-6) return 180.0
+        return Math.toDegrees(kotlin.math.acos(((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (na * nb)).coerceIn(-1.0, 1.0)))
+    }
+
+    /** Gravedad con el teléfono en el soporte: la de cuando leyó el tablero (seguro estaba puesto). Queda guardada. */
+    @Volatile private var mountGrav: DoubleArray? = ctx.getSharedPreferences("camara", 0).getString("grav_soporte", null)
+        ?.split(',')?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == 3 }?.toDoubleArray()
+
+    private fun rememberMount() {
+        val now = System.currentTimeMillis() / 1000
+        val g = gravSec.filter { (now - it[3]) in 1.0..5.0 }
+        if (g.size < 3) return
+        val m = doubleArrayOf(g.sumOf { it[0] } / g.size, g.sumOf { it[1] } / g.size, g.sumOf { it[2] } / g.size)
+        mountGrav = m
+        ctx.getSharedPreferences("camara", 0).edit().putString("grav_soporte", m.joinToString(",")).apply()
     }
 
     private fun loop(g: Int) {
@@ -114,6 +148,13 @@ class Recorder(
                                 correct("tablero", "No veo el tablero. Apunta el teléfono hacia el volante.")
                             }
                         } else { misses = 0; problem = null }   // de día puede no distinguirla: se guarda el cuadro completo
+                        // De día y de noche: andando hace rato y sin leer el tablero en 3 min → algo lo tapa o se movió el
+                        // soporte (2-dic: la cabeza del conductor lo tapó casi todo el viaje y no se avisó)
+                        val now = System.currentTimeMillis()
+                        if (now - startedAt > 180_000 && sustained() && now - Vision.leeAt > 180_000) {
+                            problem = "No leo el tablero hace 3 min: algo lo tapa (tu cabeza, el volante) o se movió el soporte. Mueve el teléfono hasta que vea la pantalla de la velocidad."
+                            correct("tablero", "No leo el tablero. Mueve el teléfono para que vea la velocidad.")
+                        }
                     }
                     save(jpg, t0)
                     if (frames % 15 == 1) runCatching { look(jpg) }.onFailure { log("grabador: lectura $it") }
@@ -140,6 +181,7 @@ class Recorder(
         if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
         if (ok) {
             val d = Vision.parse(o.words)
+            rememberMount()
             if ((d.speed ?: 0) >= 5) Vision.anda()
             // Lo leído queda en el viaje (crucero = velocidad fijada; 0 = activado sin velocidad; vacío = no se vio)
             dir?.let { dd ->
@@ -216,6 +258,12 @@ class Recorder(
             lastMotion = System.currentTimeMillis()
             val sec = t / 1000; motionSec[(sec % 60).toInt()] = sec
         }
+        val sec = t / 1000
+        if (sec != curSec) {
+            if (curSum[3] > 0) gravSec[(curSec % 60).toInt()].let { a -> a[0] = curSum[0] / curSum[3]; a[1] = curSum[1] / curSum[3]; a[2] = curSum[2] / curSum[3]; a[3] = curSec.toDouble() }
+            curSec = sec; curSum.fill(0.0)
+        }
+        curSum[0] += e.values[0]; curSum[1] += e.values[1]; curSum[2] += e.values[2]; curSum[3] += 1.0
         if (active) runCatching { acc?.write("$t,${e.values[0]},${e.values[1]},${e.values[2]}\n") }
     }
 
@@ -226,7 +274,9 @@ class Recorder(
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
         const val MIN_FREE = 5L shl 30        // 5 GB
-        const val ANDA_S = 30              // segundos con vibración en el último minuto para decir que el auto anda
+        const val ANDA_S = 30
+        const val TOMADO_DEG = 20.0          // sin posición del soporte: desvío máximo dentro del minuto
+        const val SOPORTE_DEG = 40.0         // 2-dic: manejando ≤ 26° de la posición del soporte; en la mano 61–135°              // segundos con vibración en el último minuto para decir que el auto anda
         @Volatile private var running: Recorder? = null
     }
 }
