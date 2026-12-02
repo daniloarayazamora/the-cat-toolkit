@@ -33,7 +33,7 @@ FRONT = 28.0                             # alto de la tapa del bolsillo (llega j
 OVER = 2.5                               # la tapa es un poco más larga: sus aletas quedan por fuera de las paredes
 # Ventanas para la cámara: el módulo del G100 está en una esquina de la espalda (~8 mm de los bordes, ~45 × 22 mm con
 # el teléfono horizontal); girándolo 180° pasa a la esquina opuesta. Una ventana holgada en cada una.
-CAM_W, CAM_H, CAM_M = 58.0, 33.0, 2.0
+CAM_W, CAM_H, CAM_M = 52.0, 30.0, 6.0   # deja 6–7 mm de cartón entre la ventana y los pliegues
 BASE = 28.0                              # fondo de la base (contra el techo)
 ARM = 45.0                               # largo de los brazos (más allá de la bisagra)
 EAR1 = HX + 27                           # las orejas siguen la pared de abajo hasta aquí
