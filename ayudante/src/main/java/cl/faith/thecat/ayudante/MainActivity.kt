@@ -558,6 +558,16 @@ class MainActivity : Activity() {
                 }
             "vista" -> { cam.previewTurn = a.getOrNull(1)?.toFloatOrNull() ?: 0f
                 prefs.edit().putFloat("vista_giro", cam.previewTurn).apply(); runOnUiThread { cam.fitPreview() } }
+            // cabeza <ruta bajo files>: qué parte de cada foto completa es persona (por tercios: izquierda, centro, derecha; y el total)
+            "cabeza" -> java.io.File(getExternalFilesDir(null), a.getOrElse(1) { "" }).listFiles()
+                ?.filter { it.name.startsWith("completa") }?.sortedBy { it.name }?.forEach { f ->
+                    val b = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 })
+                    val up = Giro.upright(b, a.getOrNull(2)?.toIntOrNull() ?: Giro.turn)
+                    val m = Cabeza.mask(up)
+                    if (m == null) log("cabeza ${f.name}: falló") else log("cabeza ${f.name}: total %.2f · izq %.2f centro %.2f der %.2f · abajo-izq %.2f".format(
+                        m.fraction(), m.fraction(android.graphics.RectF(0f, 0f, .33f, 1f)), m.fraction(android.graphics.RectF(.33f, 0f, .66f, 1f)),
+                        m.fraction(android.graphics.RectF(.66f, 0f, 1f, 1f)), m.fraction(android.graphics.RectF(0f, .4f, .5f, 1f))))
+                }
             // bateria <soc> [hora ms]: prueba del envío de la batería del viaje al Moto
             "bateria" -> guard.sendTripBattery(a[1].toInt(), a.getOrNull(2)?.toLongOrNull() ?: System.currentTimeMillis(), null)
             "giro" -> { Giro.fix(this, a.getOrNull(1)?.toIntOrNull()); log("giro: ${Giro.label} (${Giro.turn}°)") }

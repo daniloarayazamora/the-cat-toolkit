@@ -25,11 +25,14 @@ object Vision {
     val flags: Int get() {
         val now = System.currentTimeMillis()
         return (if (now - tableroAt < FRESH_MS) 16 else 0) or (if (now - leeAt < FRESH_MS) 32 else 0) or
-            (if (now - andaAt < FRESH_MS) 64 else 0)
+            (if (now - andaAt < ANDA_FRESH_MS) 64 else 0)
     }
 
     /** El auto anda (vibración sostenida o velocidad en el tablero). */
     fun anda() { andaAt = System.currentTimeMillis(); check() }
+    /** Ya no anda (detenido en el tablero, pausa o grabador apagado): se borra al tiro, sin esperar que se venza. */
+    fun quieto() { if (andaAt != 0L) { andaAt = 0L; check() } }
+    private const val ANDA_FRESH_MS = 45_000L
 
     fun saw(tablero: Boolean, reads: Boolean) {
         val now = System.currentTimeMillis()

@@ -72,7 +72,7 @@ class Recorder(
         log("grabador automático: graba cuando el auto se mueva")
     }
 
-    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null }
+    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto() }
 
     @Volatile private var lastMotion = 0L
     private var gAvg = -1.0
@@ -93,6 +93,7 @@ class Recorder(
      */
     private fun sustained(): Boolean {
         val now = System.currentTimeMillis() / 1000
+        if (System.currentTimeMillis() - zeroAt < 30_000) return false   // el tablero dice 0 km/h: detenido (estacionándose vibra igual)
         if (motionSec.count { now - it < 60 } < ANDA_S) return false
         val g = gravSec.filter { now - it[3] < 60 }
         if (g.size < 20) return false
@@ -183,6 +184,7 @@ class Recorder(
             val d = Vision.parse(o.words)
             rememberMount()
             if ((d.speed ?: 0) >= 5) Vision.anda()
+            if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
             if (d.bat != null && d.odo != null) {
                 if (d.bat == batCandidate) { lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo }
@@ -228,6 +230,7 @@ class Recorder(
     }
 
     /** Última batería segura del tablero en este viaje (y cuándo); al terminar se manda al Moto como % de llegada. */
+    @Volatile private var zeroAt = 0L
     @Volatile private var lastBat: Int? = null
     @Volatile private var lastBatAt = 0L
     @Volatile private var lastOdo: Int? = null

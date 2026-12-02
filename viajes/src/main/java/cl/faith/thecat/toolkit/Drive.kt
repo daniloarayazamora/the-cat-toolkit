@@ -107,6 +107,8 @@ object Drive {
     /** En este viaje ya te alejaste de la casa (para no terminarlo mientras sales). */
     private var leftHome = false
     private var tripStartWall = 0L
+    /** Cuándo terminó el último viaje (para no reabrirlo con la señal del teléfono del auto). */
+    private var lastStopWall = 0L
     /** Dónde quedó detenido el auto (para notar que te alejas caminando). */
     private var stopPoint: Location? = null
     private var walkSinceMs = 0L
@@ -235,6 +237,8 @@ object Drive {
         if (!::app.isInitialized) app = c.applicationContext
         main.post {
             if (active || !autoOn(app)) return@post
+            // Recién terminado un viaje el teléfono del auto aún puede decir que anda (estacionarse vibra): 3 min sin caso
+            if (System.currentTimeMillis() - lastStopWall < 3 * 60_000L) return@post
             val st = Charger.last?.takeIf { it.fresh() }
             if (st != null && st.state != "charger_free") { Events.add("el teléfono del auto siente movimiento, pero el auto está enchufado: no empieza"); return@post }
             endConfirm(null); TripEndPrompt.cancelStart()
@@ -373,6 +377,7 @@ object Drive {
         engine = null
         state = null
         horizon = null; hints = emptyList(); hintLock.clear(); horizonOdoM = 0.0; horizonGapM = null; horizonReason = "esperando GPS"; lastAhead = emptyList(); recent.clear(); abrpOk = null
+        lastStopWall = System.currentTimeMillis()
         Log.i(TAG, "fin")
         Events.add("viaje terminó")
         notifyListeners()

@@ -62,4 +62,5 @@ android {
 dependencies {
     implementation("com.google.firebase:firebase-messaging:24.1.0")
     implementation("com.google.mlkit:text-recognition:16.0.1")   // leer los números del tablero, sin internet
+    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")   // ver si la cabeza del conductor tapa el tablero
 }

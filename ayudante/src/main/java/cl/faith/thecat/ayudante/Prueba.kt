@@ -188,7 +188,7 @@ class Prueba(
     @Volatile var lastDash: Vision.Dash? = null; private set
     private val hist = mutableMapOf<String, ArrayDeque<Int>>()
 
-    /** Valor más repetido de las últimas 7 lecturas de cada dato (descarta errores sueltos como "SD9%" por 89 %). */
+    /** Valor más repetido de las últimas 7 lecturas de cada dato (descarta errores sueltos como "SD9%" por 89 %), menos la velocidad. */
     private fun steady(d: Vision.Dash): Vision.Dash {
         fun f(k: String, v: Int?): Int? {
             val q = hist.getOrPut(k) { ArrayDeque() }
@@ -196,7 +196,9 @@ class Prueba(
             if (q.isEmpty()) return null
             return q.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
         }
-        return Vision.Dash(f("bat", d.bat), f("km", d.rangeKm), f("odo", d.odo), f("vel", d.speed), f("min", d.minutes), d.clock, d.cruise)
+        // La velocidad va tal cual se leyó ahora: cambia rápido, y el más repetido de 7 lecturas (~17 s) seguía diciendo
+        // "0 km/h" varios segundos después de arrancar en un semáforo (2-dic)
+        return Vision.Dash(f("bat", d.bat), f("km", d.rangeKm), f("odo", d.odo), d.speed, f("min", d.minutes), d.clock, d.cruise)
     }
 
     companion object {

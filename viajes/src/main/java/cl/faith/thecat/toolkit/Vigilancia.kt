@@ -68,8 +68,13 @@ object Vigilancia {
      * sobre la estimación y sobre lo que se tocó en el panel, que suele ser la sugerencia). Solo si la lectura es de ese
      * viaje (entre su inicio y 12 min después de su fin: el teléfono sigue leyendo mientras el tablero esté encendido) y no hay otro viaje en curso.
      */
-    private fun tripBattery(c: Context, j: JSONObject) {
+    private fun tripBattery(c: Context, j: JSONObject, tries: Int = 0) {
         Events.init(c)
+        // Llega justo al bajarse, a veces antes de que el Moto cierre el viaje: se espera a que termine (hasta 20 min)
+        if (Drive.active && tries < 20) {
+            if (tries == 0) Events.add("batería del tablero ${j.optInt("soc")} % (teléfono del auto): se aplica al terminar el viaje")
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ tripBattery(c, j, tries + 1) }, 60_000L); return
+        }
         val soc = j.optInt("soc", -1).takeIf { it in 0..100 } ?: return
         val at = j.optLong("lectura_ts")
         val trip = runCatching { Store(c).latest() }.getOrNull()
