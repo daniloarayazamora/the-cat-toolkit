@@ -14,7 +14,9 @@ Funda: con la espalda sobre la cama (los labios del frente son voladizos cortos,
 Base: con la cara del techo sobre la cama.
 Perillas y tuercas: de pie, con la cabeza sobre la cama (así la rosca sale bien), 100 % relleno o 6 perímetros.
 
-Uso: python tools/soporte_g100.py carpeta_salida   (necesita cadquery: pip install cadquery)
+Uso: python tools/soporte_g100.py carpeta_salida [rapido]   (necesita cadquery: pip install cadquery)
+  rapido: versión para imprimir en ~2–2,5 h (con capa 0,28): pernos M4 de ferretería, sin dientes, paredes de 2 mm,
+  base de 2,4 mm con ventanas y 6 agujeros para alfileres.
 """
 import math
 import sys
@@ -23,6 +25,7 @@ from pathlib import Path
 import cadquery as cq
 
 out = Path(sys.argv[1] if len(sys.argv) > 1 else "soporte_g100")
+RAPIDO = "rapido" in sys.argv[2:]
 out.mkdir(parents=True, exist_ok=True)
 
 # ---------------- Medidas (mm) ----------------
@@ -31,7 +34,7 @@ CASE = 0.0                         # si va con carcasa, su grosor por lado
 CL = 0.35                          # holgura por lado
 L, W, T = PL + 2 * (CASE + CL), PW + 2 * (CASE + CL), PT + 2 * CASE + 0.5
 
-WALL = 2.4                         # paredes de las esquinas
+WALL = 2.0 if RAPIDO else 2.4      # paredes de las esquinas
 BACK = 3.0                         # espalda (rieles)
 LIP = 3.0                          # cuánto pisa el labio sobre el borde de la pantalla
 LIPT = 1.6                         # grosor del labio
@@ -43,14 +46,17 @@ BAR = 14.0                         # travesaño central de la espalda
 
 OL, OW, OT = L + 2 * WALL, W + 2 * WALL, BACK + T + LIPT   # exterior de la funda
 
-PERNO = "impreso"                  # "impreso" (perillas impresas) o "m4" (pernos de ferretería)
+PERNO = "m4" if RAPIDO else "impreso"   # "impreso" (perillas impresas) o "m4" (pernos de ferretería)
 ROSCA_D, ROSCA_P = 10.0, 2.5       # rosca impresa: diámetro y paso (grueso, para que salga bien en la impresora)
 BOLT = ROSCA_D + 0.8 if PERNO == "impreso" else 4.4   # agujero de las bisagras
 LUG_T = 8.0                        # grosor de cada oreja de la funda (a lo largo del eje)
 LUG_X = 48.0                       # posición de las orejas desde el centro
-LUG_R = 10.0                       # radio de las orejas (funda y base)
+LUG_R = 7.0 if RAPIDO else 10.0                     # radio de las orejas (funda y base)
 AXIS_Z = LUG_R                     # altura del eje sobre la espalda de la funda (nada queda bajo la cama)
-DH, DN = 0.4, 40                   # dientes de las bisagras: alto y cantidad (40 → pasos de 9°)
+# Eje de la bisagra, desde el centro de la funda: con orejas chicas (M4) se aleja 3 mm más para que el borde de la
+# funda no roce las orejas de la base al girar
+AY = OW / 2 + LUG_R - 2 + (3 if RAPIDO else 0)
+DH, DN = (0.0, 0) if RAPIDO else (0.4, 40)   # dientes de las bisagras: alto y cantidad (40 → pasos de 9°); sin dientes en la rápida
 D_IN, D_OUT = BOLT / 2 + 0.8, LUG_R - 0.4
 
 
@@ -105,19 +111,20 @@ def funda():
         body = body.cut(cq.Workplane("XY").box(CORNER + 4, WALL - SNAP_WALL, OT - BACK + 1, centered=(True, False, False))
                         .translate((xc, -OW / 2 - 0.01, BACK + 0.8)))
     # Orejas de bisagra en el borde de arriba (+y), con el eje paralelo al largo del teléfono; dientes en ambas caras
-    ay = OW / 2 + LUG_R - 2
+    ay = AY
     for sx in (1, -1):
         lug = (cq.Workplane("YZ").center(ay, AXIS_Z).circle(LUG_R).extrude(LUG_T / 2, both=True)
-               .union(cq.Workplane("XY").box(LUG_T, LUG_R + 2, AXIS_Z, centered=(True, False, False)).translate((0, OW / 2 - 2, 0)))
-               .union(corona(1).translate((LUG_T / 2, ay, AXIS_Z)))
-               .union(corona(-1).translate((-LUG_T / 2, ay, AXIS_Z)))
+               .union(cq.Workplane("XY").box(LUG_T, AY - OW / 2 + 2, AXIS_Z, centered=(True, False, False)).translate((0, OW / 2 - 2, 0)))
                .cut(cq.Workplane("YZ").center(ay, AXIS_Z).circle(BOLT / 2).extrude(LUG_T, both=True)))
+        if DN:
+            lug = (lug.union(corona(1).translate((LUG_T / 2, ay, AXIS_Z))).union(corona(-1).translate((-LUG_T / 2, ay, AXIS_Z)))
+                   .cut(cq.Workplane("YZ").center(ay, AXIS_Z).circle(BOLT / 2).extrude(LUG_T, both=True)))
         body = body.union(lug.translate((sx * LUG_X, 0, 0)))
     return body.edges("|Z").fillet(0.8) if False else body
 
 
 # Base del techo
-BL, BW, BT = 150.0, 60.0, 3.0
+BL, BW, BT = 150.0, 60.0, (2.4 if RAPIDO else 3.0)
 EAR_T = 5.0                        # grosor de cada oreja de la base
 EAR_GAP = LUG_T + 4 * DH + 0.4     # espacio para la oreja de la funda: suelta gira libre; al apretar, las orejas de la
                                    # base se juntan 0,6 mm por lado y los dientes calzan
@@ -127,11 +134,16 @@ EAR_H = 16.0                       # alto de la oreja (desde la base hasta el ej
 def base():
     b = cq.Workplane("XY").box(BL, BW, BT, centered=(True, True, False)).edges("|Z").fillet(6)
     # Agujeros para alfileres: grilla de 1,6 mm (alfiler o tachuela de tapicero)
-    pins = [(x, y) for x in (-62, -42, 42, 62) for y in (-20, 0, 20)] + [(x, y) for x in (-20, 20) for y in (-22, 22)]
+    pins = ([(x, y) for x in (-66, 66) for y in (-20, 20)] + [(0, -24), (-30, 24), (30, 24)]) if RAPIDO else \
+        [(x, y) for x in (-62, -42, 42, 62) for y in (-20, 0, 20)] + [(x, y) for x in (-20, 20) for y in (-22, 22)]
     b = b.cut(cq.Workplane("XY").pushPoints(pins).circle(0.8).extrude(BT + 1).translate((0, 0, -0.5)))
     # Ranuras para velcro o amarras (26 × 3 mm)
     for x in (-30, 30):
         b = b.cut(cq.Workplane("XY").box(3, 26, BT + 1, centered=(True, True, False)).translate((x, 0, -0.5)))
+    if RAPIDO:   # ventanas para aliviar (menos plástico y tiempo); quedan marcos de ~8 mm
+        for x0, x1 in ((-58, -38), (-22, 22), (38, 58)):
+            b = b.cut(cq.Workplane("XY").box(x1 - x0, 26, BT + 1, centered=(False, False, False)).translate((x0, -4, -0.5))
+                      .edges("|Z").fillet(3))
     # Orejas: dos pares, el eje a EAR_H de la base, en el borde delantero (-y); dientes en la cara de adentro
     ey = -BW / 2 + LUG_R
     for sx in (1, -1):
@@ -139,8 +151,10 @@ def base():
             xc = sx * LUG_X + side * (EAR_GAP / 2 + EAR_T / 2)
             ear = (cq.Workplane("YZ").center(ey, EAR_H).circle(LUG_R).extrude(EAR_T / 2, both=True)
                    .union(cq.Workplane("XY").box(EAR_T, 2 * LUG_R, EAR_H, centered=(True, True, False)).translate((0, ey, 0)))
-                   .union(corona(-side).translate((-side * EAR_T / 2, ey, EAR_H)))
                    .cut(cq.Workplane("YZ").center(ey, EAR_H).circle(BOLT / 2).extrude(EAR_T, both=True)))
+            if DN:
+                ear = (ear.union(corona(-side).translate((-side * EAR_T / 2, ey, EAR_H)))
+                       .cut(cq.Workplane("YZ").center(ey, EAR_H).circle(BOLT / 2).extrude(EAR_T, both=True)))
             b = b.union(ear.translate((xc, 0, 0)))
     return b
 
