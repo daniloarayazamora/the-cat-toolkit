@@ -53,21 +53,64 @@ class VigilanciaActivity : Activity() {
         }
     }
 
-    /** Editar, probar o apagar el mensaje que el teléfono del auto dice por el parlante cuando suena la alarma. */
+    /**
+     * Mensaje que el teléfono del auto dice por el parlante cuando suena la alarma: un texto (voz sintética) o una
+     * grabación con tu voz (hasta 15 s). Se puede probar allá (Decir ahora) o apagar.
+     */
     private fun messageDialog() {
         val prefs = getSharedPreferences("vigilancia", 0)
         val def = "Este vehículo está siendo vigilado por un sistema inteligente y tenemos fotos de sus rostros. Recomiendo desistir."
+        val dp = resources.displayMetrics.density
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((20 * dp).toInt(), 0, (20 * dp).toInt(), 0) }
         val edit = android.widget.EditText(this).apply { setText(prefs.getString("mensaje", def)); minLines = 3 }
+        val state = TextView(this).apply { textSize = 14f; setPadding(0, (8 * dp).toInt(), 0, 0) }
+        fun refresh() {
+            state.text = when {
+                VozMensaje.recording -> "🔴 Grabando… (toca Detener; máximo 15 s)"
+                VozMensaje.file(this).exists() -> "Tu grabación: lista" + (if (prefs.getBoolean("voz_enviada", false)) " y en el auto." else " (sin enviar).")
+                else -> "Sin grabación con tu voz."
+            } + "\nEn el auto se usa: " + (if (prefs.getBoolean("usa_voz", false)) "tu voz" else "el texto (voz sintética)")
+        }
+        val rec = Button(this).apply { isAllCaps = false }
+        fun recLabel() { rec.text = if (VozMensaje.recording) "⏹ Detener grabación" else "🎙 Grabar con mi voz" }
+        rec.setOnClickListener {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 5); return@setOnClickListener
+            }
+            if (VozMensaje.recording) { val sec = VozMensaje.stop(); prefs.edit().putBoolean("voz_enviada", false).apply()
+                Toast.makeText(this, "Grabados $sec s", Toast.LENGTH_SHORT).show() }
+            else runCatching { VozMensaje.start(this) }.onFailure { Toast.makeText(this, "No pude grabar: ${it.message}", Toast.LENGTH_LONG).show() }
+            recLabel(); refresh()
+        }
+        recLabel(); refresh()
+        val play = Button(this).apply { isAllCaps = false; text = "▶ Escuchar mi grabación"; setOnClickListener { VozMensaje.play(this@VigilanciaActivity) } }
+        val sendVoice = Button(this).apply { isAllCaps = false; text = "📤 Enviar mi voz al auto y usarla"
+            setOnClickListener {
+                if (VozMensaje.recording) VozMensaje.stop()
+                if (!VozMensaje.file(this@VigilanciaActivity).exists()) { Toast.makeText(context, "Primero graba el mensaje.", Toast.LENGTH_SHORT).show(); return@setOnClickListener }
+                state.text = "Enviando tu voz al auto…"
+                thread {
+                    val r = runCatching { VozMensaje.send(this@VigilanciaActivity) }
+                    runOnUiThread {
+                        r.onSuccess { prefs.edit().putBoolean("voz_enviada", true).putBoolean("usa_voz", true).apply() }
+                        Toast.makeText(this@VigilanciaActivity, r.exceptionOrNull()?.let { "No se pudo: ${it.message}" }
+                            ?: "Enviada en ${r.getOrNull()} partes. Llega la confirmación como aviso.", Toast.LENGTH_LONG).show()
+                        refresh()
+                    }
+                }
+            } }
+        box.addView(edit); box.addView(rec); box.addView(play); box.addView(sendVoice); box.addView(state)
         android.app.AlertDialog.Builder(this).setTitle("Mensaje a los ladrones")
             .setMessage("Lo dice 3 veces por el parlante, a todo volumen, cuando el teléfono del auto escucha la alarma. Llega al auto por internet.")
-            .setView(edit)
-            .setPositiveButton("Guardar y activar") { _, _ ->
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("Usar el texto") { _, _ ->
                 val t = edit.text.toString().trim().ifEmpty { def }
-                prefs.edit().putString("mensaje", t).apply()
+                prefs.edit().putString("mensaje", t).putBoolean("usa_voz", false).apply()
                 send("mensaje", JSONObject().put("arg", t), "Enviado. Llega la confirmación como aviso.")
             }
             .setNeutralButton("Decir ahora") { _, _ -> send("decir", done = "Pedido: lo dirá en el auto una vez.") }
             .setNegativeButton("Apagar mensaje") { _, _ -> send("mensaje", JSONObject().put("arg", "off"), "Mensaje apagado.") }
+            .setOnDismissListener { if (VozMensaje.recording) VozMensaje.stop(); VozMensaje.stopPlay() }
             .show()
     }
 

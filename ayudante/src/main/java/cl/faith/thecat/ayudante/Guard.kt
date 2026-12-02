@@ -120,7 +120,30 @@ class Guard(
      * Dice el mensaje [times] veces por el parlante, como alarma (a todo volumen aunque el teléfono esté en silencio) y
      * deja el volumen como estaba. No bloquea: las fotos se sacan mientras habla (y el audio de evidencia lo registra).
      */
+    /** Grabación con la voz del dueño (llega del Moto en pedazos); si está, se usa en vez de la voz sintética. */
+    private val voiceFile get() = File(ctx.filesDir, "voz_ladrones.ogg")
+    var useVoice: Boolean
+        get() = prefs.getBoolean("usa_voz", false) && voiceFile.exists()
+        set(v) { prefs.edit().putBoolean("usa_voz", v).apply() }
+    private val voiceParts = mutableMapOf<Int, String>()
+    private var voiceId = ""
+
+    /** Un pedazo de la grabación; al tener todos, la guarda y avisa al Moto. */
+    private fun voicePart(j: JSONObject) {
+        val id = j.optString("id"); val n = j.optInt("n"); val i = j.optInt("i")
+        if (id != voiceId) { voiceId = id; voiceParts.clear() }
+        voiceParts[i] = j.optString("d")
+        if (voiceParts.size < n) return
+        val bytes = runCatching { android.util.Base64.decode((0 until n).joinToString("") { voiceParts[it] ?: error("falta $it") }, android.util.Base64.DEFAULT) }
+            .getOrElse { notifyMoto("info", JSONObject().put("texto", "Tu grabación llegó incompleta: envíala de nuevo.")); return }
+        voiceFile.writeBytes(bytes); voiceParts.clear()
+        useVoice = true; messageOn = true
+        log("mensaje: grabación recibida (${bytes.size} bytes)")
+        notifyMoto("info", JSONObject().put("texto", "Tu grabación llegó (${bytes.size / 1024} KB): la diré al sonar la alarma."))
+    }
+
     fun warn(times: Int = 3) {
+        if (useVoice) { warnVoice(times); return }
         if (tts == null) tts = android.speech.tts.TextToSpeech(ctx) { st ->
             ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS
             if (ttsReady) tts?.language = Locale("es", "CL")
@@ -151,6 +174,28 @@ class Guard(
         }.apply { isDaemon = true; name = "mensaje" }.start()
     }
 
+    /** Reproduce la grabación [times] veces como alarma (a todo volumen) y deja el volumen como estaba. */
+    private fun warnVoice(times: Int) = Thread {
+        val am = ctx.getSystemService(android.media.AudioManager::class.java)
+        val st = android.media.AudioManager.STREAM_ALARM
+        val before = am.getStreamVolume(st)
+        runCatching { am.setStreamVolume(st, am.getStreamMaxVolume(st), 0) }
+        try {
+            repeat(times) { k ->
+                val done = java.util.concurrent.CountDownLatch(1)
+                val mp = android.media.MediaPlayer().apply {
+                    setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    setDataSource(voiceFile.path); setOnCompletionListener { done.countDown() }; prepare(); start()
+                }
+                done.await(30, TimeUnit.SECONDS); mp.release()
+                if (k < times - 1) Thread.sleep(1_500)
+            }
+            log("mensaje: grabación dicha $times veces")
+        } catch (e: Exception) { log("mensaje: no pude reproducir la grabación ($e)") }
+        finally { runCatching { am.setStreamVolume(st, before, 0) } }
+    }.apply { isDaemon = true; name = "mensaje" }.start()
+
     private fun onAlarm() = work.execute {
         alarmAt = System.currentTimeMillis(); publishStatus()
         if (messageOn) warn()
@@ -175,12 +220,15 @@ class Guard(
                     "" -> {}
                     "on" -> messageOn = true
                     "off" -> messageOn = false
-                    "defecto" -> { prefs.edit().remove("mensaje").apply(); messageOn = true }
-                    else -> { message = a; messageOn = true }
+                    "defecto" -> { prefs.edit().remove("mensaje").apply(); messageOn = true; useVoice = false }
+                    "voz" -> { useVoice = true; messageOn = true }
+                    else -> { message = a; messageOn = true; useVoice = false }
                 }
-                notifyMoto("info", JSONObject().put("texto", "Mensaje a los ladrones " + (if (messageOn) "ACTIVO" else "apagado") + ": \"$message\""))
+                notifyMoto("info", JSONObject().put("texto", "Mensaje a los ladrones " + (if (messageOn) "ACTIVO" else "apagado") + ": " +
+                    if (useVoice) "tu grabación" else "\"$message\""))
             }
-            "decir" -> { warn(1); notifyMoto("info", JSONObject().put("texto", "Dije el mensaje por el parlante.")) }
+            "decir" -> { warn(1); notifyMoto("info", JSONObject().put("texto", "Dije el mensaje por el parlante" + if (useVoice) " (tu grabación)." else ".")) }
+            "voz" -> voicePart(j)
             else -> extra?.invoke((j.optString("t").removePrefix("cam") + " " + j.optString("arg")).trim())
                 ?.let { notifyMoto("info", JSONObject().put("texto", it)) }
         }
