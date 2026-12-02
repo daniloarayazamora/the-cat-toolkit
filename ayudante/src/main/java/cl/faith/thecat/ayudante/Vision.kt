@@ -46,6 +46,75 @@ object Vision {
         r.textBlocks.flatMap { bl -> bl.lines.map { it.text } }
     }.getOrDefault(emptyList())
 
+    /** Palabra leída con su posición en la imagen. */
+    class Word(val t: String, val r: android.graphics.Rect)
+    class Ocr(val lines: List<String>, val words: List<Word>)
+
+    /** Texto con posiciones (sin internet). */
+    fun ocr(b: Bitmap): Ocr = runCatching {
+        val r = Tasks.await(ocr.process(InputImage.fromBitmap(b, 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
+        Ocr(r.textBlocks.flatMap { bl -> bl.lines.map { it.text } },
+            r.textBlocks.flatMap { bl -> bl.lines.flatMap { l -> l.elements.mapNotNull { e -> e.boundingBox?.let { Word(e.text, it) } } } })
+    }.getOrDefault(Ocr(emptyList(), emptyList()))
+
+    /** Lee derecha y, si no reconoce el tablero, girada 180°. Devuelve la lectura y si estaba girada. */
+    fun ocrEitherWay(b: Bitmap): Pair<Ocr, Boolean> {
+        val o = ocr(b)
+        if (isDashboard(o.lines)) return o to false
+        val rot = Bitmap.createBitmap(b, 0, 0, b.width, b.height, Matrix().apply { postRotate(180f) }, true)
+        val o2 = ocr(rot); rot.recycle()
+        return if (isDashboard(o2.lines)) o2 to true else o to false
+    }
+
+    /**
+     * Lo que muestra el tablero del JAC (pantalla de manejo): fila de abajo, de izquierda a derecha,
+     * "ODO 45948km · 23:42 · [pila] 89% · [surtidor] 266km"; al centro la velocidad sobre "km/h"; a la derecha el anillo
+     * Power/Charge con su "100%" (no es la batería); a la izquierda "It will take 135 minutes to fill it up" al cargar.
+     */
+    data class Dash(val bat: Int? = null, val rangeKm: Int? = null, val odo: Int? = null, val speed: Int? = null,
+                    val minutes: Int? = null, val clock: String? = null) {
+        val empty get() = bat == null && rangeKm == null && odo == null && speed == null
+    }
+
+    private fun digits(s: String) = s.replace('B', '8').replace('O', '0').replace('o', '0').replace('D', '0').replace('l', '1').replace('I', '1')
+
+    fun parse(ws: List<Word>): Dash {
+        if (ws.isEmpty()) return Dash()
+        val all = ws.joinToString(" ") { it.t }
+        val minutes = Regex("""(\d{1,3})\s*m[il1]n""", RegexOption.IGNORE_CASE).find(all)?.groupValues?.get(1)?.toIntOrNull()
+        // Filas: palabras con el centro a la misma altura (tolerancia: 0,6 de la altura de letra típica)
+        val h = ws.map { it.r.height() }.sorted()[ws.size / 2].coerceAtLeast(1)
+        val rows = mutableListOf<MutableList<Word>>()
+        for (w in ws.sortedBy { it.r.centerY() }) {
+            val row = rows.lastOrNull()
+            if (row != null && kotlin.math.abs(row.map { it.r.centerY() }.average() - w.r.centerY()) < 0.6 * h) row += w else rows += mutableListOf(w)
+        }
+        fun text(row: List<Word>) = row.sortedBy { it.r.left }.joinToString(" ") { it.t }
+        val odoRx = Regex("""[O0][D0][O0]\s*([0-9BOD ]{4,8}?)\s*k""", RegexOption.IGNORE_CASE)
+        val ringRx = Regex("""Power|Charg""", RegexOption.IGNORE_CASE)
+        // La fila de abajo: la del ODO; si no se leyó, la más baja que tenga un % y "km" (y no sea el anillo)
+        val bottom = rows.firstOrNull { odoRx.containsMatchIn(text(it)) || Regex("""^[O0][D0][O0]$""").matches(it.minByOrNull { w -> w.r.left }!!.t) }
+            ?: rows.lastOrNull { val t = text(it); t.contains('%') && Regex("""\d\s*km(?!\s*/)""", RegexOption.IGNORE_CASE).containsMatchIn(t) && !ringRx.containsMatchIn(t) }
+        var bat: Int? = null; var range: Int? = null; var odo: Int? = null; var clock: String? = null
+        if (bottom != null) {
+            // La fila puede verse inclinada (perspectiva): se toma todo lo que está a su altura o más abajo, menos el anillo
+            val top = bottom.minOf { it.r.centerY() } - 0.8 * h
+            var t = text(ws.filter { it.r.centerY() >= top && !ringRx.containsMatchIn(it.t) })
+            odoRx.find(t)?.let { m -> odo = digits(m.groupValues[1]).filter(Char::isDigit).toIntOrNull(); t = t.removeRange(m.range) }
+            Regex("""(\d{1,2})[:.](\d{2})""").find(t)?.let { m -> clock = "${m.groupValues[1]}:${m.groupValues[2]}"; t = t.removeRange(m.range) }
+            bat = Regex("""(\d{1,3})\s*%""").find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }
+            range = Regex("""(\d{1,3})\s*km""", RegexOption.IGNORE_CASE).findAll(t).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+        }
+        // Velocidad: el número justo encima de "km/h"
+        val kmh = ws.firstOrNull { Regex("""k[mr]n?\s*/?\s*h""", RegexOption.IGNORE_CASE).matches(it.t) }
+        val speed = kmh?.let { k ->
+            ws.filter { it !== k && it.t.all(Char::isDigit) && it.t.length <= 3 && it.r.bottom <= k.r.centerY() &&
+                    it.r.centerX() in (k.r.left - k.r.width())..(k.r.right + k.r.width()) }
+                .minByOrNull { k.r.top - it.r.bottom }?.t?.toIntOrNull()
+        }
+        return Dash(bat, range, odo, speed, minutes, clock)
+    }
+
     /** ¿Es texto del tablero? (no de la multimedia ni de otro teléfono) */
     fun isDashboard(words: List<String>): Boolean {
         val all = words.joinToString(" ")

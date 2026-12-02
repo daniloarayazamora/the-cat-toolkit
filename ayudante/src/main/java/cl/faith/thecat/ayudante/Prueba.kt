@@ -61,7 +61,7 @@ class Prueba(
         }.apply { isDaemon = true; name = "prueba" }.start()
     }
 
-    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; log("prueba: terminada") }
+    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); log("prueba: terminada") }
 
     override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -116,18 +116,19 @@ class Prueba(
             }
             if (sharp < 25) fixes += "Imagen borrosa: si está a menos de 15 cm no alcanza a enfocar (aléjala); si no, afirma el soporte."
             // Leer el texto (si no sale nada, prueba dado vuelta por si el teléfono quedó invertido)
-            var words = recognize(bmp)
-            if (words.none { it.any(Char::isDigit) }) {
+            var o = Vision.ocr(bmp)
+            if (!Vision.isDashboard(o.lines)) {
                 val rot = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(180f) }, true)
-                val w2 = recognize(rot)
-                if (w2.count { it.any(Char::isDigit) } > 0) { words = w2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
+                val o2 = Vision.ocr(rot)
+                if (Vision.isDashboard(o2.lines)) { o = o2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
             }
+            var words = o.lines
             // Si el recorte no se lee, probar la foto entera (por si eligió solo un pedazo del tablero)
             if (!Vision.isDashboard(words)) {
                 val full = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
-                val (w3, rotated) = Vision.readEitherWay(full)
-                if (Vision.isDashboard(w3)) {
-                    words = w3; bmp = full
+                val (o3, rotated) = Vision.ocrEitherWay(full)
+                if (Vision.isDashboard(o3.lines)) {
+                    o = o3; words = o3.lines; bmp = full
                     fixes += "Leo la foto entera, pero no reconozco bien el borde del tablero" + if (rotated) " (y está dado vuelta)." else "."
                 } else full.recycle()
             }
@@ -135,9 +136,13 @@ class Prueba(
             if (Vision.isDashboard(words)) Tablero.lastGood = RectF(r)
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
-            Regex("""(\d{1,3})\s*%""").find(all)?.let { read += "Batería ${it.groupValues[1]} %" }
-            Regex("""(\d{1,3})\s*[kK][mM](?!/)""").findAll(all).map { it.groupValues[1] }.toList().takeIf { it.isNotEmpty() }
-                ?.let { read += "km: " + it.joinToString(", ") }
+            val d = steady(Vision.parse(o.words))
+            lastDash = d
+            d.bat?.let { read += "Batería $it %" }
+            d.rangeKm?.let { read += "Autonomía $it km" }
+            d.speed?.let { read += "$it km/h" }
+            d.odo?.let { read += "ODO $it km" }
+            d.minutes?.let { read += "llena en $it min" }
             if (read.isEmpty() && words.isNotEmpty()) read += "Texto: " + all.take(70)
             if (words.none { it.any(Char::isDigit) }) fixes += "Todavía no alcanzo a leer números (puede ser foco, luz o tamaño)."
             File(dir, "lectura.csv").appendText("$t,${String.format(java.util.Locale.US, "%.1f", ang)},${cam.ev},${"%.3f".format(java.util.Locale.US, sat)},${sharp.toInt()},\"${all.replace("\"", "'")}\"\n")
@@ -146,8 +151,9 @@ class Prueba(
         mainFix = fixes.firstOrNull()
         spoken = when {
             z == null -> fixes.firstOrNull()?.substringBefore(':')
-            read.isNotEmpty() -> "Veo el tablero. " + read.filter { !it.startsWith("Texto") }.joinToString(". ")
-                .replace(" %", " por ciento").replace("km: ", "kilómetros ").ifEmpty { "Leo letras, pero no números" }
+            read.isNotEmpty() -> "Veo el tablero. " + read.filter { !it.startsWith("Texto") && !it.startsWith("ODO") }.joinToString(". ")
+                .replace(" %", " por ciento").replace(" km/h", " kilómetros por hora").replace(" km", " kilómetros")
+                .replace(" min", " minutos").ifEmpty { "Leo letras, pero no números" }
             else -> "Veo el tablero, pero " + (fixes.firstOrNull()?.substringBefore(':')?.replaceFirstChar { it.lowercase() } ?: "no leo nada")
         }
         val lines = mutableListOf<String>()
@@ -159,10 +165,20 @@ class Prueba(
         text = lines.joinToString("\n")
     }
 
-    private fun recognize(b: Bitmap): List<String> = runCatching {
-        val r = Tasks.await(ocr.process(InputImage.fromBitmap(b, 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
-        r.textBlocks.flatMap { bl -> bl.lines.map { it.text } }
-    }.getOrDefault(emptyList())
+    /** Última lectura del tablero (estabilizada). */
+    @Volatile var lastDash: Vision.Dash? = null; private set
+    private val hist = mutableMapOf<String, ArrayDeque<Int>>()
+
+    /** Valor más repetido de las últimas 7 lecturas de cada dato (descarta errores sueltos como "SD9%" por 89 %). */
+    private fun steady(d: Vision.Dash): Vision.Dash {
+        fun f(k: String, v: Int?): Int? {
+            val q = hist.getOrPut(k) { ArrayDeque() }
+            if (v != null) { q.addLast(v); if (q.size > 7) q.removeFirst() }
+            if (q.isEmpty()) return null
+            return q.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
+        }
+        return Vision.Dash(f("bat", d.bat), f("km", d.rangeKm), f("odo", d.odo), f("vel", d.speed), f("min", d.minutes), d.clock)
+    }
 
     companion object {
     /** Fracción de píxeles quemados, brillo medio y nitidez (variación del laplaciano) de una versión chica. */

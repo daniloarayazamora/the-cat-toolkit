@@ -526,6 +526,15 @@ class MainActivity : Activity() {
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
             "verboso", "ves", "pausa", "reanudar", "barrido", "foco" -> log(remote(line) ?: "")
+            // leer [n]: interpreta las últimas n fotos del tablero de la última prueba (para revisar el intérprete)
+            "leer" -> {
+                val dir = java.io.File(getExternalFilesDir(null), "prueba").listFiles()?.filter { it.isDirectory && it.list()!!.any { n -> n.startsWith("tablero") } }?.maxByOrNull { it.name }
+                dir?.listFiles()?.filter { it.name.startsWith("tablero") }?.sortedBy { it.name }?.takeLast(a.getOrNull(1)?.toIntOrNull() ?: 10)?.forEach { f ->
+                    val b = android.graphics.BitmapFactory.decodeFile(f.path)
+                    val (o, rot) = Vision.ocrEitherWay(b)
+                    log("leer ${f.name}${if (rot) " (girada)" else ""}: ${Vision.parse(o.words)}  ← ${o.lines.joinToString(" | ").take(120)}")
+                }
+            }
             "vista" -> { cam.previewTurn = a.getOrNull(1)?.toFloatOrNull() ?: 0f
                 prefs.edit().putFloat("vista_giro", cam.previewTurn).apply(); runOnUiThread { cam.fitPreview() } }
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
