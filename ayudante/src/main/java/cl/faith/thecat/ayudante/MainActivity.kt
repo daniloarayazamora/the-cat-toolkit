@@ -468,7 +468,9 @@ class MainActivity : Activity() {
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
         val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(
             android.Manifest.permission.BLUETOOTH_CONNECT, android.Manifest.permission.BLUETOOTH_SCAN,
-            android.Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList())
+            android.Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList()) + (
+            // aviso sin internet: SMS y llamada al dueño
+            listOf(android.Manifest.permission.SEND_SMS, android.Manifest.permission.CALL_PHONE, android.Manifest.permission.ANSWER_PHONE_CALLS))
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
         startForegroundService(Intent(this, KeepAlive::class.java))

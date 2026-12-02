@@ -43,7 +43,7 @@ object Fcm {
     }
 
     /** Firma HMAC-SHA256 (12 bytes en hex) con la clave compartida de local.properties. */
-    private fun sign(m: String): String {
+    fun sign(m: String): String {
         val mac = javax.crypto.Mac.getInstance("HmacSHA256")
         mac.init(javax.crypto.spec.SecretKeySpec(Base64.decode(BuildConfig.SHARE_KEY, Base64.DEFAULT), "HmacSHA256"))
         return mac.doFinal(m.toByteArray()).take(12).joinToString("") { "%02x".format(it) }

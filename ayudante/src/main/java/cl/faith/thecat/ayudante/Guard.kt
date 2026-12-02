@@ -101,9 +101,9 @@ class Guard(
     }
 
     // ---------- Avisos al Moto ----------
-    private fun notifyMoto(type: String, fields: JSONObject) {
-        try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(type, fields)); lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}" }
-        catch (e: Exception) { log("aviso al Moto falló: ${e.message}") }
+    private fun notifyMoto(type: String, fields: JSONObject): Boolean {
+        try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(type, fields)); lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}"; return true }
+        catch (e: Exception) { log("aviso al Moto falló: ${e.message}"); return false }
     }
 
     // ---------- Mensaje a los ladrones ----------
@@ -199,7 +199,8 @@ class Guard(
     private fun onAlarm() = work.execute {
         alarmAt = System.currentTimeMillis(); publishStatus()
         if (messageOn) warn()
-        notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))
+        // Sin internet: SMS firmado y llamada al dueño (si el teléfono tiene chip)
+        if (!notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))) SinRed.alert(ctx, log)
         // Después, evidencia: ubicación, fotos de ambas cámaras y audio
         evidence("Alarma: fotos, ubicación y audio", withAudio = true)
     }
@@ -207,7 +208,14 @@ class Guard(
     fun onCommand(j: JSONObject) = work.execute {
         log("orden del Moto: ${j.optString("t")}")
         when (j.optString("t")) {
-            "prueba" -> notifyMoto("prueba", JSONObject().put("texto", "Prueba OK: el teléfono del auto recibe órdenes y avisa."))
+            "prueba" -> if (j.optString("arg") == "sms") {
+                val r = SinRed.alert(ctx, log, force = true)
+                notifyMoto("info", JSONObject().put("texto", "Prueba del aviso sin internet: $r."))
+            } else notifyMoto("prueba", JSONObject().put("texto", "Prueba OK: el teléfono del auto recibe órdenes y avisa."))
+            "telefono" -> {
+                prefs.edit().putString("tel_dueno", j.optString("arg").filter { it.isDigit() || it == '+' }).apply()
+                notifyMoto("info", JSONObject().put("texto", "Número para avisos sin internet: " + (SinRed.owner(ctx) ?: "ninguno") + "."))
+            }
             "robo" -> if (j.optBoolean("on")) startRobbery() else stopRobbery()
             "fotos" -> evidence("Fotos pedidas", withAudio = false)
             "ubicacion" -> location()?.let { notifyMoto("info", locFields(it).put("texto", "Ubicación del auto")) }

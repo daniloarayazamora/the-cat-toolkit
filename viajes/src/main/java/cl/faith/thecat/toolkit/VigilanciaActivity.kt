@@ -114,6 +114,33 @@ class VigilanciaActivity : Activity() {
             .show()
     }
 
+    /**
+     * Si el auto no tiene internet, su teléfono (con chip) manda un SMS firmado a este número y llama. Aquí se le da el
+     * número y se piden los permisos para reconocer el SMS y la llamada.
+     */
+    private fun noNetDialog() {
+        val prefs = getSharedPreferences("vigilancia", 0)
+        val perms = arrayOf(android.Manifest.permission.RECEIVE_SMS, android.Manifest.permission.READ_PHONE_STATE, android.Manifest.permission.READ_CALL_LOG)
+        val missing = perms.filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 6)
+        val edit = android.widget.EditText(this).apply {
+            hint = "+569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(prefs.getString("tel_mio", ""))
+        }
+        val car = AvisoSinRed.carNumber(this)
+        android.app.AlertDialog.Builder(this).setTitle("Aviso sin internet")
+            .setMessage("Si suena la alarma y el teléfono del auto no tiene internet, manda un SMS a este número y luego llama " +
+                "(no hace falta contestar: el número basta). Necesita chip en el teléfono del auto.\n\nTu número:" +
+                (if (car != null) "\n(El auto avisa desde $car)" else ""))
+            .setView(edit)
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = edit.text.toString().trim()
+                prefs.edit().putString("tel_mio", n).apply()
+                send("telefono", JSONObject().put("arg", n), "Enviado. Llega la confirmación como aviso.")
+            }
+            .setNeutralButton("Probar SMS y llamada") { _, _ -> send("prueba", JSONObject().put("arg", "sms"), "Pedido: en ~1 min llega el SMS y luego la llamada.") }
+            .setNegativeButton("Cerrar", null).show()
+    }
+
     private fun render() {
         list.removeAllViews()
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
@@ -163,6 +190,7 @@ class VigilanciaActivity : Activity() {
         btn("🎙 Grabar audio 30 s") { send("audio", done = "Pedido. Llega en un minuto aprox.") }
         btn("Estado del teléfono del auto") { send("estado", done = "Pedido.") }
         btn("🗣 Mensaje a los ladrones (lo dice al sonar la alarma)…") { messageDialog() }
+        btn("📵 Aviso sin internet (SMS y llamada)…") { noNetDialog() }
 
         list.addView(TextView(this).apply { textSize = 17f; setTypeface(typeface, Typeface.BOLD); text = "\nÚltimos avisos" })
         val h = Vigilancia.history(this)
