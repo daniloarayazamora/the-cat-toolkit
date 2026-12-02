@@ -14,6 +14,10 @@ object Tablero {
             r.left * 1000, r.top * 1000, r.width() * 1000, r.height() * 1000, brillo)
     }
 
+    private const val GAP = 0.06f
+    /** Zona donde se leyó el tablero la última vez (la prefiere al elegir). */
+    @Volatile var lastGood: RectF? = null
+
     /** Brillo promedio (0..255) de la última foto revisada: bajo = de noche. */
     @Volatile var lastMean = 0; private set
 
@@ -50,13 +54,13 @@ object Tablero {
             out += Zona(RectF(x0.toFloat() / w, y0.toFloat() / h, (x1 + 1f) / w, (y1 + 1f) / h), bw.toFloat() * bh / (w * h), (sum / n).toInt())
         }
         // De cerca, los números, el anillo y los textos de una misma pantalla salen como manchas separadas:
-        // se juntan las que quedan a menos de un 4 % del cuadro entre sí.
+        // se juntan las que quedan a menos de un 6 % del cuadro entre sí.
         var merged = true
         while (merged) {
             merged = false
             loop@ for (i in out.indices) for (j in i + 1 until out.size) {
                 val a = out[i].r; val b = out[j].r
-                if (b.left - a.right < 0.04f && a.left - b.right < 0.04f && b.top - a.bottom < 0.04f && a.top - b.bottom < 0.04f) {
+                if (b.left - a.right < GAP && a.left - b.right < GAP && b.top - a.bottom < GAP && a.top - b.bottom < GAP) {
                     val u = RectF(a).apply { union(b) }
                     val bri = ((out[i].brillo * out[i].area + out[j].brillo * out[j].area) / (out[i].area + out[j].area)).toInt()
                     out[i] = Zona(u, u.width() * u.height(), bri); out.removeAt(j); merged = true; break@loop
@@ -64,8 +68,15 @@ object Tablero {
             }
         }
         out.removeAll { it.area < 0.002f || it.r.width() * w < it.r.height() * h }  // muy chica, o más alta que ancha (no es una pantalla)
-        // Más probable: la más cercana al centro del cuadro (la del tablero, por el volante)
-        return out.sortedBy { val cx = it.r.centerX() - 0.5f; val cy = it.r.centerY() - 0.5f; cx * cx + cy * cy }
+        // Más probable: grande y cerca del centro (el tablero, por el hueco del volante; la multimedia queda al costado),
+        // y mejor aún si coincide con donde ya se leyó antes
+        fun score(z: Zona): Double {
+            val cx = z.r.centerX() - 0.5f; val cy = z.r.centerY() - 0.5f
+            val near = Math.exp(-(cx * cx + cy * cy) / 0.05)
+            val known = lastGood?.let { g -> if (RectF.intersects(g, z.r)) 3.0 else 1.0 } ?: 1.0
+            return z.area * near * known
+        }
+        return out.sortedByDescending { score(it) }
     }
 
     /** Agranda la zona un [m] de su tamaño por lado (para no cortar bordes), sin salirse del cuadro. */

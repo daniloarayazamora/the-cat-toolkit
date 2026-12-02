@@ -132,6 +132,7 @@ class Prueba(
                 } else full.recycle()
             }
             crop = bmp
+            if (Vision.isDashboard(words)) Tablero.lastGood = RectF(r)
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
             Regex("""(\d{1,3})\s*%""").find(all)?.let { read += "Batería ${it.groupValues[1]} %" }
@@ -153,7 +154,8 @@ class Prueba(
         lines += "MODO PRUEBA  (toca \"Terminar prueba\" para salir)"
         lines += if (fixes.isEmpty()) "✔ Todo bien: no hay nada que corregir." else fixes.joinToString("\n") { "⚠ $it" }
         lines += if (read.isEmpty()) "Leo: (nada todavía)" else "Leo: " + read.joinToString("  ·  ")
-        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición EV ${cam.ev}   ·   foto ${n + 1}"
+        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición EV ${cam.ev}   ·   " +
+            (if (cam.frozen) "foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " %.2f m", 1 / it) } ?: "") else "autofoco") + "   ·   foto ${n + 1}"
         text = lines.joinToString("\n")
     }
 

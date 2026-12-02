@@ -125,6 +125,7 @@ class Recorder(
         val (words, flipped) = Vision.readEitherWay(bmp); bmp.recycle()
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
+        if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
         if (ok) log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: ${words.joinToString(" ").take(80)}")
     }
 

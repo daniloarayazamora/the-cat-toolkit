@@ -46,6 +46,7 @@ class Barrido(private val ctx: Context, private val cam: Cam, private val log: (
             java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())).apply { mkdirs() }
         log("barrido: empezando, fotos en ${dir.name}")
         text = "PRUEBA DE CÁMARA: buscando el tablero…  (no muevas el teléfono)"
+        cam.releaseFocus()   // la prueba compara los modos de foco desde cero
         val first = cam.shootSync(Cam.Ajuste("auto")) ?: return "La cámara no responde."
         File(dir, "00_completa.jpg").writeBytes(first.jpg)
         val z = Tablero.find(first.jpg).firstOrNull()

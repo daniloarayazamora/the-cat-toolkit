@@ -68,8 +68,11 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         val d = dev ?: return; val s = session ?: return; val ps = previewSurface ?: return
         val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(ps)
-            set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             applyMetering()
+            if (frozen) {
+                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                frozenD?.let { set(CaptureRequest.LENS_FOCUS_DISTANCE, it) }
+            } else set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
         }
         s.setRepeatingRequest(b.build(), null, h)
     }
@@ -147,7 +150,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         }, h)
     }
 
-    fun close() { session?.close(); dev?.close(); session = null; dev = null }
+    fun close() { session?.close(); dev?.close(); session = null; dev = null; frozen = false; frozenD = null }
 
     /**
      * Ajuste de una foto: [focusM] foco fijo en metros (nulo = autofoco), [afLock] enfocar sobre la zona y esperar
@@ -168,6 +171,28 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     /** Lo que la cámara hizo de verdad (puede no obedecer los ajustes manuales). */
     class Shot(val jpg: ByteArray, val expNs: Long?, val iso: Int?, val focusD: Float?, val afState: Int?)
 
+    @Volatile private var lockedD: Float? = null
+    /**
+     * Foco congelado: tras enfocar una vez sobre el tablero, el autofoco se apaga y el lente queda quieto (en el J6 el
+     * foco manual no funciona, pero con el autofoco apagado el lente se queda donde estaba; en teléfonos con foco manual
+     * además se fija en [frozenD] dioptrías). Se suelta al cerrar la cámara.
+     */
+    @Volatile var frozen = false; private set
+    @Volatile var frozenD: Float? = null; private set
+
+    /** Enfoca sobre la zona y congela el lente ahí. Devuelve la distancia en metros (si la cámara la informa). */
+    @Synchronized fun freezeFocus(): String {
+        val d = dev ?: return "cámara cerrada"; val s = session ?: return "cámara sin sesión"
+        val st = runCatching { lockFocus(d, s) }.getOrNull()
+        val ok = st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
+        frozenD = lockedD?.takeIf { it > 0f }; frozen = true
+        runCatching { restartPreview() }
+        val m = frozenD?.let { String.format(java.util.Locale.US, "%.2f m", 1 / it) } ?: "?"
+        return "foco congelado en $m" + if (ok) "" else " (no confirmó el enfoque)"
+    }
+
+    fun releaseFocus() { if (!frozen) return; frozen = false; frozenD = null; runCatching { restartPreview() } }
+
     /** Ajuste por omisión de las fotos (lo elige el barrido de la cámara). Nulo = automático. */
     @Volatile var profile: Ajuste? = null
 
@@ -175,11 +200,14 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     private fun lockFocus(d: CameraDevice, s: CameraCaptureSession): Int? {
         val ps = previewSurface ?: return null
         val done = java.util.concurrent.ArrayBlockingQueue<Int>(1)
+        lockedD = null
         val cb = object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, res: android.hardware.camera2.TotalCaptureResult) {
                 val st = res.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE) ?: return
                 if (st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
-                    st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) done.offer(st)
+                    st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) {
+                    lockedD = res.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE); done.offer(st)
+                }
             }
         }
         fun req(trigger: Int?) = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
@@ -223,6 +251,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
                     set(CaptureRequest.LENS_FOCUS_DISTANCE, (1 / a.focusM).toFloat().coerceIn(0f, min))
                 }
                 a?.afLock == true -> set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                frozen -> { set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF); frozenD?.let { set(CaptureRequest.LENS_FOCUS_DISTANCE, it) } }
                 else -> set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             }
         }

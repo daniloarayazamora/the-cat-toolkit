@@ -271,6 +271,24 @@ class MainActivity : Activity() {
         return bo.toByteArray()
     }
 
+    @Volatile private var focusBusy = false
+    /**
+     * Foco congelado automático: apenas lee el tablero, enfoca ahí y deja el lente quieto (el volante ya no lo
+     * distrae); si pasan 3 min viendo el tablero sin poder leerlo, suelta el foco para que vuelva a buscarlo.
+     */
+    private fun keepFocus() {
+        if (focusBusy || (paused && !prueba.active) || barrido.active || !prefs.getBoolean("foco_auto", true)) return
+        val now = System.currentTimeMillis()
+        val freeze = !cam.frozen && cam.zone != null && now - Vision.leeAt < 15_000
+        val release = cam.frozen && now - Vision.leeAt > 180_000 && now - Vision.tableroAt < 30_000
+        if (!freeze && !release) return
+        focusBusy = true
+        Thread {
+            try { if (freeze) log(cam.freezeFocus()) else { cam.releaseFocus(); log("foco suelto: no leo hace 3 min, vuelve a enfocar solo") } }
+            finally { focusBusy = false }
+        }.start()
+    }
+
     /** Prueba amplia de la cámara (foco y exposición); el mejor ajuste queda para todas las fotos. */
     private fun startSweep() {
         if (barrido.active) return
@@ -311,6 +329,12 @@ class MainActivity : Activity() {
                 "auto" -> { cam.profile = null; getSharedPreferences("camara", 0).edit().remove("perfil").apply(); "Cámara en automático." }
                 else -> { runOnUiThread { startSweep() }; "Prueba de cámara empezada (unos 3 min, con el auto encendido y sin mover el teléfono). Pregunta \"¿qué ves?\" para el resultado." }
             }
+            "foco" -> when (a.getOrNull(1)) {
+                "soltar", "auto" -> { prefs.edit().putBoolean("foco_auto", a[1] == "auto").apply(); cam.releaseFocus()
+                    if (a[1] == "auto") "Foco automático: se congela al leer el tablero." else "Foco suelto y sin congelar (autofoco normal)." }
+                "congelar" -> cam.freezeFocus()
+                else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
+            }
             "ves" -> if (barrido.active || barrido.finishedAt > 0 && System.currentTimeMillis() - barrido.finishedAt < 600_000) barrido.text
                      else if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
                      else "Sin modo prueba. " + (if (rec.active) "Grabando (${rec.frames} fotos). " else "Sin grabar (auto quieto). ") +
@@ -336,7 +360,7 @@ class MainActivity : Activity() {
             if (tick % 60 == 0 && !paused && prefs.getLong("pausa_hasta", 0) > 0) resume()   // pasaron las 12 h
             checkBattery()
             if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
-            if (System.currentTimeMillis() / 1000 % 5 == 0L) Vision.check()   // el "veo bien" se vence solo   // Bluetooth siempre prendido
+            if (System.currentTimeMillis() / 1000 % 5 == 0L) { Vision.check(); keepFocus() }   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
         }
@@ -500,7 +524,7 @@ class MainActivity : Activity() {
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
-            "verboso", "ves", "pausa", "reanudar", "barrido" -> log(remote(line) ?: "")
+            "verboso", "ves", "pausa", "reanudar", "barrido", "foco" -> log(remote(line) ?: "")
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
