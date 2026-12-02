@@ -6,6 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.sin
@@ -15,7 +16,11 @@ import kotlin.math.sqrt
  * Reconoce la alarma del auto por el micrófono.
  * Calibración: mientras suena la alarma se guarda su "huella" (cómo reparte la energía entre frecuencias, de 300 a
  * 6000 Hz en 40 bandas). Vigilancia: cada cuadro de 64 ms se compara con la huella; si en una ventana de 4 s más de
- * la mitad de los cuadros son fuertes y se parecen, es la alarma. El ruido de fondo se sigue solo.
+ * un tercio de los cuadros son fuertes, se parecen y tienen el tono de la bocina, es la alarma (la bocina suena a
+ * pulsos). El ruido de fondo se sigue solo.
+ * El parecido solo no basta: un retumbo grave (motor, viento, un golpe al teléfono) reparte la energía parecido. Por eso
+ * además se exige el tono de la bocina: un pico angosto en su frecuencia (~490 Hz en el JAC), 8 veces sobre lo que hay
+ * alrededor; el ruido no tiene picos (~2) y la bocina sí (>100).
  */
 class AlarmDetector(
     private val ctx: Context,
@@ -26,6 +31,7 @@ class AlarmDetector(
     @Volatile private var running = false
     @Volatile private var paused = false
     @Volatile private var calibrating: MutableList<FloatArray>? = null
+    private val calPeaks = mutableListOf<Double>()
     @Volatile var level = 0.0; private set          // dB del último cuadro
     @Volatile var floor = 40.0; private set         // ruido de fondo (dB)
     @Volatile var similarity = 0.0; private set
@@ -35,6 +41,26 @@ class AlarmDetector(
     val listening get() = running && !paused
 
     private fun template(): FloatArray? = prefs.getString("huella", null)?.split(",")?.map { it.toFloat() }?.toFloatArray()
+
+    /** Tono de la bocina (Hz): el medido al calibrar o, con una calibración antigua, la banda más fuerte bajo 1000 Hz. */
+    private fun tone(): Double? = prefs.getFloat("tono", 0f).toDouble().takeIf { it > 0 } ?: template()?.let { t ->
+        val lo = ln(300.0); val hi = ln(6000.0)
+        val b = (0 until BANDS).filter { exp(lo + (hi - lo) * (it + 0.5) / BANDS) < 1000 }.maxBy { t[it] }
+        exp(lo + (hi - lo) * (b + 0.5) / BANDS)
+    }
+
+    /** Espectro del último cuadro (magnitudes, 16 kHz / 1024: 15,6 Hz por casilla). */
+    private var mag = DoubleArray(512)
+    @Volatile var prominence = 0.0; private set
+
+    /** Qué tanto sobresale el pico más alto cerca de [f0] (±10 %) respecto de lo que lo rodea. */
+    private fun peak(f0: Double, rate: Int = 16_000, n: Int = 1024): Pair<Double, Double> {
+        val k0 = (f0 * 0.9 * n / rate).toInt(); val k1 = (f0 * 1.1 * n / rate).toInt() + 1
+        val k = (k0..k1).maxBy { mag[it] }
+        val around = ((k - 14)..(k - 4)).plus((k + 4)..(k + 14)).filter { it in 1 until n / 2 }.map { mag[it] }.sorted()
+        val med = around.getOrElse(around.size / 2) { 1e-9 }.coerceAtLeast(1e-9)
+        return mag[k] / med to k.toDouble() * rate / n
+    }
 
     fun start() {
         if (running) return
@@ -49,6 +75,7 @@ class AlarmDetector(
     /** Graba la huella durante [ms] (la alarma tiene que estar sonando). Bloqueante; devuelve el resultado en texto. */
     fun calibrate(ms: Long = 10_000): String {
         val frames = mutableListOf<FloatArray>()
+        synchronized(calPeaks) { calPeaks.clear() }
         calibrating = frames
         Thread.sleep(ms)
         calibrating = null
@@ -57,9 +84,13 @@ class AlarmDetector(
         val avg = FloatArray(BANDS)
         for (f in loud) for (i in 0 until BANDS) avg[i] += f[i]
         normalize(avg)
-        prefs.edit().putString("huella", avg.joinToString(",")).putFloat("nivel", loud.map { it[BANDS] }.average().toFloat()).apply()
-        log("alarma: huella guardada con ${loud.size} cuadros")
-        return "Listo, alarma aprendida (${loud.size} cuadros fuertes)."
+        // Tono: la frecuencia del pico más marcado (entre 250 y 2000 Hz) de los cuadros fuertes, el valor del medio
+        val peaks = synchronized(calPeaks) { calPeaks.sorted() }
+        val f0 = peaks.getOrNull(peaks.size / 2)
+        prefs.edit().putString("huella", avg.joinToString(",")).putFloat("nivel", loud.map { it[BANDS] }.average().toFloat())
+            .putFloat("tono", (f0 ?: 0.0).toFloat()).apply()
+        log("alarma: huella guardada con ${loud.size} cuadros, tono ${f0?.toInt() ?: "?"} Hz (${peaks.size} cuadros con tono)")
+        return "Listo, alarma aprendida (${loud.size} cuadros fuertes" + (f0?.let { ", tono de ${it.toInt()} hertz" } ?: ", sin tono claro") + ")."
     }
 
     @SuppressLint("MissingPermission")
@@ -81,16 +112,28 @@ class AlarmDetector(
                 if (got < n) continue
                 val f = features(buf, rate)
                 level = f[BANDS].toDouble()
-                calibrating?.add(f)
+                calibrating?.let { c ->
+                    c.add(f)
+                    if (f[BANDS] > floor + 15) {
+                        // pico más marcado entre 250 y 2000 Hz, si de verdad es un tono
+                        val k = (16..128).maxBy { mag[it] }
+                        val (pr, hz) = peak(k * rate.toDouble() / n)
+                        if (pr > 8) synchronized(calPeaks) { calPeaks.add(hz) }
+                    }
+                }
                 // Ruido de fondo: sube lento, baja rápido (así un ruido fuerte no lo arrastra)
                 floor += if (level < floor) (level - floor) * 0.05 else (level - floor) * 0.002
-                val t = template()
-                val match = if (t != null && level > floor + 12) cosine(t, f).also { similarity = it } > 0.8 else false
+                val t = template(); val f0 = tone()
+                val match = if (t != null && f0 != null && level > floor + 12) {
+                    similarity = cosine(t, f)
+                    prominence = peak(f0).first
+                    similarity > 0.75 && prominence > 8
+                } else false
                 window.addLast(match); while (window.size > 62) window.removeFirst()
                 val now = System.currentTimeMillis()
-                if (window.size == 62 && window.count { it } > 31 && now - lastAlarm > 180_000) {
+                if (window.size == 62 && window.count { it } >= 20 && now - lastAlarm > 180_000) {
                     lastAlarm = now; window.clear()
-                    log("alarma: ¡detectada! (nivel ${level.toInt()} dB, fondo ${floor.toInt()} dB)")
+                    log("alarma: ¡detectada! (nivel ${level.toInt()} dB, fondo ${floor.toInt()} dB, parecido ${"%.2f".format(similarity)}, tono ${prominence.toInt()}× en ${f0?.toInt()} Hz)")
                     onAlarm()
                 }
             } catch (e: Exception) {
@@ -107,6 +150,7 @@ class AlarmDetector(
         var sum = 0.0
         for (i in 0 until n) { val v = s[i] / 32768.0; sum += v * v; re[i] = v * (0.5 - 0.5 * cos(2 * Math.PI * i / (n - 1))) }
         fft(re, im)
+        for (k in 0 until n / 2) mag[k] = sqrt(re[k] * re[k] + im[k] * im[k])
         val out = FloatArray(BANDS + 1)
         val lo = ln(300.0); val hi = ln(6000.0)
         for (k in 1 until n / 2) {
