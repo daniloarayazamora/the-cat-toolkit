@@ -64,6 +64,7 @@ class VigilanciaActivity : Activity() {
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
         btn("⏹ Terminar prueba / verboso") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
+        btn("🔬 Probar cámara: foco y exposición (3 min, auto detenido y encendido)") { camCommand("barrido", "cambarrido") }
         btn("⏸ Pausa (en la casa: no graba ni habla, 12 h)") { camCommand("pausa", "campausa") }
         btn("▶ Reanudar") { camCommand("reanudar", "camreanudar") }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })

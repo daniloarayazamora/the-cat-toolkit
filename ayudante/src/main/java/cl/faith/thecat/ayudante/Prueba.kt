@@ -162,8 +162,9 @@ class Prueba(
         r.textBlocks.flatMap { bl -> bl.lines.map { it.text } }
     }.getOrDefault(emptyList())
 
+    companion object {
     /** Fracción de píxeles quemados, brillo medio y nitidez (variación del laplaciano) de una versión chica. */
-    private fun stats(b: Bitmap): Triple<Double, Double, Double> {
+    fun stats(b: Bitmap): Triple<Double, Double, Double> {
         val s = Bitmap.createScaledBitmap(b, minOf(400, b.width), (minOf(400, b.width) * b.height / b.width).coerceAtLeast(1), true)
         val w = s.width; val h = s.height
         val px = IntArray(w * h); s.getPixels(px, 0, w, 0, 0, w, h)
@@ -179,4 +180,5 @@ class Prueba(
         val sharp = if (k == 0) 0.0 else sqrt(sq / k - (sum / k) * (sum / k))
         return Triple(sat, mean, sharp)
     }
+}
 }

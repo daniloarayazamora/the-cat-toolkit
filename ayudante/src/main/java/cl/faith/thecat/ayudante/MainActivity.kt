@@ -38,13 +38,11 @@ class MainActivity : Activity() {
     private lateinit var rec: Recorder
     private lateinit var guard: Guard
     private lateinit var prueba: Prueba
+    private lateinit var barrido: Barrido
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
-        val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
-        cam.onPhoto = { got.offer(it) }
-        runOnUiThread { cam.shoot(null, null, null, 1f) }
-        return got.poll(12, java.util.concurrent.TimeUnit.SECONDS)
+        return cam.shootSync()?.jpg   // con el ajuste que eligió la prueba de cámara (o automático)
     }
     private var act: Actions? = null   // sobre el BLE o el clásico, según cuál se activó
     private fun inp() = act ?: Actions(ble).also { act = it }
@@ -63,6 +61,7 @@ class MainActivity : Activity() {
     private lateinit var calib: android.widget.Button
     private lateinit var zoneView: ZoneView
     private lateinit var testBtn: android.widget.Button
+    private lateinit var sweepBtn: android.widget.Button
     private lateinit var controls: android.widget.LinearLayout
     private lateinit var pauseBtn: android.widget.Button
     private val prefs by lazy { getSharedPreferences("pantalla", MODE_PRIVATE) }
@@ -140,9 +139,13 @@ class MainActivity : Activity() {
             isAllCaps = false
             setOnClickListener { if (paused) resume() else pause() }
         }
+        sweepBtn = android.widget.Button(this).apply {
+            text = "Probar cámara"; isAllCaps = false
+            setOnClickListener { if (barrido.active) barrido.stop() else startSweep() }
+        }
         controls = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.HORIZONTAL
-            addView(pauseBtn); addView(testBtn); addView(verboseBtn)
+            addView(pauseBtn); addView(testBtn); addView(verboseBtn); addView(sweepBtn)
         }
         // Doble toque en la pantalla negra: la cámara con los controles; doble toque en la cámara: de vuelta a negro
         val toCamera = android.view.GestureDetector(this, object : android.view.GestureDetector.SimpleOnGestureListener() {
@@ -236,6 +239,20 @@ class MainActivity : Activity() {
         shownUntil = System.currentTimeMillis() + 60_000
     }
 
+    /** Prueba amplia de la cámara (foco y exposición); el mejor ajuste queda para todas las fotos. */
+    private fun startSweep() {
+        if (barrido.active) return
+        if (prueba.active) stopTest()
+        show()
+        cropView.visibility = android.view.View.VISIBLE
+        sweepBtn.text = "Detener prueba de cámara"
+        say("Prueba de cámara: unos tres minutos. No muevas el teléfono.")
+        barrido.start { r -> runOnUiThread {
+            sweepBtn.text = "Probar cámara"
+            say(if (r.contains("✔")) "Prueba de cámara terminada. Leo el tablero." else "Prueba de cámara terminada. No logré leer el tablero.")
+        } }
+    }
+
     private fun say(t: String) = tts?.speak(t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "v")
 
     /** Modo verboso: el modo prueba más la voz diciendo lo que ve cada ~10 s, por [minutes] minutos. */
@@ -257,7 +274,13 @@ class MainActivity : Activity() {
                          else { val m = (n ?: 5).coerceIn(1, 30); runOnUiThread { startVerbose(m) }; "Modo verboso por $m min: el teléfono del auto dice lo que ve." }
             "prueba" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo prueba terminado." }
                         else { val m = (n ?: 10).coerceIn(1, 30); runOnUiThread { if (!prueba.active) startTest(m) }; "Modo prueba por $m min (pantalla encendida)." }
-            "ves" -> if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
+            "barrido" -> when (a.getOrNull(1)) {
+                "off" -> { barrido.stop(); "Prueba de cámara detenida." }
+                "auto" -> { cam.profile = null; getSharedPreferences("camara", 0).edit().remove("perfil").apply(); "Cámara en automático." }
+                else -> { runOnUiThread { startSweep() }; "Prueba de cámara empezada (unos 3 min, con el auto encendido y sin mover el teléfono). Pregunta \"¿qué ves?\" para el resultado." }
+            }
+            "ves" -> if (barrido.active || barrido.finishedAt > 0 && System.currentTimeMillis() - barrido.finishedAt < 600_000) barrido.text
+                     else if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
                      else "Sin modo prueba. " + (if (rec.active) "Grabando (${rec.frames} fotos). " else "Sin grabar (auto quieto). ") +
                          when (rec.seen) { true -> "Tablero encontrado."; false -> "Tablero NO encontrado."; null -> "" } + " " + guard.status()
             else -> null
@@ -267,6 +290,7 @@ class MainActivity : Activity() {
     private var tick = 0
     private val ticker = object : Runnable {
         override fun run() {
+            if (barrido.active || System.currentTimeMillis() - barrido.finishedAt < 120_000) shownUntil = maxOf(shownUntil, System.currentTimeMillis() + 60_000)
             if (prueba.active) {
                 if (System.currentTimeMillis() > testUntil) stopTest() else shownUntil = System.currentTimeMillis() + 60_000
             }
@@ -310,6 +334,12 @@ class MainActivity : Activity() {
 
     private fun refresh() {
         zoneView.zone = cam.zone; zoneView.invalidate()
+        if (barrido.active || (barrido.finishedAt > 0 && System.currentTimeMillis() - barrido.finishedAt < 600_000 && !prueba.active)) {
+            info.text = barrido.text + if (barrido.active) "" else "\n(doble toque para volver a negro)"
+            cropView.visibility = android.view.View.VISIBLE
+            cropView.setImageBitmap(barrido.crop)
+            return
+        }
         if (prueba.active) {
             info.text = prueba.text
             cropView.setImageBitmap(prueba.crop)
@@ -372,6 +402,8 @@ class MainActivity : Activity() {
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
         guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
         prueba = Prueba(this, cam, ::log) { takePhoto() }
+        barrido = Barrido(this, cam, ::log)
+        cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))
         rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
@@ -434,7 +466,7 @@ class MainActivity : Activity() {
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
-            "verboso", "ves", "pausa", "reanudar" -> log(remote(line) ?: "")
+            "verboso", "ves", "pausa", "reanudar", "barrido" -> log(remote(line) ?: "")
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)

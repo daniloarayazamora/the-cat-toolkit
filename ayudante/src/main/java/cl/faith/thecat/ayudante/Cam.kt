@@ -150,6 +150,96 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     fun close() { session?.close(); dev?.close(); session = null; dev = null }
 
     /**
+     * Ajuste de una foto: [focusM] foco fijo en metros (nulo = autofoco), [afLock] enfocar sobre la zona y esperar
+     * que se fije antes de disparar, [ev] compensación (nula = la actual), [expMs]+[iso] exposición manual.
+     */
+    data class Ajuste(val label: String, val focusM: Double? = null, val afLock: Boolean = false, val ev: Int? = null,
+                      val expMs: Double? = null, val iso: Int? = null) {
+        fun toJson(): String = org.json.JSONObject().put("label", label).put("focusM", focusM ?: org.json.JSONObject.NULL)
+            .put("afLock", afLock).put("ev", ev ?: org.json.JSONObject.NULL).put("expMs", expMs ?: org.json.JSONObject.NULL)
+            .put("iso", iso ?: org.json.JSONObject.NULL).toString()
+        companion object {
+            fun fromJson(t: String?): Ajuste? = t?.let { runCatching { val j = org.json.JSONObject(it)
+                Ajuste(j.getString("label"), j.optDouble("focusM").takeIf { d -> !d.isNaN() }, j.optBoolean("afLock"),
+                    if (j.isNull("ev")) null else j.getInt("ev"), j.optDouble("expMs").takeIf { d -> !d.isNaN() },
+                    if (j.isNull("iso")) null else j.getInt("iso")) }.getOrNull() }
+        }
+    }
+    /** Lo que la cámara hizo de verdad (puede no obedecer los ajustes manuales). */
+    class Shot(val jpg: ByteArray, val expNs: Long?, val iso: Int?, val focusD: Float?, val afState: Int?)
+
+    /** Ajuste por omisión de las fotos (lo elige el barrido de la cámara). Nulo = automático. */
+    @Volatile var profile: Ajuste? = null
+
+    /** Enfoca sobre la zona y espera que se fije (hasta 4 s). Devuelve el estado del autofoco. */
+    private fun lockFocus(d: CameraDevice, s: CameraCaptureSession): Int? {
+        val ps = previewSurface ?: return null
+        val done = java.util.concurrent.ArrayBlockingQueue<Int>(1)
+        val cb = object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, res: android.hardware.camera2.TotalCaptureResult) {
+                val st = res.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE) ?: return
+                if (st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED ||
+                    st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_NOT_FOCUSED_LOCKED) done.offer(st)
+            }
+        }
+        fun req(trigger: Int?) = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+            addTarget(ps); set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO); applyMetering()
+            trigger?.let { set(CaptureRequest.CONTROL_AF_TRIGGER, it) }
+        }.build()
+        s.setRepeatingRequest(req(null), cb, h)
+        s.capture(req(CaptureRequest.CONTROL_AF_TRIGGER_CANCEL), null, h)
+        s.capture(req(CaptureRequest.CONTROL_AF_TRIGGER_START), cb, h)
+        return done.poll(4, java.util.concurrent.TimeUnit.SECONDS)
+    }
+
+    /** Foto con un [Ajuste] (o el perfil), esperando el JPEG y lo que la cámara informó. Bloqueante, de a una. */
+    @Synchronized fun shootSync(a: Ajuste? = profile): Shot? {
+        val d = dev ?: return null
+        val s = session ?: return null
+        val af = if (a?.afLock == true) runCatching { lockFocus(d, s) }.getOrNull() else null
+        val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
+        var res: android.hardware.camera2.TotalCaptureResult? = null
+        val resDone = java.util.concurrent.CountDownLatch(1)
+        onPhoto = { got.offer(it) }
+        val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+            addTarget(reader!!.surface)
+            set(CaptureRequest.JPEG_QUALITY, 92.toByte())
+            set(CaptureRequest.JPEG_ORIENTATION, 0)
+            applyMetering()
+            a?.ev?.let { v -> set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evRange?.let { v.coerceIn(it.lower, it.upper) } ?: 0) }
+            if (a?.expMs != null) {
+                val er = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
+                val sr = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
+                val ns = (a.expMs * 1e6).toLong().coerceIn(er.lower, er.upper)
+                set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
+                set(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
+                set(CaptureRequest.SENSOR_FRAME_DURATION, ns)
+                set(CaptureRequest.SENSOR_SENSITIVITY, (a.iso ?: 400).coerceIn(sr.lower, sr.upper))
+            }
+            when {
+                a?.focusM != null -> {
+                    val min = ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 10f
+                    set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF)
+                    set(CaptureRequest.LENS_FOCUS_DISTANCE, (1 / a.focusM).toFloat().coerceIn(0f, min))
+                }
+                a?.afLock == true -> set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_AUTO)
+                else -> set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+            }
+        }
+        s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, t: android.hardware.camera2.TotalCaptureResult) { res = t; resDone.countDown() }
+            override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: android.hardware.camera2.CaptureFailure) { resDone.countDown() }
+        }, h)
+        val jpg = got.poll(12, java.util.concurrent.TimeUnit.SECONDS)
+        resDone.await(2, java.util.concurrent.TimeUnit.SECONDS)
+        if (a?.afLock == true) runCatching { restartPreview() }
+        if (jpg == null) { onPhoto = null; return null }
+        val r = res
+        return Shot(jpg, r?.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME), r?.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY),
+            r?.get(android.hardware.camera2.CaptureResult.LENS_FOCUS_DISTANCE), af ?: r?.get(android.hardware.camera2.CaptureResult.CONTROL_AF_STATE))
+    }
+
+    /**
      * Foto. expMs/iso nulos = exposición automática; focusM nulo = autofoco, si no foco fijo a esa distancia en metros.
      * zoom > 1 recorta el centro (en el sensor).
      */
