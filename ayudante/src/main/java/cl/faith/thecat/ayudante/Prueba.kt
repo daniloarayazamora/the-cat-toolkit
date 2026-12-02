@@ -161,6 +161,7 @@ class Prueba(
             d.speed?.let { read += "$it km/h" }
             d.odo?.let { read += "ODO $it km" }
             d.minutes?.let { read += "llena en $it min" }
+            d.cruise?.let { read += if (it == Vision.CRUCERO_SIN_VEL) "crucero sin velocidad" else "crucero $it" }
             if (read.isEmpty() && words.isNotEmpty()) read += "Texto: " + all.take(70)
             if (words.none { it.any(Char::isDigit) }) fixes += "Todavía no alcanzo a leer números (puede ser foco, luz o tamaño)."
             File(dir, "lectura.csv").appendText("$t,${String.format(java.util.Locale.US, "%.1f", ang)},${cam.ev},${"%.3f".format(java.util.Locale.US, sat)},${sharp.toInt()},\"${all.replace("\"", "'")}\"\n")
@@ -195,7 +196,7 @@ class Prueba(
             if (q.isEmpty()) return null
             return q.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key
         }
-        return Vision.Dash(f("bat", d.bat), f("km", d.rangeKm), f("odo", d.odo), f("vel", d.speed), f("min", d.minutes), d.clock)
+        return Vision.Dash(f("bat", d.bat), f("km", d.rangeKm), f("odo", d.odo), f("vel", d.speed), f("min", d.minutes), d.clock, d.cruise)
     }
 
     companion object {

@@ -78,9 +78,14 @@ object Vision {
      * Power/Charge con su "100%" (no es la batería); a la izquierda "It will take 135 minutes to fill it up" al cargar.
      */
     data class Dash(val bat: Int? = null, val rangeKm: Int? = null, val odo: Int? = null, val speed: Int? = null,
-                    val minutes: Int? = null, val clock: String? = null) {
+                    val minutes: Int? = null, val clock: String? = null,
+                    /** Crucero: velocidad fijada (km/h), [CRUCERO_SIN_VEL] si está activado sin velocidad ("--"), null si no se ve. */
+                    val cruise: Int? = null) {
         val empty get() = bat == null && rangeKm == null && odo == null && speed == null
     }
+
+    /** Crucero activado pero aún sin velocidad (el círculo muestra "--"). */
+    const val CRUCERO_SIN_VEL = 0
 
     private fun digits(s: String) = s.replace('B', '8').replace('O', '0').replace('o', '0').replace('D', '0').replace('l', '1').replace('I', '1')
 
@@ -143,7 +148,17 @@ object Vision {
                     it.r.centerX() in (k.r.left - k.r.width())..(k.r.right + k.r.width()) }
                 .minByOrNull { k.r.top - it.r.bottom }?.t?.toIntOrNull()
         }
-        return Dash(bat, range, odo, speed, minutes, clock)
+        // Crucero: el circulito arriba a la izquierda del anillo Power/Charge: "--" al activarlo, luego la velocidad fijada
+        val power = ws.firstOrNull { Regex("""^P[o0]?[wvn]+[e3]r$""", RegexOption.IGNORE_CASE).matches(it.t) }
+        val cruise = power?.let { p ->
+            val pw = p.r.width().coerceAtLeast(1); val ph = p.r.height().coerceAtLeast(1)
+            ws.filter { w -> w !== p && w.r.centerX() in (p.r.left - 2 * pw)..(p.r.right) &&
+                    w.r.centerY() in (p.r.top - 7 * ph)..(p.r.top) && w.r.height() < 2 * ph &&
+                    (Regex("""^\d{2,3}$""").matches(w.t) || Regex("""^[-—–_=~]{1,3}$""").matches(w.t)) }
+                .minByOrNull { p.r.top - it.r.centerY() }
+                ?.let { w -> w.t.toIntOrNull()?.takeIf { it in 20..140 } ?: if (w.t.first().isDigit()) null else CRUCERO_SIN_VEL }
+        }
+        return Dash(bat, range, odo, speed, minutes, clock, cruise)
     }
 
     /** ¿Es texto del tablero? (no de la multimedia ni de otro teléfono) */
