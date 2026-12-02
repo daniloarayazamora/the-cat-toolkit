@@ -81,6 +81,12 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
      * La vista previa llega girada según la orientación natural (vertical) del teléfono; con la pantalla apaisada
      * hay que girarla para que coincida con las fotos (y con el recuadro de la zona), sin deformarla.
      */
+    /** Giro extra de la vista previa (algunos Android, como el del G100, ya la giran solos). Solo la vista, no las fotos. */
+    @Volatile var previewTurn = 0f
+
+    // Si la app partió con el teléfono vertical o bloqueado, la vista cambia de tamaño al quedar horizontal: recalcular
+    init { view.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, orr, ob -> if (r - l != orr - ol || b - t != ob - ot) fitPreview() } }
+
     fun fitPreview() {
         val w = view.width.toFloat(); val hh = view.height.toFloat()
         if (w <= 0 || hh <= 0) return
@@ -93,7 +99,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
             m.setRectToRect(viewR, bufR, android.graphics.Matrix.ScaleToFit.FILL)
             val sc = minOf(hh / 1080f, w / 1440f)
             m.postScale(sc, sc, viewR.centerX(), viewR.centerY())
-            m.postRotate(90f * (rot - 2), viewR.centerX(), viewR.centerY())
+            m.postRotate(90f * (rot - 2) + previewTurn, viewR.centerX(), viewR.centerY())
         } else if (rot == android.view.Surface.ROTATION_180) m.postRotate(180f, w / 2, hh / 2)
         view.setTransform(m)
     }

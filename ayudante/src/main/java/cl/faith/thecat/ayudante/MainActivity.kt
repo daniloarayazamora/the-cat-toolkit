@@ -452,6 +452,7 @@ class MainActivity : Activity() {
         buildScreen(tv)
         tts = android.speech.tts.TextToSpeech(this) { st -> if (st == 0) tts?.language = java.util.Locale("es", "CL") }
         cam = Cam(this, tv, ::log)
+        cam.previewTurn = prefs.getFloat("vista_giro", 0f)
         hid = Hid(this, ::log)
         ble = BleHid(this, ::log)
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
@@ -525,6 +526,8 @@ class MainActivity : Activity() {
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
             "verboso", "ves", "pausa", "reanudar", "barrido", "foco" -> log(remote(line) ?: "")
+            "vista" -> { cam.previewTurn = a.getOrNull(1)?.toFloatOrNull() ?: 0f
+                prefs.edit().putFloat("vista_giro", cam.previewTurn).apply(); runOnUiThread { cam.fitPreview() } }
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
             "visible" -> startActivity(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE)
