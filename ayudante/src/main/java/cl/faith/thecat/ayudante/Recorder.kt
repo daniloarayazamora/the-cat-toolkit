@@ -92,7 +92,7 @@ class Recorder(
                     lastPhotoAt = t0
                     if (frames % 30 == 0) {
                         val z = Tablero.find(jpg).firstOrNull()
-                        seen = z != null
+                        seen = z != null; sure = z?.seguro == true
                         if (z != null) { misses = 0; problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
                         else if (Tablero.lastMean < 60) {
                             // De noche la pantalla debería verse sí o sí: mal apuntado o tapado. Pero solo se avisa si
@@ -122,12 +122,16 @@ class Recorder(
             dec.decodeRegion(r, BitmapFactory.Options().apply { inSampleSize = if (r.width() > 2400) 2 else 1 }).also { dec.recycle() }
         } else BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
         bmp ?: return
-        val (words, flipped) = Vision.readEitherWay(bmp); bmp.recycle()
+        Exposicion.update(cam, bmp, sure && z != null)?.let { log("grabador: $it") }
+        val (o, flipped) = Vision.ocrEitherWay(bmp); bmp.recycle()
+        val words = o.lines
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
         if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
-        if (ok) log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: ${words.joinToString(" ").take(80)}")
+        if (ok) log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: ${Vision.parse(o.words)}")
     }
+
+    @Volatile private var sure = false
 
     private fun moved(r: android.graphics.RectF): Boolean {
         val z = cam.zone ?: return true

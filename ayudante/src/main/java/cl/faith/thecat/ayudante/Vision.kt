@@ -78,8 +78,21 @@ object Vision {
 
     private fun digits(s: String) = s.replace('B', '8').replace('O', '0').replace('o', '0').replace('D', '0').replace('l', '1').replace('I', '1')
 
-    fun parse(ws: List<Word>): Dash {
-        if (ws.isEmpty()) return Dash()
+    /** La última imagen interpretada estaba de cabeza (ML Kit lee igual el texto invertido, pero las posiciones se dan vuelta). */
+    @Volatile var lastFlipped = false; private set
+
+    fun parse(words: List<Word>): Dash {
+        if (words.isEmpty()) return Dash()
+        // ¿De cabeza? En el tablero el ODO y el % de batería van ABAJO de "km/h"; si aparecen arriba, se dan vuelta las posiciones.
+        val kmhW = words.firstOrNull { Regex("""k[mr]n?\s*/?\s*h""", RegexOption.IGNORE_CASE).matches(it.t) }
+        val lowW = words.firstOrNull { Regex("""^[O0][D0][O0]""", RegexOption.IGNORE_CASE).containsMatchIn(it.t) }
+            ?: words.firstOrNull { it.t.contains('%') && !it.t.startsWith("100") }
+        val flipped = kmhW != null && lowW != null && lowW.r.centerY() < kmhW.r.top
+        lastFlipped = flipped
+        val ws = if (!flipped) words else {
+            val mx = words.maxOf { it.r.right }; val my = words.maxOf { it.r.bottom }
+            words.map { Word(it.t, android.graphics.Rect(mx - it.r.right, my - it.r.bottom, mx - it.r.left, my - it.r.top)) }
+        }
         val all = ws.joinToString(" ") { it.t }
         val minutes = Regex("""(\d{1,3})\s*m[il1]n""", RegexOption.IGNORE_CASE).find(all)?.groupValues?.get(1)?.toIntOrNull()
         // Filas: palabras con el centro a la misma altura (tolerancia: 0,6 de la altura de letra típica)
@@ -99,11 +112,20 @@ object Vision {
         if (bottom != null) {
             // La fila puede verse inclinada (perspectiva): se toma todo lo que está a su altura o más abajo, menos el anillo
             val top = bottom.minOf { it.r.centerY() } - 0.8 * h
-            var t = text(ws.filter { it.r.centerY() >= top && !ringRx.containsMatchIn(it.t) })
-            odoRx.find(t)?.let { m -> odo = digits(m.groupValues[1]).filter(Char::isDigit).toIntOrNull(); t = t.removeRange(m.range) }
-            Regex("""(\d{1,2})[:.](\d{2})""").find(t)?.let { m -> clock = "${m.groupValues[1]}:${m.groupValues[2]}"; t = t.removeRange(m.range) }
-            bat = Regex("""(\d{1,3})\s*%""").find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 0..100 }
-            range = Regex("""(\d{1,3})\s*km""", RegexOption.IGNORE_CASE).findAll(t).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+            val row = ws.filter { it.r.centerY() >= top && !ringRx.containsMatchIn(it.t) }.sortedBy { it.r.left }
+            // Orden fijo de izquierda a derecha: ODO · hora · batería % · autonomía. El ODO es lo que está antes de la hora
+            // y la autonomía lo que está después del %; así un ODO cortado ("ODO594km") no pasa por autonomía.
+            val iClock = row.indexOfFirst { Regex("""^\d{1,2}[:.]\d{2}$""").matches(it.t) }
+            val iPct = row.indexOfFirst { it.t.contains('%') }
+            if (iClock >= 0) clock = row[iClock].t.replace('.', ':')
+            val leftPart = text(if (iClock >= 0) row.take(iClock) else row.takeWhile { !it.t.contains('%') })
+            odoRx.find(leftPart)?.let { m -> odo = digits(m.groupValues[1]).filter(Char::isDigit).toIntOrNull()?.takeIf { it >= 10000 } }
+            if (iPct >= 0) bat = Regex("""(\d{1,3})\s*%""").find(row[iPct].t)?.groupValues?.get(1)?.toIntOrNull()
+                ?: Regex("""(\d{1,3})\s*$""").find(row.getOrNull(iPct - 1)?.t ?: "")?.groupValues?.get(1)?.toIntOrNull()
+            bat = bat?.takeIf { it in 0..100 }
+            val rightPart = text(when { iPct >= 0 -> row.drop(iPct + 1); iClock >= 0 -> row.drop(iClock + 1); else -> emptyList() })
+            range = Regex("""(\d{1,3})\s*k""", RegexOption.IGNORE_CASE).findAll(rightPart).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
+                ?.takeIf { it in 0..450 }
         }
         // Velocidad: el número justo encima de "km/h"
         val kmh = ws.firstOrNull { Regex("""k[mr]n?\s*/?\s*h""", RegexOption.IGNORE_CASE).matches(it.t) }

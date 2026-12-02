@@ -82,6 +82,7 @@ class Prueba(
         val zones = Tablero.find(jpg)
         val z = zones.firstOrNull()
         if (z == null) {
+            Exposicion.update(cam, android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888), false)?.let { log("prueba: $it") }
             crop = null
             Vision.saw(false, false)
             fixes += if (Tablero.lastMean < 60) "No veo ninguna pantalla encendida: enciende el auto (o apunta al volante)."
@@ -110,17 +111,15 @@ class Prueba(
             File(dir, "tablero_$t.jpg").outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             // Luz y nitidez del recorte
             val (sat, mean, sharp) = stats(bmp)
-            when {
-                sat > 0.20 -> { cam.setEv(cam.ev - 1); fixes += "Sobreexpuesta (${(sat * 100).toInt()} % quemado): bajando la exposición (EV ${cam.ev})." }
-                mean < 35 && sat < 0.02 -> { cam.setEv(cam.ev + 1); fixes += "Muy oscura: subiendo la exposición (EV ${cam.ev})." }
-            }
+            Exposicion.update(cam, bmp, z.seguro)?.let { log("prueba: $it") }
             if (sharp < 25) fixes += "Imagen borrosa: si está a menos de 15 cm no alcanza a enfocar (aléjala); si no, afirma el soporte."
             // Leer el texto (si no sale nada, prueba dado vuelta por si el teléfono quedó invertido)
             var o = Vision.ocr(bmp)
+            var fromCrop = true; var flipped = false
             if (!Vision.isDashboard(o.lines)) {
                 val rot = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(180f) }, true)
                 val o2 = Vision.ocr(rot)
-                if (Vision.isDashboard(o2.lines)) { o = o2; bmp = rot; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
+                if (Vision.isDashboard(o2.lines)) { o = o2; bmp = rot; flipped = true; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
             }
             var words = o.lines
             // Si el recorte no se lee, probar la foto entera (por si eligió solo un pedazo del tablero)
@@ -128,15 +127,16 @@ class Prueba(
                 val full = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
                 val (o3, rotated) = Vision.ocrEitherWay(full)
                 if (Vision.isDashboard(o3.lines)) {
-                    o = o3; words = o3.lines; bmp = full
+                    o = o3; words = o3.lines; bmp = full; fromCrop = false; flipped = rotated
                     fixes += "Leo la foto entera, pero no reconozco bien el borde del tablero" + if (rotated) " (y está dado vuelta)." else "."
                 } else full.recycle()
             }
             crop = bmp
-            if (Vision.isDashboard(words)) Tablero.lastGood = RectF(r)
+            if (Vision.isDashboard(words)) { Tablero.upsideDown = flipped; if (fromCrop) Tablero.lastGood = RectF(r) }
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
             val d = steady(Vision.parse(o.words))
+            if (Vision.isDashboard(words) && Vision.lastFlipped) Tablero.upsideDown = !flipped   // leído de cabeza sin girar la imagen
             lastDash = d
             d.bat?.let { read += "Batería $it %" }
             d.rangeKm?.let { read += "Autonomía $it km" }
@@ -160,7 +160,7 @@ class Prueba(
         lines += "MODO PRUEBA  (toca \"Terminar prueba\" para salir)"
         lines += if (fixes.isEmpty()) "✔ Todo bien: no hay nada que corregir." else fixes.joinToString("\n") { "⚠ $it" }
         lines += if (read.isEmpty()) "Leo: (nada todavía)" else "Leo: " + read.joinToString("  ·  ")
-        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición EV ${cam.ev}   ·   " +
+        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición " + (if (Exposicion.active) String.format(java.util.Locale.US, "%.1f ms ISO %d", Exposicion.expMs, Exposicion.iso) else "auto EV ${cam.ev}") + "   ·   " +
             (if (cam.frozen) "foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " %.2f m", 1 / it) } ?: "") else "autofoco") + "   ·   foto ${n + 1}"
         text = lines.joinToString("\n")
     }
