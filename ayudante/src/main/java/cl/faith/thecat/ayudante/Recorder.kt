@@ -183,6 +183,11 @@ class Recorder(
             val d = Vision.parse(o.words)
             rememberMount()
             if ((d.speed ?: 0) >= 5) Vision.anda()
+            // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
+            if (d.bat != null && d.odo != null) {
+                if (d.bat == batCandidate) { lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo }
+                batCandidate = d.bat
+            }
             // Lo leído queda en el viaje (crucero = velocidad fijada; 0 = activado sin velocidad; vacío = no se vio)
             dir?.let { dd ->
                 val f = File(dd, "lecturas.csv")
@@ -222,9 +227,20 @@ class Recorder(
         while (root.usableSpace < MIN_FREE && old.size > 1) { val o = old.removeAt(0); o.deleteRecursively(); log("grabador: poco espacio, borro ${o.name}") }
     }
 
+    /** Última batería segura del tablero en este viaje (y cuándo); al terminar se manda al Moto como % de llegada. */
+    @Volatile private var lastBat: Int? = null
+    @Volatile private var lastBatAt = 0L
+    @Volatile private var lastOdo: Int? = null
+    @Volatile private var batCandidate: Int? = null
+    /** Al terminar la grabación con una batería leída: (%, hora de la lectura, ODO). */
+    @Volatile var onTripBattery: ((Int, Long, Int?) -> Unit)? = null
+
     @Synchronized fun stop() {
         if (!active) return
         active = false
+        val b = lastBat
+        if (b != null && lastBatAt > startedAt) runCatching { onTripBattery?.invoke(b, lastBatAt, lastOdo) }
+        lastBat = null; batCandidate = null
         runCatching { acc?.close() }; acc = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
         cam.setZone(null)

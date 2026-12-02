@@ -106,6 +106,12 @@ class Guard(
         catch (e: Exception) { log("aviso al Moto falló: ${e.message}"); return false }
     }
 
+    /** Batería leída en el tablero al final del viaje: el Moto la toma como % de llegada (sin aviso en pantalla). */
+    fun sendTripBattery(soc: Int, readAt: Long, odo: Int?) = work.execute {
+        val ok = notifyMoto("bateria", JSONObject().put("soc", soc).put("lectura_ts", readAt).apply { odo?.let { put("odo", it) } })
+        log("batería del viaje al Moto: $soc %${if (ok) "" else " (falló)"}")
+    }
+
     // ---------- Mensaje a los ladrones ----------
     private var tts: android.speech.tts.TextToSpeech? = null
     @Volatile private var ttsReady = false

@@ -51,6 +51,7 @@ object Vigilancia {
     }.getOrDefault(JSONArray())
 
     fun onMessage(c: Context, j: JSONObject) {
+        if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         // Historial (últimos 40)
         val h = history(c); h.put(j)
         val keep = JSONArray(); for (i in maxOf(0, h.length() - 40) until h.length()) keep.put(h.get(i))
@@ -59,6 +60,25 @@ object Vigilancia {
         when (j.optString("t")) {
             "alarma", "prueba" -> alarm(c, j)
             else -> info(c, j)
+        }
+    }
+
+    /**
+     * El teléfono del auto leyó la batería en el tablero al final del viaje: es el % de llegada del último viaje (manda
+     * sobre la estimación y sobre lo que se tocó en el panel, que suele ser la sugerencia). Solo si la lectura es de ese
+     * viaje (entre su inicio y 12 min después de su fin: el teléfono sigue leyendo mientras el tablero esté encendido) y no hay otro viaje en curso.
+     */
+    private fun tripBattery(c: Context, j: JSONObject) {
+        Events.init(c)
+        val soc = j.optInt("soc", -1).takeIf { it in 0..100 } ?: return
+        val at = j.optLong("lectura_ts")
+        val trip = runCatching { Store(c).latest() }.getOrNull()
+        val id = trip?.optLong("id") ?: 0L
+        val ok = !Drive.active && trip != null && at >= trip.optLong("inicio") && at <= trip.optLong("fin") + 12 * 60_000L
+        if (!ok) { Events.add("batería del tablero $soc % (teléfono del auto): no corresponde al último viaje, no se usa"); return }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Charger.setArrival(c, soc, id)
+            Events.add("llegada: $soc % leído en el tablero por el teléfono del auto" + (if (j.has("odo")) " (ODO ${j.optInt("odo")} km)" else ""))
         }
     }
 

@@ -477,6 +477,7 @@ class MainActivity : Activity() {
         if (!paused) rec.startAuto()   // graba solo cuando el auto se mueve (salvo en pausa)
         updatePauseUi()
         guard.statusSink = { jac.setStatus(it) }
+        rec.onTripBattery = { soc, at, odo -> guard.sendTripBattery(soc, at, odo) }
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }
         guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)
@@ -557,6 +558,8 @@ class MainActivity : Activity() {
                 }
             "vista" -> { cam.previewTurn = a.getOrNull(1)?.toFloatOrNull() ?: 0f
                 prefs.edit().putFloat("vista_giro", cam.previewTurn).apply(); runOnUiThread { cam.fitPreview() } }
+            // bateria <soc> [hora ms]: prueba del envío de la batería del viaje al Moto
+            "bateria" -> guard.sendTripBattery(a[1].toInt(), a.getOrNull(2)?.toLongOrNull() ?: System.currentTimeMillis(), null)
             "giro" -> { Giro.fix(this, a.getOrNull(1)?.toIntOrNull()); log("giro: ${Giro.label} (${Giro.turn}°)") }
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }
