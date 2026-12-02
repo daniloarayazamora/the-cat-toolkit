@@ -26,14 +26,18 @@ PL, PW, PT = 168.4 + 3, 74.0 + 2, 9.7 + 1.5
 HX = PL / 2                              # medio largo de la cuna (86)
 G = 22.0                                 # franja entre la bisagra y el teléfono (si no, choca con el techo al inclinarlo)
 D = G + PW + 1                           # fondo de la cuna, de la bisagra al borde de abajo (99)
-WALL, LIP = PT, 7.0                      # pared (grosor del teléfono) y pestaña sobre la pantalla
-FRAME = 6.0                              # marco alrededor de la ventana (la cámara empieza a ~8 mm del borde)
+WALL, LIP = PT, 9.0                      # pared (grosor del teléfono) y pestaña sobre la pantalla
+# Ventanas para la cámara (no hace falta una ventana grande: debilita la cuna). El módulo de cámaras del G100 está en
+# una esquina de la espalda (~8 mm de los bordes, ~45 × 22 mm con el teléfono horizontal); girando el teléfono 180°
+# pasa a la esquina opuesta: una ventana holgada en cada una de esas dos esquinas.
+CAM_W, CAM_H, CAM_M = 58.0, 33.0, 2.0     # ancho, alto y margen al borde del teléfono
+CORNER_TAB = 9.0                          # topes en las esquinas de abajo (extremos de la pared de abajo)
 BASE = 28.0                              # fondo de la base (contra el techo)
 ARM = 45.0                               # largo de los brazos (más allá de la bisagra)
-COL0, COL1 = HX + WALL + LIP + 15, HX + WALL + LIP + 30   # columna de brazos y correas (~119..134: cabe en carta)
-EAR0, EAR1 = HX, HX + WALL + LIP + 12                     # orejas (86..116)
+COL0, COL1 = HX + WALL + LIP + 12, HX + WALL + LIP + 26   # columna de brazos y correas (cabe en carta con ~7 mm de margen)
+EAR0, EAR1 = HX, HX + WALL + LIP + 9                      # orejas
 EAR_Y0, EAR_Y1 = D - 14, D                                # orejas: de 63 a 77 bajo la bisagra
-SIDE_Y0, SIDE_Y1 = G + 8, D - 17                          # paredes laterales
+SIDE_Y0, SIDE_Y1 = G + 2, D - 16                          # paredes laterales (hasta la oreja)
 USB = ((G + D) / 2 - 10, (G + D) / 2 + 10)                # escotadura del USB-C (centro del lado corto)
 STRAP_END = ARM + 112
 PIN_EAR = ((EAR0 + EAR1) / 2, D - 7)                      # agujero de la oreja
@@ -103,14 +107,22 @@ text(-30, -BASE + 6, "BASE (contra el techo, hacia el parabrisas)", fs=6.5)
 valley([(-HX, 0), (HX, 0)])
 text(-20, -2.5, "bisagra", fs=5, color="#1060c0")
 # Cuna: ventana, pared y pestaña de abajo
-cut([(-HX + FRAME, G + FRAME), (HX - FRAME, G + FRAME), (HX - FRAME, D - FRAME), (-HX + FRAME, D - FRAME), (-HX + FRAME, G + FRAME)])
+# Ventanas de la cámara: arriba a la derecha y abajo a la izquierda (vistas desde este lado, el de afuera)
+for (x0, y0) in ((HX - CAM_M - CAM_W, G + CAM_M), (-HX + CAM_M, D - 1 - CAM_M - CAM_H)):
+    cut([(x0, y0), (x0 + CAM_W, y0), (x0 + CAM_W, y0 + CAM_H), (x0, y0 + CAM_H), (x0, y0)])
+    text(x0 + 4, y0 + CAM_H / 2 + 1.5, "ventana cámara", fs=5.5)
 line([(-HX, G), (HX, G)], (0, (1, 2)), 0.4, "#888")
 text(-HX + 2, G - 2, "borde de arriba del teléfono", fs=4.5, color="#666")
-text(-34, (G + D) / 2 - 6, "VENTANA (recortar)", fs=7)
-text(-52, (G + D) / 2 + 1, "la cámara mira por aquí; el teléfono va del otro lado (el que da al techo),", fs=5.5)
-text(-52, (G + D) / 2 + 6, "apoyado en el marco y con la pantalla hacia las pestañas", fs=5.5)
+text(-50, (G + D) / 2 - 4, "CUNA: el teléfono va del otro lado (el que da al techo), con la espalda", fs=5.5)
+text(-50, (G + D) / 2 + 1, "apoyada aquí y la pantalla hacia las pestañas. La cámara calza en una de", fs=5.5)
+text(-50, (G + D) / 2 + 6, "las dos ventanas; si no, gira el teléfono 180°.", fs=5.5)
 mount([(-HX, D), (HX, D)]); mount([(-HX, D + WALL), (HX, D + WALL)])
-cut([(-HX, EAR_Y1), (-HX, D + WALL + LIP), (HX, D + WALL + LIP), (HX, EAR_Y1)])
+cut([(-HX, D + WALL), (-HX, D + WALL + LIP), (HX, D + WALL + LIP), (HX, D + WALL)])
+# Topes de las esquinas: la pared de abajo sigue CORNER_TAB mm más allá de cada extremo y se dobla hacia adentro
+for sx in (1, -1):
+    cut([(sx * HX, D), (sx * (HX + CORNER_TAB), D), (sx * (HX + CORNER_TAB), D + WALL), (sx * HX, D + WALL)])
+    mount([(sx * HX, D), (sx * HX, D + WALL)])
+    text(sx * (HX + 1) - (CORNER_TAB - 1 if sx < 0 else 0), D + WALL / 2 + 1.5, "tope", fs=4)
 text(-HX + 2, D + WALL / 2 + 1.5, "pared", fs=5); text(-HX + 2, D + WALL + LIP / 2 + 1.5, "pestaña", fs=5)
 for sx in (1, -1):
     text(sx * (HX + 2) - (9 if sx < 0 else 0), (SIDE_Y0 + USB[0]) / 2, "pared", fs=4.5, rotation=90)
@@ -122,8 +134,9 @@ for k in range(0, 101, 10): line([(lx + k, ly - (2 if k % 50 else 3)), (lx + k, 
 text(lx, ly + 5, "100 mm: medir antes de recortar (imprimir al 100 %, sin ajustar a la página)", fs=5.5)
 legend = [("—— cortar", "k"), ("- - - doblar hacia adentro (valle)", "#1060c0"), ("-·-· doblar hacia afuera (monte)", "#c03030")]
 for i, (t, col) in enumerate(legend): text(lx + 105, ly - 1 + 4 * i, t, fs=5.5, color=col)
-steps = ["1. Recortar el contorno, la ventana y la escotadura del USB. Marcar los pliegues con una regla y un lápiz sin tinta.",
-         "2. Doblar pared y pestaña de abajo y de los lados (monte): el teléfono entra entre las pestañas y el marco.",
+steps = ["1. Recortar el contorno, las 2 ventanas y la escotadura del USB. Marcar los pliegues con una regla y un lápiz sin tinta.",
+         "2. Doblar paredes y pestañas (monte) y los topes de las esquinas de abajo hacia adentro (cinta o alfiler).",
+         "   Marcar los pliegues apretando con un lápiz sin tinta: el cartón corrugado se dobla limpio y no se rompe.",
          "3. Fijar la base y los brazos al techo con alfileres (marcas +), la base hacia el parabrisas.",
          "4. Bajar la cuna (bisagra) y doblar la correa al final de cada brazo; pasar un alfiler por la oreja y el agujero",
          "   del ángulo elegido (el mismo en ambas). El modo prueba de la app muestra el ángulo real de la cámara."]
