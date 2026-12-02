@@ -165,11 +165,19 @@ class Recorder(
 
     @Synchronized fun start() {
         if (active) return
+        makeRoom()
         val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
         dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
         active = true
         log("grabando en ${d.name}")
+    }
+
+    /** Se guarda todo; solo si quedan menos de [MIN_FREE] libres se borran los viajes más antiguos. */
+    private fun makeRoom() = runCatching {
+        val root = File(ctx.getExternalFilesDir(null), "viajes")
+        val old = root.listFiles()?.filter { it.isDirectory }?.sortedBy { it.name }?.toMutableList() ?: return@runCatching
+        while (root.usableSpace < MIN_FREE && old.size > 1) { val o = old.removeAt(0); o.deleteRecursively(); log("grabador: poco espacio, borro ${o.name}") }
     }
 
     @Synchronized fun stop() {
@@ -217,6 +225,7 @@ class Recorder(
         const val EVERY_MS = 1_000L
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
+        const val MIN_FREE = 5L shl 30        // 5 GB
         const val ANDA_S = 30              // segundos con vibración en el último minuto para decir que el auto anda
         @Volatile private var running: Recorder? = null
     }
