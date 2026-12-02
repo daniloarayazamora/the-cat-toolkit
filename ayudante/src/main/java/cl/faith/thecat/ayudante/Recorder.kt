@@ -78,9 +78,19 @@ class Recorder(
     private var gAvg = -1.0
     private var samples = 0
 
+    /** Segundo (hora de pared / 1000) en que hubo vibración, uno por casilla: cuenta los segundos con movimiento del último minuto. */
+    private val motionSec = LongArray(60)
+
+    /** El auto anda de verdad: vibración en al menos [ANDA_S] de los últimos 60 s (un portazo o subirse no alcanza). */
+    private fun sustained(): Boolean {
+        val now = System.currentTimeMillis() / 1000
+        return motionSec.count { now - it < 60 } >= ANDA_S
+    }
+
     private fun loop(g: Int) {
         while (auto && g == gen) {
             try {
+                if (sustained()) Vision.anda()
                 val moving = System.currentTimeMillis() - lastMotion < STILL_MS
                 if (!active) {
                     if (moving) start() else { Thread.sleep(1_000); continue }
@@ -128,7 +138,11 @@ class Recorder(
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
         if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
-        if (ok) log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: ${Vision.parse(o.words)}")
+        if (ok) {
+            val d = Vision.parse(o.words)
+            if ((d.speed ?: 0) >= 5) Vision.anda()
+            log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: $d")
+        }
     }
 
     @Volatile private var sure = false
@@ -182,7 +196,10 @@ class Recorder(
         val m = kotlin.math.sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble())
         if (gAvg < 0) gAvg = m else gAvg += (m - gAvg) * 0.01
         // los primeros 3 s no cuentan (el sensor recién encendido salta)
-        if (++samples > 150 && kotlin.math.abs(m - gAvg) > MOTION) lastMotion = System.currentTimeMillis()   // vibración o aceleración: el auto se mueve
+        if (++samples > 150 && kotlin.math.abs(m - gAvg) > MOTION) {   // vibración o aceleración: el auto se mueve
+            lastMotion = System.currentTimeMillis()
+            val sec = t / 1000; motionSec[(sec % 60).toInt()] = sec
+        }
         if (active) runCatching { acc?.write("$t,${e.values[0]},${e.values[1]},${e.values[2]}\n") }
     }
 
@@ -192,6 +209,7 @@ class Recorder(
         const val EVERY_MS = 1_000L
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
+        const val ANDA_S = 30              // segundos con vibración en el último minuto para decir que el auto anda
         @Volatile private var running: Recorder? = null
     }
 }

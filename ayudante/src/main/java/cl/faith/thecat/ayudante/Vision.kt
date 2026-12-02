@@ -10,11 +10,13 @@ import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 /**
  * Qué tan bien ve la cámara el tablero, para el indicador "veo bien" del Moto (va en la señal Bluetooth):
  * bandera 16 = vio el tablero hace poco, 32 = además leyó sus números (textos propios del tablero: km/h, ODO,
- * Power, Charge o un %). Lo actualizan el grabador y el modo prueba.
+ * Power, Charge o un %), 64 = el auto anda (vibración sostenida o velocidad leída en el tablero): con eso el Moto
+ * empieza el viaje. Lo actualizan el grabador y el modo prueba.
  */
 object Vision {
     @Volatile var tableroAt = 0L; private set
     @Volatile var leeAt = 0L; private set
+    @Volatile var andaAt = 0L; private set
     /** Se llama cuando cambian las banderas (para volver a anunciar el estado). */
     @Volatile var onChange: (() -> Unit)? = null
     private var lastFlags = 0
@@ -22,8 +24,12 @@ object Vision {
 
     val flags: Int get() {
         val now = System.currentTimeMillis()
-        return (if (now - tableroAt < FRESH_MS) 16 else 0) or (if (now - leeAt < FRESH_MS) 32 else 0)
+        return (if (now - tableroAt < FRESH_MS) 16 else 0) or (if (now - leeAt < FRESH_MS) 32 else 0) or
+            (if (now - andaAt < FRESH_MS) 64 else 0)
     }
+
+    /** El auto anda (vibración sostenida o velocidad en el tablero). */
+    fun anda() { andaAt = System.currentTimeMillis(); check() }
 
     fun saw(tablero: Boolean, reads: Boolean) {
         val now = System.currentTimeMillis()

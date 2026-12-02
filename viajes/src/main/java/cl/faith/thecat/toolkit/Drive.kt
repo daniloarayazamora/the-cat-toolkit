@@ -227,6 +227,23 @@ object Drive {
 
     // ------------------------------------------------------------ activación automática
 
+    /**
+     * El teléfono del auto dice por Bluetooth que el auto anda (vibración sostenida o velocidad en el tablero): la señal
+     * más segura, porque además confirma que el Moto va en el JAC. Si el cargador dice que el auto está enchufado, no.
+     */
+    fun onCarPhoneMoving(c: Context) {
+        if (!::app.isInitialized) app = c.applicationContext
+        main.post {
+            if (active || !autoOn(app)) return@post
+            val st = Charger.last?.takeIf { it.fresh() }
+            if (st != null && st.state != "charger_free") { Events.add("el teléfono del auto siente movimiento, pero el auto está enchufado: no empieza"); return@post }
+            endConfirm(null); TripEndPrompt.cancelStart()
+            Events.add("viaje iniciado: el teléfono del auto siente que el auto anda")
+            start(app, manual = false)
+            if (!active) Events.add("el viaje no pudo empezar (¿falta el permiso de ubicación?)")
+        }
+    }
+
     private val watchListener = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (active || !autoOn(app)) return
