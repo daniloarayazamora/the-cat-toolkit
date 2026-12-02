@@ -100,7 +100,10 @@ object Vision {
             words.map { Word(it.t, android.graphics.Rect(mx - it.r.right, my - it.r.bottom, mx - it.r.left, my - it.r.top)) }
         }
         val all = ws.joinToString(" ") { it.t }
-        val minutes = Regex("""(\d{1,3})\s*m[il1]n""", RegexOption.IGNORE_CASE).find(all)?.groupValues?.get(1)?.toIntOrNull()
+        // Solo la frase de carga ("It will take 135 minutes to fill it up"): la cámara también ve la navegación de la
+        // multimedia ("29 min · 30 km"), que no es tiempo de carga
+        val minutes = (Regex("""ta?ke\D{0,6}(\d{1,3})\s*m[il1]n""", RegexOption.IGNORE_CASE).find(all)
+            ?: Regex("""(\d{1,3})\s*m[il1]nu?t?e?s?\s*t[o0]\s*f""", RegexOption.IGNORE_CASE).find(all))?.groupValues?.get(1)?.toIntOrNull()
         // Filas: palabras con el centro a la misma altura (tolerancia: 0,6 de la altura de letra típica)
         val h = ws.map { it.r.height() }.sorted()[ws.size / 2].coerceAtLeast(1)
         val rows = mutableListOf<MutableList<Word>>()
