@@ -499,6 +499,7 @@ class MainActivity : Activity() {
         val a = line.trim().split(Regex("\\s+"))
         fun d(n: Int) = a.getOrNull(n)?.takeIf { it != "-" }?.toDouble()
         when (a[0]) {
+            "advertir" -> guard.warn(a.getOrNull(1)?.toIntOrNull() ?: 1)
             "decir" -> tts?.speak(line.trim().substringAfter(' '), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "d")
             "foto" -> runOnUiThread {
                 if (a.size > 1) { lastExp = d(1); lastIso = d(2)?.toInt(); lastFocus = d(3) }

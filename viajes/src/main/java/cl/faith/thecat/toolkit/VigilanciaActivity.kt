@@ -53,6 +53,24 @@ class VigilanciaActivity : Activity() {
         }
     }
 
+    /** Editar, probar o apagar el mensaje que el teléfono del auto dice por el parlante cuando suena la alarma. */
+    private fun messageDialog() {
+        val prefs = getSharedPreferences("vigilancia", 0)
+        val def = "Este vehículo está siendo vigilado por un sistema inteligente y tenemos fotos de sus rostros. Recomiendo desistir."
+        val edit = android.widget.EditText(this).apply { setText(prefs.getString("mensaje", def)); minLines = 3 }
+        android.app.AlertDialog.Builder(this).setTitle("Mensaje a los ladrones")
+            .setMessage("Lo dice 3 veces por el parlante, a todo volumen, cuando el teléfono del auto escucha la alarma. Llega al auto por internet.")
+            .setView(edit)
+            .setPositiveButton("Guardar y activar") { _, _ ->
+                val t = edit.text.toString().trim().ifEmpty { def }
+                prefs.edit().putString("mensaje", t).apply()
+                send("mensaje", JSONObject().put("arg", t), "Enviado. Llega la confirmación como aviso.")
+            }
+            .setNeutralButton("Decir ahora") { _, _ -> send("decir", done = "Pedido: lo dirá en el auto una vez.") }
+            .setNegativeButton("Apagar mensaje") { _, _ -> send("mensaje", JSONObject().put("arg", "off"), "Mensaje apagado.") }
+            .show()
+    }
+
     private fun render() {
         list.removeAllViews()
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
@@ -101,6 +119,7 @@ class VigilanciaActivity : Activity() {
         btn("📍 Ubicación ahora") { send("ubicacion", done = "Pedido.") }
         btn("🎙 Grabar audio 30 s") { send("audio", done = "Pedido. Llega en un minuto aprox.") }
         btn("Estado del teléfono del auto") { send("estado", done = "Pedido.") }
+        btn("🗣 Mensaje a los ladrones (lo dice al sonar la alarma)…") { messageDialog() }
 
         list.addView(TextView(this).apply { textSize = 17f; setTypeface(typeface, Typeface.BOLD); text = "\nÚltimos avisos" })
         val h = Vigilancia.history(this)

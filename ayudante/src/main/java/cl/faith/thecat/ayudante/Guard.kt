@@ -106,8 +106,54 @@ class Guard(
         catch (e: Exception) { log("aviso al Moto falló: ${e.message}") }
     }
 
+    // ---------- Mensaje a los ladrones ----------
+    private var tts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var ttsReady = false
+    var message: String
+        get() = prefs.getString("mensaje", null) ?: DEFAULT_MSG
+        set(v) { prefs.edit().putString("mensaje", v).apply() }
+    var messageOn: Boolean
+        get() = prefs.getBoolean("mensaje_on", true)
+        set(v) { prefs.edit().putBoolean("mensaje_on", v).apply() }
+
+    /**
+     * Dice el mensaje [times] veces por el parlante, como alarma (a todo volumen aunque el teléfono esté en silencio) y
+     * deja el volumen como estaba. No bloquea: las fotos se sacan mientras habla (y el audio de evidencia lo registra).
+     */
+    fun warn(times: Int = 3) {
+        if (tts == null) tts = android.speech.tts.TextToSpeech(ctx) { st ->
+            ttsReady = st == android.speech.tts.TextToSpeech.SUCCESS
+            if (ttsReady) tts?.language = Locale("es", "CL")
+        }
+        Thread {
+            repeat(50) { if (!ttsReady) Thread.sleep(100) }
+            val t = tts ?: return@Thread
+            if (!ttsReady) { log("mensaje: el sintetizador de voz no partió"); return@Thread }
+            val am = ctx.getSystemService(android.media.AudioManager::class.java)
+            val st = android.media.AudioManager.STREAM_ALARM
+            val before = am.getStreamVolume(st)
+            runCatching { am.setStreamVolume(st, am.getStreamMaxVolume(st), 0) }
+            t.setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SPEECH).build())
+            val done = java.util.concurrent.CountDownLatch(1)
+            t.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(id: String?) {}
+                override fun onDone(id: String?) { if (id == "fin") done.countDown() }
+                @Deprecated("") override fun onError(id: String?) { done.countDown() }
+            })
+            for (i in 1..times) {
+                t.speak(message, android.speech.tts.TextToSpeech.QUEUE_ADD, null, if (i == times) "fin" else "m$i")
+                if (i < times) t.playSilentUtterance(1_500, android.speech.tts.TextToSpeech.QUEUE_ADD, "p$i")
+            }
+            done.await(90, TimeUnit.SECONDS)
+            runCatching { am.setStreamVolume(st, before, 0) }
+            log("mensaje dicho $times veces")
+        }.apply { isDaemon = true; name = "mensaje" }.start()
+    }
+
     private fun onAlarm() = work.execute {
         alarmAt = System.currentTimeMillis(); publishStatus()
+        if (messageOn) warn()
         notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))
         // Después, evidencia: ubicación, fotos de ambas cámaras y audio
         evidence("Alarma: fotos, ubicación y audio", withAudio = true)
@@ -123,6 +169,18 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
+            // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
+            "mensaje" -> {
+                when (val a = j.optString("arg").trim()) {
+                    "" -> {}
+                    "on" -> messageOn = true
+                    "off" -> messageOn = false
+                    "defecto" -> { prefs.edit().remove("mensaje").apply(); messageOn = true }
+                    else -> { message = a; messageOn = true }
+                }
+                notifyMoto("info", JSONObject().put("texto", "Mensaje a los ladrones " + (if (messageOn) "ACTIVO" else "apagado") + ": \"$message\""))
+            }
+            "decir" -> { warn(1); notifyMoto("info", JSONObject().put("texto", "Dije el mensaje por el parlante.")) }
             else -> extra?.invoke((j.optString("t").removePrefix("cam") + " " + j.optString("arg")).trim())
                 ?.let { notifyMoto("info", JSONObject().put("texto", it)) }
         }
@@ -133,7 +191,8 @@ class Guard(
         val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: -1
         val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
         return "Batería $pct %${if (plugged) " (cargando)" else ""} · alarma ${if (detector.calibrated) "calibrada" else "SIN calibrar"}" +
-            " · ${if (detector.listening) "escuchando" else "micrófono apagado"} · modo robo ${if (robbery) "ACTIVO" else "apagado"}"
+            " · ${if (detector.listening) "escuchando" else "micrófono apagado"} · modo robo ${if (robbery) "ACTIVO" else "apagado"}" +
+            " · mensaje a ladrones ${if (messageOn) "activo" else "apagado"}"
     }
 
     // ---------- Modo robo ----------
@@ -269,7 +328,10 @@ class Guard(
         } catch (e: Exception) { log("subida $name: $e"); null }
     }
 
-    companion object { @Volatile var instance: Guard? = null }
+    companion object {
+        @Volatile var instance: Guard? = null
+        const val DEFAULT_MSG = "Este vehículo está siendo vigilado por un sistema inteligente y tenemos fotos de sus rostros. Recomiendo desistir."
+    }
 }
 
 /** Órdenes del Moto por Firebase (firmadas). */
