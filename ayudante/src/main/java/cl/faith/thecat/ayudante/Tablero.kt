@@ -9,8 +9,11 @@ import android.graphics.RectF
  * la multimedia queda a un lado. Devuelve las zonas (fracciones del cuadro), la más probable primero.
  */
 object Tablero {
-    /** [azul]: qué tan azulada es (el tablero ~0,3–0,7; la multimedia blanca o rosada ~0). [seguro]: salió del filtro azulado. */
-    class Zona(val r: RectF, val area: Float, val brillo: Int, val azul: Float = 0f, val seguro: Boolean = false) {
+    /**
+     * [r]: en la foto tal como sale del sensor (para recortar y medir la luz); [u]: en la foto enderezada (ver [Giro]).
+     * [azul]: qué tan azulada es (el tablero ~0,3–0,7; la multimedia blanca o rosada ~0). [seguro]: salió del filtro azulado.
+     */
+    class Zona(val r: RectF, val area: Float, val brillo: Int, val azul: Float = 0f, val seguro: Boolean = false, val u: RectF = r) {
         override fun toString() = String.format(java.util.Locale.US, "x=%.0f y=%.0f w=%.0f h=%.0f (milésimas) brillo %d azul %.2f%s",
             r.left * 1000, r.top * 1000, r.width() * 1000, r.height() * 1000, brillo, azul, if (seguro) " (tablero)" else "")
     }
@@ -31,7 +34,10 @@ object Tablero {
      * las brillantes. La más probable primero.
      */
     fun find(jpeg: ByteArray): List<Zona> {
-        val bmp = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+        // Se busca en la foto enderezada (con el teléfono vertical el tablero sale de lado en el sensor)
+        val t = Giro.turn
+        val raw = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+        val bmp = Giro.upright(raw, t).also { if (it !== raw) raw.recycle() }
         val w = bmp.width; val h = bmp.height
         val px = IntArray(w * h); bmp.getPixels(px, 0, w, 0, 0, w, h); bmp.recycle()
         val R = IntArray(w * h) { px[it] shr 16 and 255 }; val G = IntArray(w * h) { px[it] shr 8 and 255 }; val B = IntArray(w * h) { px[it] and 255 }
@@ -83,22 +89,22 @@ object Tablero {
                 }
                 val m = if (n == 0) 1f else (sr + sg + sb) / (3f * n)
                 val azul = if (n == 0) 0f else ((sg + sb) / (2f * n) - sr.toFloat() / n) / maxOf(1f, m)
-                Zona(r, r.width() * r.height(), m.toInt(), azul, seguro)
+                Zona(Giro.toSensor(r, t), r.width() * r.height(), m.toInt(), azul, seguro, r)
             }
         }
 
         // Zonas apenas azuladas pegadas al borde son el interior iluminado, no el tablero. Si no hay nada azulado, entre las
         // brillantes solo sirve una con algo de azul: la multimedia (blanca, ~0) no se toma por el tablero.
         fun edge(r: RectF) = r.left < 0.01f || r.top < 0.01f || r.right > 0.99f || r.bottom > 0.99f
-        val out = blobs(bluish, true).filter { it.azul > 0.15f && !(edge(it.r) && it.azul < 0.3f) }
-            .ifEmpty { blobs(bright, false).filter { it.azul > 0.15f && !edge(it.r) } }
+        val out = blobs(bluish, true).filter { it.azul > 0.15f && !(edge(it.u) && it.azul < 0.3f) }
+            .ifEmpty { blobs(bright, false).filter { it.azul > 0.15f && !edge(it.u) } }
         fun score(z: Zona): Double {
-            val cx = z.r.centerX() - 0.5f; val cy = z.r.centerY() - 0.5f
+            val cx = z.u.centerX() - 0.5f; val cy = z.u.centerY() - 0.5f
             val near = Math.exp(-(cx * cx + cy * cy) / 0.08)
-            val ar = z.r.width() * w / (z.r.height() * h)
+            val ar = z.u.width() * w / (z.u.height() * h)
             val shape = Math.exp(-Math.pow((ar - 2.2) / 0.8, 2.0))                 // apaisado como el tablero
             val color = if (z.azul > 0.15f) 4.0 else 0.25                           // azulado, no blanco
-            val realX = if (upsideDown) 1 - z.r.centerX() else z.r.centerX()
+            val realX = if (upsideDown) 1 - z.u.centerX() else z.u.centerX()
             val left = 1.3 - 0.6 * realX                                            // a la izquierda de la multimedia
             val known = lastGood?.let { g -> if (RectF.intersects(g, z.r)) 3.0 else 1.0 } ?: 1.0
             return z.area * near * shape * color * left * known

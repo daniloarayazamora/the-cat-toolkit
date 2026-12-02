@@ -73,7 +73,7 @@ class Barrido(private val ctx: Context, private val cam: Cam, private val log: (
             val r = R(a, sharp, sat, mean, Vision.isDashboard(w), tokens, joined.count(Char::isDigit), joined, s)
             File(dir, String.format(Locale.US, "%02d_%s.jpg", n, a.label.replace(Regex("[^A-Za-z0-9.,-]+"), "_")))
                 .outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-            crop?.recycle(); crop = bmp
+            crop = Giro.upright(bmp)
             val fReal = s.focusD?.let { if (it > 0) String.format(Locale.US, "%.2f", 1 / it) else "inf" } ?: ""
             csv.appendText(listOf(n, a.label, a.focusM ?: "", fReal, s.afState ?: "", s.expNs?.let { String.format(Locale.US, "%.2f", it / 1e6) } ?: "",
                 s.iso ?: "", a.ev ?: cam.ev, String.format(Locale.US, "%.3f", sat), mean.toInt(), sharp.toInt(), r.dash, tokens, r.digits,

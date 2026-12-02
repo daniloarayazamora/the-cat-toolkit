@@ -29,6 +29,8 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         mgr.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
     }
     private val ch = mgr.getCameraCharacteristics(id)
+    /** Grados que hay que girar la imagen del sensor para verla derecha con el teléfono vertical (casi siempre 90). */
+    val sensorDeg: Int get() = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
     private var dev: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var reader: ImageReader? = null

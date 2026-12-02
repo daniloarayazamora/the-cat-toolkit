@@ -42,7 +42,7 @@ object Vision {
 
     /** Líneas de texto de la imagen (sin internet). */
     fun read(b: Bitmap): List<String> = runCatching {
-        val r = Tasks.await(ocr.process(InputImage.fromBitmap(b, 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
+        val r = Tasks.await(ocr.process(InputImage.fromBitmap(Giro.upright(b), 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
         r.textBlocks.flatMap { bl -> bl.lines.map { it.text } }
     }.getOrDefault(emptyList())
 
@@ -50,9 +50,9 @@ object Vision {
     class Word(val t: String, val r: android.graphics.Rect)
     class Ocr(val lines: List<String>, val words: List<Word>)
 
-    /** Texto con posiciones (sin internet). */
+    /** Texto con posiciones (sin internet), sobre la imagen enderezada según cómo está el teléfono ([Giro]). */
     fun ocr(b: Bitmap): Ocr = runCatching {
-        val r = Tasks.await(ocr.process(InputImage.fromBitmap(b, 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
+        val r = Tasks.await(ocr.process(InputImage.fromBitmap(Giro.upright(b), 0)), 10, java.util.concurrent.TimeUnit.SECONDS)
         Ocr(r.textBlocks.flatMap { bl -> bl.lines.map { it.text } },
             r.textBlocks.flatMap { bl -> bl.lines.flatMap { l -> l.elements.mapNotNull { e -> e.boundingBox?.let { Word(e.text, it) } } } })
     }.getOrDefault(Ocr(emptyList(), emptyList()))

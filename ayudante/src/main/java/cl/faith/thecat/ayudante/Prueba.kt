@@ -72,6 +72,8 @@ class Prueba(
         return if (m < 1) Double.NaN else Math.toDegrees(asin((grav[2] / m).coerceIn(-1.0, 1.0)))
     }
 
+    private var lastGiro = ""
+
     private fun step(dir: File, n: Int) {
         val jpg = takePhoto() ?: run { text = "⚠ La cámara no responde. Cierra y abre la app, o reinicia el teléfono."; mainFix = null; return }
         val t = System.currentTimeMillis()
@@ -79,6 +81,7 @@ class Prueba(
         val fixes = mutableListOf<String>()
         val read = mutableListOf<String>()
         val ang = downAngle()
+        if (Giro.label != lastGiro) { lastGiro = Giro.label; File(dir, "giro.txt").appendText("$t ${Giro.turn} ${Giro.label}\n") }
         val zones = Tablero.find(jpg)
         val z = zones.firstOrNull()
         if (z == null) {
@@ -89,14 +92,15 @@ class Prueba(
                      else "No distingo el tablero (mucha luz): apunta al hueco del volante; de día sirve sombra."
         } else {
             val r = z.r
+            val u = z.u   // en la foto enderezada: izquierda, derecha, arriba y abajo como los ve el conductor
             // Encuadre: centrado, entero y de buen tamaño
-            val cx = r.centerX() - 0.5f; val cy = r.centerY() - 0.5f
-            if (r.left < 0.02f || r.right > 0.98f || r.top < 0.02f || r.bottom > 0.98f) fixes += "El tablero se corta en el borde de la imagen: céntralo."
+            val cx = u.centerX() - 0.5f; val cy = u.centerY() - 0.5f
+            if (u.left < 0.02f || u.right > 0.98f || u.top < 0.02f || u.bottom > 0.98f) fixes += "El tablero se corta en el borde de la imagen: céntralo."
             else if (kotlin.math.abs(cx) > 0.2f || kotlin.math.abs(cy) > 0.2f)
                 fixes += "Tablero hacia " + (if (kotlin.math.abs(cx) >= kotlin.math.abs(cy)) (if (cx > 0) "la derecha" else "la izquierda")
                          else (if (cy > 0) "abajo" else "arriba")) + " de la imagen: gira la cámara para centrarlo."
-            if (r.width() > 0.85f) fixes += "Muy cerca: el tablero llena toda la imagen. Aleja la cámara (más de 15 cm) para que se vea entero con borde."
-            if (r.width() < 0.10f) fixes += "El tablero se ve chico (${(r.width() * 100).toInt()} % del ancho): acerca la cámara o apúntala más directo."
+            if (u.width() > 0.85f) fixes += "Muy cerca: el tablero llena toda la imagen. Aleja la cámara (más de 15 cm) para que se vea entero con borde."
+            if (u.width() < 0.10f) fixes += "El tablero se ve chico (${(u.width() * 100).toInt()} % del ancho): acerca la cámara o apúntala más directo."
             // Medir la luz sobre el tablero (si se movió harto)
             val cur = cam.zone
             if (cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.05f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.05f ||
@@ -131,7 +135,7 @@ class Prueba(
                     fixes += "Leo la foto entera, pero no reconozco bien el borde del tablero" + if (rotated) " (y está dado vuelta)." else "."
                 } else full.recycle()
             }
-            crop = bmp
+            crop = Giro.upright(bmp)
             if (Vision.isDashboard(words)) { Tablero.upsideDown = flipped; if (fromCrop) Tablero.lastGood = RectF(r) }
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
@@ -147,7 +151,7 @@ class Prueba(
             if (words.none { it.any(Char::isDigit) }) fixes += "Todavía no alcanzo a leer números (puede ser foco, luz o tamaño)."
             File(dir, "lectura.csv").appendText("$t,${String.format(java.util.Locale.US, "%.1f", ang)},${cam.ev},${"%.3f".format(java.util.Locale.US, sat)},${sharp.toInt()},\"${all.replace("\"", "'")}\"\n")
         }
-        if (!ang.isNaN() && (ang < 10 || ang > 55)) fixes += "La cámara mira ${ang.toInt()}° hacia abajo; lo normal sería entre 20° y 40°."
+        if (!ang.isNaN() && (ang < 5 || ang > 80)) fixes += "La cámara mira ${ang.toInt()}° hacia abajo: así no debería ver el tablero."
         mainFix = fixes.firstOrNull()
         spoken = when {
             z == null -> fixes.firstOrNull()?.substringBefore(':')
@@ -160,7 +164,7 @@ class Prueba(
         lines += "MODO PRUEBA  (toca \"Terminar prueba\" para salir)"
         lines += if (fixes.isEmpty()) "✔ Todo bien: no hay nada que corregir." else fixes.joinToString("\n") { "⚠ $it" }
         lines += if (read.isEmpty()) "Leo: (nada todavía)" else "Leo: " + read.joinToString("  ·  ")
-        lines += "Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición " + (if (Exposicion.active) String.format(java.util.Locale.US, "%.1f ms ISO %d", Exposicion.expMs, Exposicion.iso) else "auto EV ${cam.ev}") + "   ·   " +
+        lines += "Teléfono ${Giro.label}   ·   Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición " + (if (Exposicion.active) String.format(java.util.Locale.US, "%.1f ms ISO %d", Exposicion.expMs, Exposicion.iso) else "auto EV ${cam.ev}") + "   ·   " +
             (if (cam.frozen) "foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " %.2f m", 1 / it) } ?: "") else "autofoco") + "   ·   foto ${n + 1}"
         text = lines.joinToString("\n")
     }
