@@ -547,6 +547,13 @@ object CloudSync {
 
     private fun delete(token: String, id: String) = runCatching { http("DELETE", "https://www.googleapis.com/drive/v3/files/$id", token) }
 
+    /** Sube un archivo a la carpeta de la app en Drive (bloqueante). Devuelve el error, o null si subió. */
+    fun uploadNow(c: Context, name: String, file: File, type: String = "application/zip"): String? = runCatching {
+        if (!connected(c)) return "no está conectado con Google (☰ → Google)"
+        val token = token(c) ?: return status ?: "sin permiso de Google"
+        upload(token, ensureFolder(c, token), name, file, type)
+    }.exceptionOrNull()?.let { it.message ?: it.toString() }
+
     private fun upload(token: String, folder: String, name: String, file: File, type: String = "application/zip") {
         val boundary = "gatito" + System.currentTimeMillis()
         val meta = JSONObject().put("name", name).put("parents", JSONArray().put(folder)).toString()

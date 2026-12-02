@@ -239,6 +239,38 @@ class MainActivity : Activity() {
         shownUntil = System.currentTimeMillis() + 60_000
     }
 
+    /**
+     * Paquete .zip con la última prueba de cámara ("barrido", por omisión) o del modo prueba ("prueba"): textos tal cual,
+     * fotos achicadas (recortes a 1000 px, completas a 1280 px) para que pase por Bluetooth en ~1 min.
+     */
+    private fun pack(kind: String): ByteArray? {
+        val base = java.io.File(getExternalFilesDir(null), if (kind.startsWith("prueba")) "prueba" else "barrido")
+        val dir = base.listFiles()?.filter { it.isDirectory && (it.list()?.size ?: 0) > 1 }?.maxByOrNull { it.name } ?: return null
+        val files = dir.listFiles()!!.sortedBy { it.name }
+        val jpgs = files.filter { it.name.endsWith(".jpg") }
+        // El modo prueba puede tener cientos de fotos: se toman a lo más 40 repartidas
+        val pick = if (jpgs.size > 40) jpgs.filterIndexed { i, _ -> i % ((jpgs.size + 39) / 40) == 0 } else jpgs
+        val bo = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(bo).use { z ->
+            for (f in files) {
+                if (f.name.endsWith(".jpg") && f !in pick) continue
+                val bytes = if (!f.name.endsWith(".jpg")) f.readBytes() else runCatching {
+                    val full = f.name.contains("completa")
+                    val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    android.graphics.BitmapFactory.decodeFile(f.path, o)
+                    val max = if (full) 1280 else 1000
+                    var ss = 1; while (o.outWidth / (ss * 2) >= max) ss *= 2
+                    val b = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = ss })
+                    val sc = if (b.width > max) android.graphics.Bitmap.createScaledBitmap(b, max, b.height * max / b.width, true) else b
+                    java.io.ByteArrayOutputStream().also { sc.compress(android.graphics.Bitmap.CompressFormat.JPEG, if (full) 70 else 80, it) }.toByteArray()
+                }.getOrNull() ?: continue
+                z.putNextEntry(java.util.zip.ZipEntry("${dir.name}/${f.name}")); z.write(bytes); z.closeEntry()
+            }
+        }
+        log("paquete ${dir.parentFile?.name}/${dir.name}: ${bo.size() / 1024} KB")
+        return bo.toByteArray()
+    }
+
     /** Prueba amplia de la cámara (foco y exposición); el mejor ajuste queda para todas las fotos. */
     private fun startSweep() {
         if (barrido.active) return
@@ -403,6 +435,7 @@ class MainActivity : Activity() {
         guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
         prueba = Prueba(this, cam, ::log) { takePhoto() }
         barrido = Barrido(this, cam, ::log)
+        jac.blob = { pack(it) }
         cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))
         rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
@@ -466,6 +499,7 @@ class MainActivity : Activity() {
             "zona" -> { val p = a.drop(1).mapNotNull { it.toIntOrNull() }
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
+            "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
             "verboso", "ves", "pausa", "reanudar", "barrido" -> log(remote(line) ?: "")
             "ev" -> cam.setEv(a.getOrNull(1)?.toIntOrNull() ?: 0)
             "hid" -> { hid.start(a.getOrElse(1) { "mouse" }); act = Actions(hid) }

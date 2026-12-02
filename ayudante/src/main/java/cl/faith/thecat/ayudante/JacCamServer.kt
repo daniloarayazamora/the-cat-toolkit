@@ -53,6 +53,8 @@ class JacCamServer(
     private val worker = Executors.newSingleThreadExecutor()
     private var width = 1600
     /** Órdenes que no son de cámara (modo prueba, verboso, "ves"): las atiende la pantalla y devuelve la respuesta. */
+    /** Arma un archivo para mandar (paquete de pruebas). */
+    @Volatile var blob: ((String) -> ByteArray?)? = null
     @Volatile var extra: ((String) -> String?)? = null
     var started = false; private set
     val connected get() = host != null
@@ -182,6 +184,8 @@ class JacCamServer(
                     sendText(status())
                 }
                 c.startsWith("status") -> sendText(status())
+                // paquete [barrido|prueba]: la última prueba comprimida (fotos achicadas + resultados), para subirla desde el Moto
+                c.startsWith("paquete") -> sendFrame('Z', blob?.invoke(c.substringAfter("paquete").trim()) ?: return sendText("error: no hay pruebas guardadas"))
                 else -> sendText(extra?.invoke(c) ?: "ok (teléfono: '$c' no aplica)")
             }
         } catch (e: Exception) { sendText("error: $e") }
@@ -236,6 +240,6 @@ class JacCamServer(
             sent.poll(2, TimeUnit.SECONDS) ?: return log("JAC-Cam: envío cortado en $off/${all.size}")
             off += part.size
         }
-        if (type == 'J') log("JAC-Cam: foto ${n / 1024} KB en ${System.currentTimeMillis() - t0} ms")
+        if (type == 'J' || type == 'Z') log("JAC-Cam: foto ${n / 1024} KB en ${System.currentTimeMillis() - t0} ms")
     }
 }

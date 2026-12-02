@@ -46,6 +46,13 @@ class VigilanciaActivity : Activity() {
         CamControl.send(this, cmd, fcmType, extra) { _, text -> runOnUiThread { camReply = text; render() } }
     }
 
+    private fun camFetch(kind: String) {
+        camReply = "Pidiendo las fotos…"; render()
+        CamControl.fetchAndUpload(this, kind, { p -> runOnUiThread { camReply = p; render() } }) { _, text ->
+            runOnUiThread { camReply = text; render(); android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show() }
+        }
+    }
+
     private fun render() {
         list.removeAllViews()
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
@@ -65,6 +72,8 @@ class VigilanciaActivity : Activity() {
         btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
         btn("⏹ Terminar prueba / verboso") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
         btn("🔬 Probar cámara: foco y exposición (3 min, auto detenido y encendido)") { camCommand("barrido", "cambarrido") }
+        btn("📤 Traer fotos de la prueba de cámara y subirlas a Drive") { camFetch("barrido") }
+        btn("📤 Traer fotos del modo prueba y subirlas a Drive") { camFetch("prueba") }
         btn("⏸ Pausa (en la casa: no graba ni habla, 12 h)") { camCommand("pausa", "campausa") }
         btn("▶ Reanudar") { camCommand("reanudar", "camreanudar") }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
