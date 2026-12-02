@@ -39,7 +39,7 @@ class Hid(private val ctx: Context, private val log: (String) -> Unit) : Input {
 
     private fun register(p: BluetoothHidDevice) {
         val desc = when (mode) { "toque" -> KEYBOARD + TOUCH; "todo" -> KEYBOARD + MOUSE + TOUCH; else -> KEYBOARD + MOUSE }
-        val sdp = BluetoothHidDeviceAppSdpSettings("Ayudante", "Teclado y mouse", "The Cat",
+        val sdp = BluetoothHidDeviceAppSdpSettings("The Cat Sidekick", "Teclado y mouse", "The Cat",
             BluetoothHidDevice.SUBCLASS1_COMBO, desc)
         val ok = p.registerApp(sdp, null, null, exec, object : BluetoothHidDevice.Callback() {
             override fun onAppStatusChanged(d: BluetoothDevice?, registered: Boolean) {

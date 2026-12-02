@@ -16,15 +16,15 @@ class KeepAlive : Service() {
     override fun onBind(i: Intent?) = null
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("ay", "Ayudante", NotificationManager.IMPORTANCE_LOW))
+        nm.createNotificationChannel(NotificationChannel("ay", "The Cat Sidekick", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "ay").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
-            .setContentTitle("Ayudante activo").setContentText("Mouse Bluetooth y cámara listos").setOngoing(true).build()
+            .setContentTitle("The Cat Sidekick activo").setOngoing(true).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         if (watch == null) watch = Thread {
             while (true) {
                 runCatching { Thread.sleep(10_000) }
                 val on = getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
-                if (on && !MainActivity.resumed && System.currentTimeMillis() - MainActivity.leftAt > 30_000) {
+                if (on && !MainActivity.resumed && System.currentTimeMillis() > MainActivity.freeUntil && System.currentTimeMillis() - MainActivity.leftAt > 30_000) {
                     android.util.Log.i("Ayudante", "no estaba al frente: vuelvo a abrirlo")
                     MainActivity.leftAt = System.currentTimeMillis()
                     runCatching { startActivity(Intent(this, MainActivity::class.java)

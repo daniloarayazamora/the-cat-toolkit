@@ -482,7 +482,7 @@ class MainActivity : Activity() {
         guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)
         guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
-        log("Ayudante listo")
+        log("The Cat Sidekick listo")
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
@@ -520,6 +520,10 @@ class MainActivity : Activity() {
                     log("serie terminada ($n fotos)")
                 }.start()
             }
+            // Soltar: deja usar el teléfono (ajustes, chip…) sin que la app vuelva sola al frente; "soltar off" lo termina
+            "soltar" -> { val m = a.getOrNull(1)?.let { if (it == "off") 0 else it.toIntOrNull() } ?: 30
+                freeUntil = System.currentTimeMillis() + m * 60_000L
+                log(if (m == 0) "vuelve a quedarse al frente" else "suelto por $m min: no vuelvo solo al frente") }
             "frente" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "ble" -> { ble.start(); act = Actions(ble) }
             "jaccam" -> jac.start()
@@ -584,5 +588,7 @@ class MainActivity : Activity() {
         /** Para KeepAlive: si la pantalla está al frente y desde cuándo no lo está. */
         @Volatile var resumed = false
         @Volatile var leftAt = 0L
+        /** Hasta cuándo no se vuelve sola al frente (comando soltar). */
+        @Volatile var freeUntil = 0L
     }
 }
