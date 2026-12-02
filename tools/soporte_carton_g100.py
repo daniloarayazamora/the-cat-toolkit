@@ -1,4 +1,4 @@
-"""Plantilla de cartón para colgar el Moto G100 del techo del auto (una sola pieza, A4 apaisado, escala 1:1).
+"""Plantilla de cartón para colgar el Moto G100 del techo del auto (una sola pieza, carta o A4 apaisado, escala 1:1).
 
 Piezas (todas unidas):
   - base en U contra el techo (alfileres a través del tapiz), con dos brazos que pasan junto a la cuna;
@@ -9,7 +9,7 @@ Piezas (todas unidas):
 La bisagra es el doblez entre la base y la cuna. Montaje: la base hacia el parabrisas, la cuna cuelga hacia el
 conductor; el teléfono va con la pantalla hacia abajo-atrás y la cámara mira adelante-abajo por la ventana.
 
-Uso: python tools/soporte_carton_g100.py salida.pdf   (matplotlib)
+Uso: python tools/soporte_carton_g100.py salida.pdf [carta|a4]   (matplotlib; por omisión carta)
 """
 import math
 import sys
@@ -19,7 +19,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "soporte_carton_g100.pdf"
-W, H = 297.0, 210.0                      # A4 apaisado
+W, H = (297.0, 210.0) if (sys.argv[2:3] or ["carta"])[0].lower() == "a4" else (279.4, 215.9)   # apaisado
 
 # Teléfono (con holgura)
 PL, PW, PT = 168.4 + 3, 74.0 + 2, 9.7 + 1.5
@@ -30,8 +30,8 @@ WALL, LIP = PT, 7.0                      # pared (grosor del teléfono) y pesta�
 FRAME = 6.0                              # marco alrededor de la ventana (la cámara empieza a ~8 mm del borde)
 BASE = 28.0                              # fondo de la base (contra el techo)
 ARM = 45.0                               # largo de los brazos (más allá de la bisagra)
-COL0, COL1 = HX + WALL + LIP + 22, HX + WALL + LIP + 38   # columna de brazos y correas (126..142)
-EAR0, EAR1 = HX, HX + WALL + LIP + 18                     # orejas (86..122)
+COL0, COL1 = HX + WALL + LIP + 15, HX + WALL + LIP + 30   # columna de brazos y correas (~119..134: cabe en carta)
+EAR0, EAR1 = HX, HX + WALL + LIP + 12                     # orejas (86..116)
 EAR_Y0, EAR_Y1 = D - 14, D                                # orejas: de 63 a 77 bajo la bisagra
 SIDE_Y0, SIDE_Y1 = G + 8, D - 17                          # paredes laterales
 USB = ((G + D) / 2 - 10, (G + D) / 2 + 10)                # escotadura del USB-C (centro del lado corto)
@@ -45,7 +45,7 @@ def strap_len(cam_deg):
     return math.sqrt(dx * dx + a * a - 2 * a * s * math.cos(th) + s * s)
 
 # Coordenadas: x a lo largo del teléfono (centro 0), y hacia abajo desde la bisagra (y=0); la base en y<0
-ox, oy = W / 2, 8 + BASE                 # origen en la hoja (mm desde la izquierda y desde arriba)
+ox, oy = W / 2, 10 + BASE                 # origen en la hoja (mm desde la izquierda y desde arriba)
 fig = plt.figure(figsize=(W / 25.4, H / 25.4))
 ax = fig.add_axes([0, 0, 1, 1]); ax.set_xlim(0, W); ax.set_ylim(H, 0); ax.axis("off")
 
