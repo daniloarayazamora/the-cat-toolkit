@@ -502,6 +502,8 @@ class MainActivity : Activity() {
         val a = line.trim().split(Regex("\\s+"))
         fun d(n: Int) = a.getOrNull(n)?.takeIf { it != "-" }?.toDouble()
         when (a[0]) {
+            // Una orden de vigilancia como si llegara del Moto (pruebas por adb): orden <t> [arg]
+            "orden" -> guard.onCommand(org.json.JSONObject().put("t", a.getOrElse(1) { "" }).apply { a.getOrNull(2)?.let { put("arg", it) } })
             "advertir" -> guard.warn(a.getOrNull(1)?.toIntOrNull() ?: 1)
             "decir" -> tts?.speak(line.trim().substringAfter(' '), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "d")
             "foto" -> runOnUiThread {
