@@ -49,7 +49,7 @@ class Barrido(private val ctx: Context, private val cam: Cam, private val log: (
         cam.releaseFocus()   // la prueba compara los modos de foco desde cero
         val first = cam.shootSync(Cam.Ajuste("auto")) ?: return "La cámara no responde."
         File(dir, "00_completa.jpg").writeBytes(first.jpg)
-        val z = Tablero.find(first.jpg).firstOrNull()
+        val z = Tablero.findOrRead(first.jpg)
             ?: return "No veo el tablero encendido: enciende el auto y apunta la cámara al hueco del volante; después repite la prueba."
         cam.setZone(RectF(z.r)); Thread.sleep(1_500)
         val m = Tablero.margin(z.r, 0.15f)

@@ -91,7 +91,7 @@ class Recorder(
                 if (jpg != null) {
                     lastPhotoAt = t0
                     if (frames % 30 == 0) {
-                        val z = Tablero.find(jpg).firstOrNull()
+                        val z = Tablero.findOrRead(jpg)
                         seen = z != null; sure = z?.seguro == true
                         if (z != null) { misses = 0; problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
                         else if (Tablero.lastMean < 60) {

@@ -73,6 +73,8 @@ class Prueba(
     }
 
     private var lastGiro = ""
+    private var textZone: Tablero.Zona? = null
+    private var textZoneAt = 0L
 
     private fun step(dir: File, n: Int) {
         val jpg = takePhoto() ?: run { text = "⚠ La cámara no responde. Cierra y abre la app, o reinicia el teléfono."; mainFix = null; return }
@@ -82,8 +84,9 @@ class Prueba(
         val read = mutableListOf<String>()
         val ang = downAngle()
         if (Giro.label != lastGiro) { lastGiro = Giro.label; File(dir, "giro.txt").appendText("$t ${Giro.turn} ${Giro.label}\n") }
-        val zones = Tablero.find(jpg)
-        val z = zones.firstOrNull()
+        // De día el tablero no se distingue por color: se ubica por sus textos y esa zona se sigue usando (y agrandando
+        // con lo que se lee en el recorte) mientras siga leyéndose
+        val z = Tablero.find(jpg).firstOrNull() ?: textZone?.takeIf { t - textZoneAt < 30_000 } ?: Tablero.byText(jpg)
         if (z == null) {
             Exposicion.update(cam, android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888), false)?.let { log("prueba: $it") }
             crop = null
@@ -118,6 +121,7 @@ class Prueba(
             Exposicion.update(cam, bmp, z.seguro)?.let { log("prueba: $it") }
             if (sharp < 25) fixes += "Imagen borrosa: si está a menos de 15 cm no alcanza a enfocar (aléjala); si no, afirma el soporte."
             // Leer el texto (si no sale nada, prueba dado vuelta por si el teléfono quedó invertido)
+            val cw = bmp.width; val ch = bmp.height
             var o = Vision.ocr(bmp)
             var fromCrop = true; var flipped = false
             if (!Vision.isDashboard(o.lines)) {
@@ -137,6 +141,16 @@ class Prueba(
             }
             crop = Giro.upright(bmp)
             if (Vision.isDashboard(words)) { Tablero.upsideDown = flipped; if (fromCrop) Tablero.lastGood = RectF(r) }
+            if (z.texto) {
+                if (Vision.isDashboard(words) && fromCrop) {
+                    // La zona pasa a ser la que abarca todos los textos leídos en el recorte
+                    // (el recorte tiene 15 % de margen: si había textos cortados, la próxima foto los ve enteros)
+                    val b = Tablero.textBox(o.words, cw, ch, (Giro.turn + if (flipped) 180 else 0) % 360)
+                    val all = if (b == null) RectF(r) else RectF(m.left + b.left * m.width(), m.top + b.top * m.height(), m.left + b.right * m.width(), m.top + b.bottom * m.height())
+                    val g = Giro.toSensor(Tablero.margin(Giro.toUpright(all), 0.1f))
+                    textZone = Tablero.Zona(g, g.width() * g.height(), 0, 0f, true, Giro.toUpright(g), texto = true); textZoneAt = t
+                } else if (!Vision.isDashboard(words)) textZone = null
+            }
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
             val d = steady(Vision.parse(o.words))

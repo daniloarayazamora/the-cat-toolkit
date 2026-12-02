@@ -13,9 +13,10 @@ object Tablero {
      * [r]: en la foto tal como sale del sensor (para recortar y medir la luz); [u]: en la foto enderezada (ver [Giro]).
      * [azul]: qué tan azulada es (el tablero ~0,3–0,7; la multimedia blanca o rosada ~0). [seguro]: salió del filtro azulado.
      */
-    class Zona(val r: RectF, val area: Float, val brillo: Int, val azul: Float = 0f, val seguro: Boolean = false, val u: RectF = r) {
+    class Zona(val r: RectF, val area: Float, val brillo: Int, val azul: Float = 0f, val seguro: Boolean = false, val u: RectF = r,
+               val texto: Boolean = false) {
         override fun toString() = String.format(java.util.Locale.US, "x=%.0f y=%.0f w=%.0f h=%.0f (milésimas) brillo %d azul %.2f%s",
-            r.left * 1000, r.top * 1000, r.width() * 1000, r.height() * 1000, brillo, azul, if (seguro) " (tablero)" else "")
+            r.left * 1000, r.top * 1000, r.width() * 1000, r.height() * 1000, brillo, azul, if (texto) " (por sus textos)" else if (seguro) " (tablero)" else "")
     }
 
     private const val GAP = 0.06f
@@ -110,6 +111,36 @@ object Tablero {
             return z.area * near * shape * color * left * known
         }
         return out.sortedByDescending { score(it) }
+    }
+
+    /**
+     * El tablero, primero por color y forma; si no aparece (de día la pantalla se ve oscura y sin azul), leyendo la foto
+     * entera y ubicándolo por sus textos (km/h, %, km, ODO, Power, Charge, la hora). Nulo si no está por ningún lado.
+     */
+    fun findOrRead(jpeg: ByteArray): Zona? = find(jpeg).firstOrNull() ?: byText(jpeg)
+
+    private val KEY = Regex("""km\s*/?\s*h|ODO|Power|Charg|READY|\d\s*%|\d+\s*k[mn]|\d{1,2}:\d{2}""", RegexOption.IGNORE_CASE)
+
+    fun byText(jpeg: ByteArray): Zona? {
+        val full = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 2 }) ?: return null
+        val w = full.width; val h = full.height
+        val (o, flipped) = Vision.ocrEitherWay(full); full.recycle()
+        if (!Vision.isDashboard(o.lines)) return null
+        val deg = (Giro.turn + if (flipped) 180 else 0) % 360
+        val r = textBox(o.words, w, h, deg)?.let { Giro.toSensor(margin(Giro.toUpright(it, deg), 0.1f), deg) } ?: return null
+        return Zona(r, r.width() * r.height(), 0, 0f, true, Giro.toUpright(r), texto = true)
+    }
+
+    /**
+     * Rectángulo (fracciones, en la orientación del sensor) que abarca los textos propios del tablero, en una imagen de
+     * [w]×[h] leída enderezada [deg] grados (las cajas de las palabras vienen en la imagen enderezada).
+     */
+    fun textBox(words: List<Vision.Word>, w: Int, h: Int, deg: Int): RectF? {
+        val keys = words.filter { KEY.containsMatchIn(it.t) }.ifEmpty { return null }
+        val uw = if (deg % 180 == 90) h else w; val uh = if (deg % 180 == 90) w else h
+        val box = android.graphics.Rect(keys[0].r); keys.forEach { box.union(it.r) }
+        val u = RectF(box.left.toFloat() / uw, box.top.toFloat() / uh, box.right.toFloat() / uw, box.bottom.toFloat() / uh)
+        return Giro.toSensor(u, deg)
     }
 
     /** Agranda la zona un [m] de su tamaño por lado (para no cortar bordes), sin salirse del cuadro. */

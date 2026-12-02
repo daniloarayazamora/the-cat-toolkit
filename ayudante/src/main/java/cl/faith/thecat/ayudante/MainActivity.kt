@@ -541,7 +541,8 @@ class MainActivity : Activity() {
             "detectar" -> java.io.File(getExternalFilesDir(null), "prueba/${a.getOrElse(1) { "" }}").listFiles()
                 ?.filter { it.name.startsWith("completa") }?.sortedBy { it.name }?.forEach { f ->
                     val zs = Tablero.find(f.readBytes())
-                    log("detectar ${f.name}: " + (zs.firstOrNull()?.toString() ?: "nada") + "  (de ${zs.size})")
+                    val z = zs.firstOrNull() ?: Tablero.byText(f.readBytes())?.also { log("detectar ${f.name}: por texto") }
+                    log("detectar ${f.name}: " + (z?.toString() ?: "nada") + "  (de ${zs.size})")
                 }
             "vista" -> { cam.previewTurn = a.getOrNull(1)?.toFloatOrNull() ?: 0f
                 prefs.edit().putFloat("vista_giro", cam.previewTurn).apply(); runOnUiThread { cam.fitPreview() } }
