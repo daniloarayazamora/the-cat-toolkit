@@ -570,6 +570,7 @@ object Drive {
                 }
             }.getOrDefault(emptyList())
             val loc = location?.takeIf { wall - it.time < 10_000 }
+            val hintHere = hints.firstOrNull { it.startM <= 0 && it.endM > 0 }
             recorder?.write(TripRecorder.Row(
                 utcMs = wall, lat = loc?.latitude, lon = loc?.longitude,
                 gpsAlt = loc?.takeIf { it.hasAltitude() }?.altitude,
@@ -579,7 +580,8 @@ object Drive {
                 gradePercent = e.estimator.gradePercent()?.let { e.gradeBias.correct(it) },
                 pressureHpa = null, cruise = false,
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
-                headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) }))
+                headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) },
+                hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up))
             updateWeather(loc, wall)
             runCatching {
                 morning.feed(loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 } ?: s.speedKmh?.toDouble(),

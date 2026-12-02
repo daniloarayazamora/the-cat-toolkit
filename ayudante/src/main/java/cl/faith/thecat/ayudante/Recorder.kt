@@ -141,6 +141,14 @@ class Recorder(
         if (ok) {
             val d = Vision.parse(o.words)
             if ((d.speed ?: 0) >= 5) Vision.anda()
+            // Lo leído queda en el viaje (crucero = velocidad fijada; 0 = activado sin velocidad; vacío = no se vio)
+            dir?.let { dd ->
+                val f = File(dd, "lecturas.csv")
+                runCatching {
+                    if (!f.exists()) f.writeText("t_ms,vel_kmh,crucero_kmh,bateria_pct,autonomia_km,odo_km\n")
+                    f.appendText(listOf(lastPhotoAt, d.speed, d.cruise, d.bat, d.rangeKm, d.odo).joinToString(",") { it?.toString() ?: "" } + "\n")
+                }
+            }
             log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: $d")
         }
     }
