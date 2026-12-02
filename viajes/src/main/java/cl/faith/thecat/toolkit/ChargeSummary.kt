@@ -46,10 +46,12 @@ data class ChargeSummary(
                 !fresh -> "no está cargando (sin conexión con el cargador)"
                 else -> (ChargerStatus.STATES[st.state] ?: st.state).replaceFirstChar { ch -> ch.uppercase() }
             }
+            // Sin "≈" si el % es un dato (lleno validado, leído o indicado sin nada estimado después)
+            val ap = if (soc != null && Charger.socExact(c)) "" else "≈ "
             val title = when {
-                soc != null && active -> "Auto ≈ $soc %" + if (goal < 100) " → $goal %" else ""
-                soc != null && !fresh && st != null -> "Auto ≈ $soc %"
-                soc != null -> "Auto ≈ $soc % · $state"
+                soc != null && active -> "Auto $ap$soc %" + if (goal < 100) " → $goal %" else ""
+                soc != null && !fresh && st != null -> "Auto $ap$soc %"
+                soc != null -> "Auto $ap$soc % · $state"
                 else -> state.replaceFirstChar { it.uppercase() }
             }
             val sessKwh = Charger.sessionKwh(c)
