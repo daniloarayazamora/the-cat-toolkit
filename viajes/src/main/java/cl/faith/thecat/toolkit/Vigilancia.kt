@@ -55,6 +55,12 @@ object Vigilancia {
         if (j.optString("t") == "bateria_viaje") {
             // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó
             // tarde (guardada en el Sidekick sin internet) de antes de este viaje no sirve.
+            if (!Drive.active) {
+                // Sin viaje (auto detenido con el tablero encendido): es el % actual, como cualquier lectura (3-dic)
+                val s = j.optInt("soc", -1)
+                if (s in 0..100) tripBattery(c, JSONObject().put("t", "bateria").put("soc", s).put("lectura_ts", j.optLong("ts")))
+                return
+            }
             if (j.optLong("ts") in 1 until Drive.startedAt - 5 * 60_000L) return
             Drive.onDashBattery(j.optInt("soc", -1).takeIf { it in 0..100 }, j.optBoolean("bajo10"))
             return
@@ -105,21 +111,27 @@ object Vigilancia {
         val trip = runCatching { Store(c).latest() }.getOrNull()
         val id = trip?.optLong("id") ?: 0L
         val ok = !Drive.active && trip != null && at >= trip.optLong("inicio") && at <= trip.optLong("fin") + 12 * 60_000L
-        if (!ok) {
-            // No calza con el viaje (no se detectó, o la lectura es de después): igual es el % del auto en ese momento.
-            // Se usa como % actual si es de las últimas 12 h, más nueva que el último % confirmado y sin carga desde entonces.
-            val when_ = at.takeIf { it > 0 } ?: System.currentTimeMillis()
-            if (!Drive.active && System.currentTimeMillis() - when_ < 12 * 3600_000L && Charger.readingStillValid(c, when_)) {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Charger.setArrival(c, soc, id.takeIf { it > 0 } ?: System.currentTimeMillis())
-                    Events.add("batería: $soc % leído en el tablero por el Sidekick (fuera de un viaje): se usa como % actual")
-                }
-            } else Events.add("batería del tablero $soc % (teléfono del auto): no corresponde al último viaje y es más vieja que el % actual, no se usa")
-            return
-        }
+        if (!ok) { applyAsCurrent(c, soc, at, "no corresponde al último viaje"); return }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             Charger.setArrival(c, soc, id)
             Events.add("llegada: $soc % leído en el tablero por el teléfono del auto" + (if (j.has("odo")) " (ODO ${j.optInt("odo")} km)" else ""))
+        }
+    }
+
+    /**
+     * Lectura del tablero que no calza con un viaje (viaje no detectado, auto detenido con el tablero encendido): igual es
+     * el % del auto en ese momento. Se usa como % actual si es de las últimas 12 h, más nueva que el último % confirmado y
+     * sin carga desde entonces (3-dic).
+     */
+    private fun applyAsCurrent(c: Context, soc: Int, at0: Long, why: String) {
+        val at = at0.takeIf { it > 0 } ?: System.currentTimeMillis()
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Events.init(c)
+            if (!Drive.active && System.currentTimeMillis() - at < 12 * 3600_000L && Charger.readingStillValid(c, at)) {
+                val id = runCatching { Store(c).latest()?.optLong("id") }.getOrNull()?.takeIf { it > 0 } ?: System.currentTimeMillis()
+                Charger.setArrival(c, soc, id)
+                Events.add("batería: $soc % leído en el tablero por el Sidekick ($why): se usa como % actual")
+            } else Events.add("batería del tablero $soc % (Sidekick, $why): más vieja que el % actual o hubo carga después, no se usa")
         }
     }
 
@@ -150,7 +162,8 @@ object Vigilancia {
             // Puede llegar antes de que el Moto note el viaje: se espera hasta 5 min
             if (!Drive.active && tries < 5) { h.postDelayed({ departureBattery(c, j, tries + 1) }, 60_000L); return@post }
             if (Drive.sidekickStart) return@post   // ya llegó (por internet o Bluetooth)
-            if (!Drive.active || at < Drive.startedAt - 5 * 60_000L) { Events.add("salida $soc % (Sidekick): no hay viaje en curso, no se usa"); return@post }
+            if (!Drive.active) { applyAsCurrent(c, soc, at, "salida sin viaje en curso"); return@post }
+            if (at < Drive.startedAt - 5 * 60_000L) { Events.add("salida $soc % (Sidekick): es de antes del viaje, no se usa"); return@post }
             Drive.setStartSoc(soc)
             if (ArrivalPanel.departure) ArrivalPanel.hide()
             Events.add("salida: $soc % leído en el tablero por el Sidekick")
