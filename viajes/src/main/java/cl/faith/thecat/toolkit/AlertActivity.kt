@@ -46,7 +46,9 @@ class AlertActivity : Activity() {
                 stop(); kotlin.concurrent.thread { runCatching { Vigilancia.command("sirena", org.json.JSONObject().put("arg", "60")) } }
                 android.widget.Toast.makeText(context, "Pedido: la sirena suena 1 minuto.", android.widget.Toast.LENGTH_LONG).show() } })
             addView(Button(context).apply { text = "Vigilancia del auto"; setOnClickListener { stop(); startActivity(Intent(context, VigilanciaActivity::class.java)) } })
-            addView(Button(context).apply { text = "Detener"; textSize = 22f; setOnClickListener { stop(); getSystemService(android.app.NotificationManager::class.java).cancel(70); finish() } })
+            addView(Button(context).apply { text = "Detener"; textSize = 22f; setOnClickListener {
+                // Reconocer la alarma es apretar Detener (un toque cualquiera no: 2-dic, la pantalla al encenderse la reconocía sola)
+                RelojAviso.ack(this@AlertActivity, "Detener"); stop(); getSystemService(android.app.NotificationManager::class.java).cancel(70); finish() } })
         })
         player = runCatching {
             MediaPlayer().apply {
@@ -60,6 +62,4 @@ class AlertActivity : Activity() {
     /** Calla el sonido; la notificación queda hasta "Detener" (o su botón Apagar). */
     private fun stop() { runCatching { player?.stop(); player?.release() }; player = null }
     override fun onDestroy() { stop(); super.onDestroy() }
-    /** Tocaste la pantalla de alarma: ya la estás revisando (la alerta se abre sola, así que abrirla no cuenta). */
-    override fun onUserInteraction() { super.onUserInteraction(); RelojAviso.ack(this, "pantalla de alarma") }
 }

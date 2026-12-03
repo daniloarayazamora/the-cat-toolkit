@@ -219,8 +219,8 @@ class Guard(
      * Si en [CALL_AFTER_MS] no revisaste la alarma en el Moto (el reloj vibró y no tomaste el teléfono), te llama: la llamada
      * hace vibrar el reloj sin parar. Una vez por alarma.
      */
-    private fun callIfUnseen(since: Long) = Thread {
-        Thread.sleep(CALL_AFTER_MS)
+    private fun callIfUnseen(since: Long, after: Long = CALL_AFTER_MS) = Thread {
+        Thread.sleep(after)
         if (seenAt >= since) return@Thread
         val tel = SinRed.owner(ctx) ?: return@Thread log("alarma sin revisar, pero no hay número del dueño para llamar")
         // Llama hasta que la reconozcas (contestar la llamada o tocar la alerta en el Moto manda "visto"), a lo más 5 veces
@@ -241,6 +241,9 @@ class Guard(
             "prueba" -> if (j.optString("arg") == "sms") {
                 val r = SinRed.alert(ctx, log, force = true)
                 notifyMoto("info", JSONObject().put("texto", "Prueba del aviso sin internet: $r."))
+            } else if (j.optString("arg") == "llamada") {
+                // Solo las llamadas (sin aviso previo): llama hasta que contestes, a lo más 5 veces
+                callIfUnseen(System.currentTimeMillis(), 0L)
             } else if (j.optString("arg") == "reloj") {
                 // Prueba completa: aviso como alarma (el reloj vibra cada 20 s) y llamada si no la revisas en 2 min
                 val t0 = System.currentTimeMillis()
