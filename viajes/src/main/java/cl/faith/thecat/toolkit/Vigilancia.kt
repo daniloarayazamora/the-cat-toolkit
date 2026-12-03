@@ -105,7 +105,18 @@ object Vigilancia {
         val trip = runCatching { Store(c).latest() }.getOrNull()
         val id = trip?.optLong("id") ?: 0L
         val ok = !Drive.active && trip != null && at >= trip.optLong("inicio") && at <= trip.optLong("fin") + 12 * 60_000L
-        if (!ok) { Events.add("batería del tablero $soc % (teléfono del auto): no corresponde al último viaje, no se usa"); return }
+        if (!ok) {
+            // No calza con el viaje (no se detectó, o la lectura es de después): igual es el % del auto en ese momento.
+            // Se usa como % actual si es de las últimas 12 h, más nueva que el último % confirmado y sin carga desde entonces.
+            val when_ = at.takeIf { it > 0 } ?: System.currentTimeMillis()
+            if (!Drive.active && System.currentTimeMillis() - when_ < 12 * 3600_000L && Charger.readingStillValid(c, when_)) {
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    Charger.setArrival(c, soc, id.takeIf { it > 0 } ?: System.currentTimeMillis())
+                    Events.add("batería: $soc % leído en el tablero por el Sidekick (fuera de un viaje): se usa como % actual")
+                }
+            } else Events.add("batería del tablero $soc % (teléfono del auto): no corresponde al último viaje y es más vieja que el % actual, no se usa")
+            return
+        }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             Charger.setArrival(c, soc, id)
             Events.add("llegada: $soc % leído en el tablero por el teléfono del auto" + (if (j.has("odo")) " (ODO ${j.optInt("odo")} km)" else ""))

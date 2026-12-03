@@ -417,6 +417,16 @@ object Charger {
             .maxByOrNull { it.optLong("fin") }?.let { it.optLong("fin") to it.getInt("pct_fin") }
     }.getOrNull()
 
+    /**
+     * ¿Una lectura del tablero hecha a las [at] sirve como % actual? (3-dic) Sí si es más nueva que el último % confirmado
+     * (llegada, Indicar %, lectura anterior), no se ha cargado desde entonces y no está cargando ahora en la casa.
+     */
+    fun readingStillValid(c: Context, at: Long): Boolean {
+        if (homeCharging() || at <= prefs(c).getLong("arrival_ms", 0L)) return false
+        val charged = runCatching { ChargeLog(c).all().any { it.optBoolean("en_curso") || it.optLong("inicio") > at || it.optLong("fin") > at } }.getOrDefault(false)
+        return !charged
+    }
+
     /** Si no hay % estimado, sacarlo del historial (al partir un viaje, para saber con cuánto sale). */
     fun ensureEstimate(c: Context) {
         val p = prefs(c)
