@@ -365,8 +365,20 @@ class Guard(
         }.apply { isDaemon = true }.start()
     }
 
-    fun onCommand(j: JSONObject) = work.execute {
-        log("orden del Moto: ${j.optString("t")}")
+    /** Órdenes ya recibidas (tipo@hora): la misma puede llegar por Bluetooth y por internet. */
+    private val seenOrders = LinkedHashMap<String, Long>()
+
+    fun onCommand(j: JSONObject, via: String = "internet") {
+        val now = System.currentTimeMillis()
+        synchronized(seenOrders) {
+            seenOrders.entries.removeAll { now - it.value > 20 * 60_000L }
+            if (seenOrders.put(j.optString("t") + "@" + j.optLong("ts"), now) != null) { log("orden repetida (${j.optString("t")}, por $via): ya la hice"); return }
+        }
+        runCommand(j, via)
+    }
+
+    private fun runCommand(j: JSONObject, via: String) = work.execute {
+        log("orden del Moto por $via: ${j.optString("t")}")
         when (j.optString("t")) {
             "visto" -> { seenAt = System.currentTimeMillis(); log("el dueño revisó la alarma: no llamo") }
             "prueba" -> if (j.optString("arg") == "sms") {

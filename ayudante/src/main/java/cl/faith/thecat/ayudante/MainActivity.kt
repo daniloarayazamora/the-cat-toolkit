@@ -358,6 +358,12 @@ class MainActivity : Activity() {
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
+            // Orden del Moto por Bluetooth: el mismo mensaje firmado que por Firebase (se verifica firma y hora)
+            "orden" -> {
+                val j = runCatching { org.json.JSONObject(c.trim().substringAfter(' ')) }.getOrNull()
+                val m = j?.let { Fcm.unpack(mapOf("m" to it.optString("m"), "s" to it.optString("s"))) }
+                if (m == null) "orden rechazada (firma u hora)" else { guard.onCommand(m, "Bluetooth"); "orden recibida: ${m.optString("t")}" }
+            }
             "actualizar" -> if (a.getOrNull(1) == "instalar" || a.getOrNull(1) == "seguir") {
                 val r = pendingUpdate
                 when {
@@ -575,7 +581,7 @@ class MainActivity : Activity() {
         fun d(n: Int) = a.getOrNull(n)?.takeIf { it != "-" }?.toDouble()
         when (a[0]) {
             // Una orden de vigilancia como si llegara del Moto (pruebas por adb): orden <t> [arg]
-            "orden" -> guard.onCommand(org.json.JSONObject().put("t", a.getOrElse(1) { "" }).apply { a.getOrNull(2)?.let { put("arg", it) } })
+            "orden" -> guard.onCommand(org.json.JSONObject().put("t", a.getOrElse(1) { "" }).put("ts", System.currentTimeMillis()).apply { a.getOrNull(2)?.let { put("arg", it) } })
             "advertir" -> guard.warn(a.getOrNull(1)?.toIntOrNull() ?: 1)
             "decir" -> tts?.speak(line.trim().substringAfter(' '), android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "d")
             "foto" -> runOnUiThread {

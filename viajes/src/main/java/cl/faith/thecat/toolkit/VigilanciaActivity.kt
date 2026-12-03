@@ -30,8 +30,8 @@ class VigilanciaActivity : Activity() {
     override fun onResume() { super.onResume(); render() }
 
     private fun send(cmd: String, extra: JSONObject = JSONObject(), done: String) = thread {
-        val r = runCatching { Vigilancia.command(cmd, extra) }
-        runOnUiThread { Toast.makeText(this, r.exceptionOrNull()?.let { "No se pudo: ${it.message}" } ?: done, Toast.LENGTH_LONG).show() }
+        val r = runCatching { Vigilancia.order(this, cmd, extra) }
+        runOnUiThread { Toast.makeText(this, r.exceptionOrNull()?.let { "No se pudo (sin Bluetooth ni internet): ${it.message}" } ?: "$done (por ${r.getOrNull()})", Toast.LENGTH_LONG).show() }
     }
 
     /** Resultado de la última orden a la cámara del tablero (se muestra bajo sus botones). */

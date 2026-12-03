@@ -31,6 +31,20 @@ object Vigilancia {
     /** Manda una orden al teléfono del auto (bloqueante; llamar fuera del hilo principal). */
     fun command(cmd: String, extra: JSONObject = JSONObject()) = Fcm.send(Fcm.TOPIC_COMMANDS, Fcm.pack(cmd, extra))
 
+    /**
+     * Orden al Sidekick (3-dic, pedido del usuario: siempre por Bluetooth): el mismo mensaje firmado que va por Firebase
+     * se manda primero por Bluetooth ("orden {…}"); si no lo encuentra o no la acepta, por internet. El Sidekick descarta
+     * la misma orden repetida. Devuelve por dónde salió; lanza si no salió por ninguno. Bloquea (≤ ~20 s): fuera del hilo principal.
+     */
+    fun order(c: Context, cmd: String, extra: JSONObject = JSONObject()): String {
+        val m = Fcm.pack(cmd, JSONObject(extra.toString()))
+        val ble = runCatching { CamLink(c.applicationContext).use { it.connect(8_000); it.request("orden " + JSONObject(m).toString()).text } }
+        if (ble.getOrNull()?.startsWith("orden recibida") == true) { CarPhoneWatch.markSeen(c.applicationContext); return "Bluetooth" }
+        Events.init(c); Events.add("orden '$cmd' al Sidekick: sin Bluetooth (${ble.exceptionOrNull()?.message ?: ble.getOrNull()}), va por internet")
+        Fcm.send(Fcm.TOPIC_COMMANDS, m)
+        return "internet"
+    }
+
     /** Separa el texto de los enlaces ("Trasera: https://…" en líneas propias): el texto queda corto y los enlaces como botones. */
     fun split(j: JSONObject): Pair<String, List<Pair<String, String>>> {
         val links = mutableListOf<Pair<String, String>>()
@@ -265,11 +279,11 @@ class SidekickUpdateAction : android.content.BroadcastReceiver() {
         val app = c.applicationContext
         val done = goAsync()
         Thread {
-            val ok = runCatching { Vigilancia.command("camactualizar", JSONObject().put("arg", arg)) }.isSuccess
-            Events.init(app); Events.add("Sidekick, actualización: \"$arg\" ${if (ok) "enviado" else "no se pudo enviar (sin internet)"}")
+            val via = runCatching { Vigilancia.order(app, "camactualizar", JSONObject().put("arg", arg)) }.getOrNull()
+            Events.init(app); Events.add("Sidekick, actualización: \"$arg\" ${via?.let { "enviado por $it" } ?: "no se pudo enviar (sin Bluetooth ni internet)"}")
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                android.widget.Toast.makeText(app, if (ok) (if (arg == "instalar") "Sidekick: instalando…" else "Sidekick sigue con su versión")
-                    else "No se pudo avisar al Sidekick (sin internet)", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(app, if (via != null) (if (arg == "instalar") "Sidekick: instalar (por $via)" else "Sidekick sigue con su versión (por $via)")
+                    else "No se pudo avisar al Sidekick (sin Bluetooth ni internet)", android.widget.Toast.LENGTH_LONG).show()
             }
             done.finish()
         }.start()

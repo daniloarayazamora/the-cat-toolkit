@@ -67,6 +67,6 @@ object RelojAviso {
         main.removeCallbacks(tick)
         c.getSystemService(NotificationManager::class.java).cancel(ID)
         Events.init(c); Events.add("alarma revisada ($why): el reloj se calla y el auto no llama")
-        Thread { runCatching { Vigilancia.command("visto") } }.start()
+        Thread { runCatching { Vigilancia.order(c, "visto") } }.start()
     }
 }
