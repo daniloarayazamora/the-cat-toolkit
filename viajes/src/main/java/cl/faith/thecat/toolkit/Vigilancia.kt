@@ -112,7 +112,7 @@ object Vigilancia {
             .setCategory(Notification.CATEGORY_ALARM).setFullScreenIntent(pi, true).setContentIntent(pi)
             // Queda fija (no se borra al tocarla ni deslizándola) hasta apagarla con su botón o con Detener en la alerta
             .setOngoing(true).setAutoCancel(false)
-            .addAction(Notification.Action.Builder(null, "Apagar", PendingIntent.getBroadcast(c, 71,
+            .addAction(Notification.Action.Builder(null, "Silenciar", PendingIntent.getBroadcast(c, 71,
                 Intent(c, AlarmOff::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
         c.getSystemService(NotificationManager::class.java).notify(70, n)
@@ -137,9 +137,12 @@ object Vigilancia {
     }
 }
 
-/** Botón "Apagar" de la notificación de alarma. */
+/**
+ * Botón "Silenciar" de la notificación de alarma: solo calla el teléfono. NO reconoce la alarma (el reloj sigue y vienen
+ * SMS y llamadas): para eso hay que abrir la alerta y apretar Detener, o contestar la llamada del auto.
+ */
 class AlarmOff : android.content.BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { c.getSystemService(NotificationManager::class.java).cancel(70); RelojAviso.ack(c, "Apagar") }
+    override fun onReceive(c: Context, i: Intent) { AlertActivity.silence(); Events.init(c); Events.add("alarma silenciada en el teléfono (sigue sin reconocer)") }
 }
 
 /** Recibe los mensajes de Firebase (firmados) y se los pasa a Vigilancia. */

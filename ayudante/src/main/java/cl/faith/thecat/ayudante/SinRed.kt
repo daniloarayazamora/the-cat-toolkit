@@ -27,18 +27,22 @@ object SinRed {
         val now = System.currentTimeMillis()
         if (!force && now - lastAt < 600_000) return "SMS y llamada ya hechos hace poco"
         lastAt = now
-        val ts = now / 1000
-        val hora = SimpleDateFormat("HH:mm", Locale.US).format(Date(now))
-        // Texto corto y sin tildes ni emojis: cabe en un solo SMS
-        val body = "Alarma del auto $hora [JAC-ALARMA $ts ${Fcm.sign("alarma|$ts")}]"
-        val sms = runCatching {
-            c.getSystemService(SmsManager::class.java).sendTextMessage(tel, null, body, null, null); "SMS enviado"
-        }.getOrElse { "SMS falló: ${it.message}" }
+        val sms = sms(c, tel)
         log("sin red: $sms")
         Thread.sleep(8_000)   // que el SMS llegue antes que la llamada
         val call = call(c, tel, 30)
         log("sin red: $call")
         return "$sms, $call"
+    }
+
+    /** SMS firmado de alarma (el Moto lo reconoce por la firma). */
+    fun sms(c: Context, tel: String): String {
+        val now = System.currentTimeMillis(); val ts = now / 1000
+        val hora = SimpleDateFormat("HH:mm", Locale.US).format(Date(now))
+        // Texto corto y sin tildes ni emojis: cabe en un solo SMS
+        val body = "Alarma del auto $hora [JAC-ALARMA $ts ${Fcm.sign("alarma|$ts")}]"
+        return runCatching { c.getSystemService(SmsManager::class.java).sendTextMessage(tel, null, body, null, null); "SMS enviado" }
+            .getOrElse { "SMS falló: ${it.message}" }
     }
 
     /** Llama al número y corta sola a los [seconds] s (bloqueante). */

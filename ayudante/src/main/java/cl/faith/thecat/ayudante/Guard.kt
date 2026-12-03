@@ -206,8 +206,10 @@ class Guard(
         alarmAt = System.currentTimeMillis(); publishStatus()
         if (messageOn) warn()
         // Sin internet: SMS firmado y llamada al dueño (si el teléfono tiene chip)
-        if (!notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))) SinRed.alert(ctx, log)
-        else callIfUnseen(alarmAt)
+        // Ciclo: primero el aviso por internet (alerta en el Moto y reloj cada 20 s); si en 2 min no la revisas, SMS y
+        // llamadas. Sin internet, SMS y llamadas al tiro. Revisar la alerta en el Moto (o contestar) corta la fila.
+        val online = notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))
+        escalate(alarmAt, if (online) CALL_AFTER_MS else 0L)
         // Después, evidencia: ubicación, fotos de ambas cámaras y audio
         evidence("Alarma: fotos, ubicación y audio", withAudio = true)
     }
@@ -215,24 +217,36 @@ class Guard(
     /** Cuándo el dueño revisó la alarma en el Moto (orden "visto"). */
     @Volatile private var seenAt = 0L
 
+    /** Hay una fila de avisos por teléfono en curso (una sola a la vez). */
+    @Volatile private var escalating = false
+
     /**
-     * Si en [CALL_AFTER_MS] no revisaste la alarma en el Moto (el reloj vibró y no tomaste el teléfono), te llama: la llamada
-     * hace vibrar el reloj sin parar. Una vez por alarma.
+     * Fila de avisos por teléfono si no revisaste la alarma en el Moto: tras [after], un SMS firmado y luego llamadas (cada
+     * una hace vibrar el reloj sin parar), hasta [CALLS]. Se corta apenas llega "visto" (revisaste la alerta o contestaste).
      */
-    private fun callIfUnseen(since: Long, after: Long = CALL_AFTER_MS) = Thread {
-        Thread.sleep(after)
-        if (seenAt >= since) return@Thread
-        val tel = SinRed.owner(ctx) ?: return@Thread log("alarma sin revisar, pero no hay número del dueño para llamar")
-        // Llama hasta que la reconozcas (contestar la llamada o tocar la alerta en el Moto manda "visto"), a lo más 5 veces
-        for (k in 1..CALLS) {
-            if (seenAt >= since) break
-            log("alarma sin revisar: llamada $k de $CALLS al dueño")
-            SinRed.call(ctx, tel, 45) { seenAt >= since }
-            if (seenAt >= since) { log("alarma reconocida: dejo de llamar"); break }
-            Thread.sleep(15_000)
-        }
-        notifyMoto("info", JSONObject().put("texto", if (seenAt >= since) "Alarma reconocida." else "No reconociste la alarma: te llamé $CALLS veces."))
-    }.apply { isDaemon = true }.start()
+    private fun escalate(since: Long, after: Long = CALL_AFTER_MS) {
+        if (escalating) return
+        escalating = true
+        Thread {
+            try {
+                val end = System.currentTimeMillis() + after
+                while (System.currentTimeMillis() < end && seenAt < since) Thread.sleep(1_000)
+                if (seenAt >= since) return@Thread
+                val tel = SinRed.owner(ctx) ?: return@Thread log("alarma sin revisar, pero no hay número del dueño")
+                log("alarma sin revisar: SMS ${SinRed.sms(ctx, tel)}")
+                Thread.sleep(8_000)
+                for (k in 1..CALLS) {
+                    if (seenAt >= since) break
+                    log("alarma sin revisar: llamada $k de $CALLS al dueño")
+                    SinRed.call(ctx, tel, 45) { seenAt >= since }
+                    if (seenAt >= since) break
+                    Thread.sleep(15_000)
+                }
+                log(if (seenAt >= since) "alarma reconocida: se corta la fila" else "fila terminada sin respuesta")
+                notifyMoto("info", JSONObject().put("texto", if (seenAt >= since) "Alarma reconocida." else "No reconociste la alarma: SMS y $CALLS llamadas."))
+            } finally { escalating = false }
+        }.apply { isDaemon = true }.start()
+    }
 
     fun onCommand(j: JSONObject) = work.execute {
         log("orden del Moto: ${j.optString("t")}")
@@ -243,11 +257,11 @@ class Guard(
                 notifyMoto("info", JSONObject().put("texto", "Prueba del aviso sin internet: $r."))
             } else if (j.optString("arg") == "llamada") {
                 // Solo las llamadas (sin aviso previo): llama hasta que contestes, a lo más 5 veces
-                callIfUnseen(System.currentTimeMillis(), 0L)
+                escalate(System.currentTimeMillis(), 0L)
             } else if (j.optString("arg") == "reloj") {
                 // Prueba completa: aviso como alarma (el reloj vibra cada 20 s) y llamada si no la revisas en 2 min
                 val t0 = System.currentTimeMillis()
-                if (notifyMoto("prueba", JSONObject().put("texto", "Prueba del aviso al reloj: revisa la alarma en el teléfono antes de 2 min o te llamo."))) callIfUnseen(t0)
+                if (notifyMoto("prueba", JSONObject().put("texto", "Prueba del ciclo de alarma: revisa la alerta en el teléfono (Detener) antes de 2 min o vienen SMS y llamadas."))) escalate(t0)
             } else notifyMoto("prueba", JSONObject().put("texto", "Prueba OK: el teléfono del auto recibe órdenes y avisa."))
             "telefono" -> {
                 prefs.edit().putString("tel_dueno", j.optString("arg").filter { it.isDigit() || it == '+' }).apply()
