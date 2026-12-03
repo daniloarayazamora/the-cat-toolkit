@@ -183,7 +183,7 @@ class Recorder(
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()
-            if ((d.speed ?: 0) >= 5) Vision.anda()
+            if ((d.speed ?: 0) >= 5) { Vision.anda(); movingAt = lastPhotoAt }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
             if (d.bat != null && d.odo != null) {
@@ -235,6 +235,31 @@ class Recorder(
 
     /** Última batería segura del tablero en este viaje (y cuándo); al terminar se manda al Moto como % de llegada. */
     @Volatile private var zeroAt = 0L
+    /** Última vez que el tablero dijo ≥ 5 km/h. */
+    @Volatile private var movingAt = 0L
+    /** Segundos seguidos fuera del soporte, y si ya se avisó el fin del viaje (hasta volver a ponerlo). */
+    private var offMountS = 0
+    private var endSent = false
+    /** Sacaste el teléfono del soporte con el auto detenido: terminó el viaje (lo llama el sensor, una vez). */
+    @Volatile var onUnmounted: (() -> Unit)? = null
+
+    /**
+     * Cada segundo: con el auto detenido (el tablero dijo 0 km/h después de la última vez que anduvo, o 45 s sin
+     * vibración), si el teléfono lleva 4 s fuera de la posición del soporte, lo sacaste al bajarte: fin del viaje.
+     */
+    private fun checkMount(g: DoubleArray, sec: Long) {
+        val ref = mountGrav ?: return
+        if (angle(g, ref) < SOPORTE_DEG) { if (offMountS == 0) endSent = false; offMountS = 0; return }
+        if (++offMountS < 4 || endSent) return
+        val now = System.currentTimeMillis()
+        // Hubo viaje hace poco (grabando, o anduvo en la última media hora: a veces pausas el Sidekick antes de sacarlo)
+        if (!active && now - movingAt > 30 * 60_000L) return
+        val stoppedDash = zeroAt > movingAt && now - movingAt > 20_000
+        val stoppedVib = motionSec.count { sec - it in 15..60 } < 5   // quieto antes de tomarlo (la mano también vibra)
+        if (!stoppedDash && !stoppedVib) return
+        endSent = true
+        runCatching { onUnmounted?.invoke() }
+    }
     @Volatile private var lastBat: Int? = null
     @Volatile private var lastBatAt = 0L
     @Volatile private var lastOdo: Int? = null
@@ -285,7 +310,7 @@ class Recorder(
         }
         val sec = t / 1000
         if (sec != curSec) {
-            if (curSum[3] > 0) gravSec[(curSec % 60).toInt()].let { a -> a[0] = curSum[0] / curSum[3]; a[1] = curSum[1] / curSum[3]; a[2] = curSum[2] / curSum[3]; a[3] = curSec.toDouble() }
+            if (curSum[3] > 0) gravSec[(curSec % 60).toInt()].let { a -> a[0] = curSum[0] / curSum[3]; a[1] = curSum[1] / curSum[3]; a[2] = curSum[2] / curSum[3]; a[3] = curSec.toDouble(); checkMount(a, sec) }
             curSec = sec; curSum.fill(0.0)
         }
         curSum[0] += e.values[0]; curSum[1] += e.values[1]; curSum[2] += e.values[2]; curSum[3] += 1.0

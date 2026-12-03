@@ -52,6 +52,16 @@ object Vigilancia {
 
     fun onMessage(c: Context, j: JSONObject) {
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
+        if (j.optString("t") == "fin_viaje") {
+            // Sacaste el Sidekick del soporte con el auto detenido: el viaje terminó (no hay que esperar que camines)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Events.init(c)
+                if (Drive.active && System.currentTimeMillis() - Drive.startedAt > 60_000L) {
+                    Events.add("fin del viaje: sacaste el Sidekick del soporte"); Drive.stop(c)
+                }
+            }
+            return
+        }
         // Historial (últimos 40)
         val h = history(c); h.put(j)
         val keep = JSONArray(); for (i in maxOf(0, h.length() - 40) until h.length()) keep.put(h.get(i))
