@@ -158,14 +158,21 @@ class ReceiverService : Service() {
 
     private val screenReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            getSystemService(NotificationManager::class.java).notify(ID_SERVICE, serviceNotification())
+            val nm = getSystemService(NotificationManager::class.java)
+            // Al desbloquear, el aviso llega con el bloqueo aún marcado (3-dic quedaba solo la pila): forzar la completa
+            // y volver a armarla un momento después, cuando Android ya terminó la transición
+            unlockedHint = i.action == Intent.ACTION_USER_PRESENT
+            nm.notify(ID_SERVICE, serviceNotification())
+            unlockedHint = false
+            loop.postDelayed({ nm.notify(ID_SERVICE, serviceNotification()) }, 1_500)
         }
     }
 
     /** Pantalla apagada o con el bloqueo puesto. */
-    private fun locked(): Boolean =
+    @Volatile private var unlockedHint = false
+    private fun locked(): Boolean = !unlockedHint && (
         !getSystemService(android.os.PowerManager::class.java).isInteractive ||
-            getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+            getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
 
     override fun onDestroy() {
         loop.removeCallbacksAndMessages(null)
@@ -381,6 +388,7 @@ class ReceiverService : Service() {
             soc = Charger.estimatedSoc ?: ext?.socAt(now) ?: (if (hasCharger) null else Charger.lastConfirmed(this@ReceiverService)?.toDouble())
             charging = (st != null && st.fresh(now) && st.charging) || ext != null
             target = Charger.target(this@ReceiverService)
+            exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(this@ReceiverService)
             this.compact = compact
             link = if (!hasCharger) null else when {
                 st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
