@@ -433,8 +433,15 @@ class MainActivity : Activity() {
         info.text = lines.joinToString("\n")
     }
 
+    private val logFmt = java.text.SimpleDateFormat("dd/MM HH:mm:ss", java.util.Locale.US)
     fun log(s: String) {
         Log.i("Ayudante", s)
+        // También a files/registro.txt (3-dic): se sube a Drive para revisarlo sin adb
+        synchronized(logFmt) { runCatching {
+            val f = java.io.File(filesDir, "registro.txt")
+            f.appendText(logFmt.format(java.util.Date()) + "  " + s.replace("\n", " ⏎ ") + "\n")
+            if (f.length() > 600_000) f.writeText(f.readLines().takeLast(3000).joinToString("\n", postfix = "\n"))
+        } }
         runOnUiThread {
             lines.addLast(s); while (lines.size > 14) lines.removeFirst()
             logView.text = lines.joinToString("\n")

@@ -65,6 +65,7 @@ class Guard(
         if (robbery) startRobbery()
         Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
         Thread { while (true) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
+        Thread { Thread.sleep(60_000); while (true) { runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
     }
 
     /** Avisa al Moto cuando la batería del teléfono del auto baja de 20, 10 y 5 % sin estar cargando (una vez cada umbral). */
@@ -194,6 +195,35 @@ class Guard(
         val ok = notifyMoto("bateria", JSONObject().put("soc", soc).put("lectura_ts", readAt).put("salida", departure)
             .apply { odo?.let { put("odo", it) } })
         log("batería ${if (departure) "de salida" else "del viaje"} al Moto: $soc %${if (ok) "" else " (falló)"}")
+    }
+
+    /**
+     * Informes a Drive (carpeta "The Cat Toolkit", por el web app; 3-dic): el registro (sidekick-registro.txt) si cambió,
+     * y las lecturas del tablero de cada viaje terminado (sidekick-lecturas-<viaje>.csv). Cada 10 min si hay internet,
+     * o al tiro con la orden "registro". Devuelve qué subió.
+     */
+    @Synchronized fun uploadReports(force: Boolean): String {
+        val done = mutableListOf<String>()
+        val folder = "The Cat Toolkit"
+        val reg = File(ctx.filesDir, "registro.txt")
+        if (reg.exists() && (force || reg.lastModified() > prefs.getLong("informe_registro", 0L))) {
+            val mod = reg.lastModified()
+            if (upload("sidekick-registro.txt", "text/plain", reg.readBytes(), folder) != null) {
+                prefs.edit().putLong("informe_registro", mod).apply(); done += "registro"
+            } else return "sin conexión (o falló la subida)"
+        }
+        val now = System.currentTimeMillis()
+        File(ctx.getExternalFilesDir(null), "viajes").listFiles()?.sortedBy { it.name }?.takeLast(10)?.forEach { d ->
+            val f = File(d, "lecturas.csv")
+            if (!f.exists() || now - f.lastModified() < 5 * 60_000L) return@forEach   // viaje en curso
+            val k = "informe_" + d.name
+            if (prefs.getLong(k, 0L) >= f.lastModified()) return@forEach
+            if (upload("sidekick-lecturas-${d.name}.csv", "text/csv", f.readBytes(), folder) != null) {
+                prefs.edit().putLong(k, f.lastModified()).apply(); done += d.name
+            }
+        }
+        if (done.isNotEmpty()) log("informes subidos a Drive: ${done.joinToString(", ")}")
+        return if (done.isEmpty()) "nada nuevo que subir" else "subido: ${done.joinToString(", ")}"
     }
 
     // ---------- Mensaje a los ladrones ----------
@@ -357,6 +387,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
+            "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
             // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
             "mensaje" -> {
                 when (val a = j.optString("arg").trim()) {
@@ -507,11 +538,11 @@ class Guard(
     }
 
     /** Sube un archivo a Drive (carpeta "Auto vigilancia") por el web app; devuelve el enlace o null. */
-    private fun upload(name: String, type: String, bytes: ByteArray): String? {
+    private fun upload(name: String, type: String, bytes: ByteArray, folder: String = "Auto vigilancia"): String? {
         if (BuildConfig.WEBAPP_URL.isEmpty()) return null
         return try {
             val body = JSONObject().put("clave", BuildConfig.WEBAPP_CLAVE).put("archivo", JSONObject()
-                .put("nombre", name).put("carpeta", "Auto vigilancia").put("tipo", type)
+                .put("nombre", name).put("carpeta", folder).put("tipo", type)
                 .put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP))).toString()
             var c = URL(BuildConfig.WEBAPP_URL).openConnection() as HttpURLConnection
             c.connectTimeout = 20_000; c.readTimeout = 90_000; c.instanceFollowRedirects = false
