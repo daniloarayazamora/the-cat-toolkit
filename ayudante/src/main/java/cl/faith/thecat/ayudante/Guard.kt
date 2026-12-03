@@ -147,7 +147,7 @@ class Guard(
     }
 
     /** Texto informativo al Moto (por la cola: si no hay internet sale después). */
-    fun tellMoto(texto: String) = work.execute { notifyMoto("info", JSONObject().put("texto", texto)) }
+    fun tellMoto(texto: String, type: String = "info", fields: JSONObject = JSONObject()) = work.execute { notifyMoto(type, fields.put("texto", texto)) }
 
     private val outboxLock = Any()
     private val outboxFile get() = File(ctx.filesDir, "pendientes.json")

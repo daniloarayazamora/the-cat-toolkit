@@ -89,6 +89,7 @@
                 android:value="Recibe por Bluetooth (red compartida) los resúmenes de viaje del teléfono instalado en el auto" />
         </service>
         <receiver android:name=".AlarmOff" android:exported="false" />
+        <receiver android:name=".SidekickUpdateAction" android:exported="false" />
         <receiver android:name=".SmsAlarmReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
             <intent-filter><action android:name="android.provider.Telephony.SMS_RECEIVED" /></intent-filter>
         </receiver>

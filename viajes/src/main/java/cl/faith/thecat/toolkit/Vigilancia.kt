@@ -83,6 +83,7 @@ object Vigilancia {
         Events.init(c); Events.add("Auto: ${j.optString("t")} ${j.optString("texto")}")
         when (j.optString("t")) {
             "alarma", "prueba" -> alarm(c, j)
+            "actualizacion" -> updateOffer(c, j)
             else -> info(c, j)
         }
     }
@@ -203,6 +204,25 @@ object Vigilancia {
         runCatching { c.startActivity(open) }   // si Android lo permite, la alerta aparece directo
     }
 
+    const val UPDATE_NOTIF = 77
+
+    /**
+     * El Sidekick bajó una versión nueva (3-dic): notificación con Instalar / Seguir con la actual, que le responden por
+     * Firebase (orden "camactualizar"). Así se decide desde el Moto sin tocar el G100.
+     */
+    private fun updateOffer(c: Context, j: JSONObject) {
+        channels(c)
+        val text = j.optString("texto")
+        fun action(label: String, arg: String, rc: Int) = Notification.Action.Builder(null, label, PendingIntent.getBroadcast(c, rc,
+            Intent(c, SidekickUpdateAction::class.java).putExtra("arg", arg), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+        val n = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle("⬇ Versión nueva del Sidekick").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .addAction(action("⬇ Instalar", "instalar", 301)).addAction(action("Seguir con la actual", "seguir", 302))
+            .build()
+        c.getSystemService(NotificationManager::class.java).notify(UPDATE_NOTIF, n)
+    }
+
     private fun info(c: Context, j: JSONObject) {
         channels(c)
         val (text, links) = split(j)
@@ -235,4 +255,23 @@ class FcmService : FirebaseMessagingService() {
         Vigilancia.onMessage(this, j)
     }
     override fun onNewToken(token: String) { Vigilancia.start(this) }
+}
+
+/** Botones de la notificación "Versión nueva del Sidekick": manda la decisión al Sidekick por Firebase. */
+class SidekickUpdateAction : android.content.BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        val arg = i.getStringExtra("arg") ?: return
+        c.getSystemService(NotificationManager::class.java).cancel(Vigilancia.UPDATE_NOTIF)
+        val app = c.applicationContext
+        val done = goAsync()
+        Thread {
+            val ok = runCatching { Vigilancia.command("camactualizar", JSONObject().put("arg", arg)) }.isSuccess
+            Events.init(app); Events.add("Sidekick, actualización: \"$arg\" ${if (ok) "enviado" else "no se pudo enviar (sin internet)"}")
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(app, if (ok) (if (arg == "instalar") "Sidekick: instalando…" else "Sidekick sigue con su versión")
+                    else "No se pudo avisar al Sidekick (sin internet)", android.widget.Toast.LENGTH_LONG).show()
+            }
+            done.finish()
+        }.start()
+    }
 }

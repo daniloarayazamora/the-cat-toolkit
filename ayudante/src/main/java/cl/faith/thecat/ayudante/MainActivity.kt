@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private lateinit var updater: Updater
     /** Versión nueva bajada de Drive, esperando que el dueño elija (3-dic). Mientras se ve el aviso, no graba. */
     @Volatile private var pendingUpdate: Updater.Ready? = null
+    /** Se pidió instalar desde el Moto estando en movimiento: se instala apenas el auto se detenga. */
+    @Volatile private var installWhenIdle = false
     private var updatePanel: android.widget.LinearLayout? = null
     private lateinit var root: FrameLayout
     /** En pausa (en la casa, por ejemplo): no graba ni habla; vuelve sola a las 12 h. La alarma sigue vigilando. */
@@ -356,7 +358,16 @@ class MainActivity : Activity() {
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
-            "actualizar" -> {
+            "actualizar" -> if (a.getOrNull(1) == "instalar" || a.getOrNull(1) == "seguir") {
+                val r = pendingUpdate
+                when {
+                    r == null -> "No hay una versión nueva esperando (estoy en la ${BuildConfig.VERSION_NAME})."
+                    a[1] == "seguir" -> { updater.skip(r); pendingUpdate = null; installWhenIdle = false; closeUpdate()
+                        "Sigo con la versión ${BuildConfig.VERSION_NAME} (no se instala la ${r.name})." }
+                    rec.active -> { installWhenIdle = true; "El auto se mueve (estoy grabando): instalo la ${r.name} apenas se detenga." }
+                    else -> { runOnUiThread { installUpdate(r) }; "Instalando la ${r.name}: me reinicio en un momento." }
+                }
+            } else {
                 // Bajar 45 MB toma minutos: se responde altiro y el resultado llega después al Moto
                 Thread { guard.tellMoto("Sidekick, actualización: " + runCatching { updater.check(force = true) }.getOrElse { "error ($it)" }) }.start()
                 "Buscando una versión nueva del Sidekick en Drive (estoy en la ${BuildConfig.VERSION_NAME})…"
@@ -386,7 +397,10 @@ class MainActivity : Activity() {
             else if (++tick % 60 == 0) moveButton()
             if (tick % 60 == 0 && !paused && prefs.getLong("pausa_hasta", 0) > 0) resume()   // pasaron las 12 h
             checkBattery()
-            pendingUpdate?.let { if (updatePanel == null && !rec.active) showUpdate(it) }
+            pendingUpdate?.let {
+                if (updatePanel == null && !rec.active) showUpdate(it)
+                if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
+            }
             if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
             if (System.currentTimeMillis() / 1000 % 5 == 0L) { Vision.check(); keepFocus() }   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
@@ -525,10 +539,19 @@ class MainActivity : Activity() {
         updater = Updater(this, ::log)
         updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
             pendingUpdate = r
-            guard.tellMoto("Sidekick: versión nueva ${r.name} lista. Elige en su pantalla: Instalar o Seguir con la actual" +
-                (if (rec.active) " (aparece al terminar el viaje)." else ". Mientras no elijas, no graba."))
+            // Al Moto como "actualizacion": allá sale una notificación con los botones Instalar / Seguir con la actual
+            guard.tellMoto("Versión nueva del Sidekick lista: ${r.name} (tienes la ${BuildConfig.VERSION_NAME})." +
+                (if (r.notes.isNotBlank()) "\n${r.notes}" else "") +
+                (if (rec.active) "\nSi eliges Instalar ahora, se instala al detenerte." else "\nMientras no elijas, no graba."),
+                "actualizacion", org.json.JSONObject().put("version", r.code).put("nombre", r.name))
         } }
         updater.start()
+        // Recién actualizado: se le cuenta al Moto
+        getSharedPreferences("actualizacion", 0).let { p ->
+            val before = p.getInt("version", 0)
+            if (before in 1 until BuildConfig.VERSION_CODE) guard.tellMoto("Sidekick actualizado: ahora tiene la versión ${BuildConfig.VERSION_NAME}.")
+            p.edit().putInt("version", BuildConfig.VERSION_CODE).apply()
+        }
         guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
         freeUntil = getSharedPreferences("camara", 0).getLong("suelto_hasta", 0L)
@@ -698,6 +721,12 @@ class MainActivity : Activity() {
             return
         }
         worker.execute { runCatching { updater.install(r) }.onFailure { onInstallFailed(it.toString()) } }
+    }
+
+    /** Android pide confirmar en la pantalla del G100 (no se pudo sin preguntar): se avisa al Moto. */
+    fun onInstallNeedsTap() {
+        log("actualización: Android pide confirmar en la pantalla")
+        guard.tellMoto("Android pide confirmar la instalación en la pantalla del Sidekick (toca Instalar/Actualizar allá).")
     }
 
     /** El instalador de Android no lo instaló (cancelado o error): vuelve el aviso, para reintentar o seguir. */

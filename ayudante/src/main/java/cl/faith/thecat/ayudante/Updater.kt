@@ -85,7 +85,12 @@ class Updater(private val ctx: Context, private val log: (String) -> Unit) {
     fun install(r: Ready) {
         val pi = ctx.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            .apply { setAppPackageName(ctx.packageName) }
+            .apply {
+                setAppPackageName(ctx.packageName)
+                // Android 12+: sin preguntar si el Sidekick es quien lo instaló (instalado con "pm install -i" o tras la
+                // primera actualización). Si no, Android igual pide confirmar en la pantalla del G100.
+                if (android.os.Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+            }
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
             s.openWrite("sidekick.apk", 0, r.apk.length()).use { out -> r.apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
@@ -118,6 +123,7 @@ class InstallResult : BroadcastReceiver() {
                 // Mientras se ve la confirmación de Android, el Sidekick no se vuelve a poner al frente
                 MainActivity.freeUntil = maxOf(MainActivity.freeUntil, System.currentTimeMillis() + 3 * 60_000L)
                 c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                MainActivity.instance?.onInstallNeedsTap()
             }
             PackageInstaller.STATUS_SUCCESS -> android.util.Log.i("Ayudante", "actualización instalada")
             else -> {
