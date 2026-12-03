@@ -37,8 +37,9 @@ android {
         applicationId = "cl.faith.thecat.ayudante"
         minSdk = 28   // BluetoothHidDevice existe desde Android 9
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // Para la actualización desde Drive: cada versión publicada tiene un número mayor (commits del repo)
+        versionCode = providers.exec { commandLine("git", "rev-list", "--count", "HEAD") }.standardOutput.asText.get().trim().toInt()
+        versionName = "1." + versionCode + " (" + providers.exec { commandLine("git", "log", "-1", "--format=%cd", "--date=format:%d-%m %H:%M") }.standardOutput.asText.get().trim() + ")"
         ndk { abiFilters += "arm64-v8a" }   // solo el G100: el lector de texto y el modelo pesan mucho por arquitectura
         val (saEmail, saKey) = firebaseSa()
         buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // firma de los mensajes con el Moto

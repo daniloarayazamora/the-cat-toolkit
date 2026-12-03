@@ -68,6 +68,16 @@ function doGet(e) {
     return ContentService.createTextOutput(JSON.stringify({ filas: sh ? sh.getDataRange().getDisplayValues() : [] }))
       .setMimeType(ContentService.MimeType.JSON);
   }
+  if (accion === 'sidekick' || accion === 'sidekickParte') {
+    // Actualización del Sidekick (G100): solo estos archivos de "The Cat instaladores" (tools/publicar_sidekick.py)
+    const it = DriveApp.getRootFolder().getFoldersByName('The Cat instaladores');
+    const nombre = accion === 'sidekick' ? 'sidekick-version.json' : 'sidekick-apk.parte' + parseInt(e.parameter.n, 10);
+    const v = it.hasNext() ? it.next().getFilesByName(nombre) : null;
+    if (!v || !v.hasNext()) return ContentService.createTextOutput(JSON.stringify({ error: 'no está ' + nombre })).setMimeType(ContentService.MimeType.JSON);
+    const f = v.next();
+    const out = accion === 'sidekick' ? f.getBlob().getDataAsString() : JSON.stringify({ base64: Utilities.base64Encode(f.getBlob().getBytes()) });
+    return ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JSON);
+  }
   if (accion === 'cartolas') {
     // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
     const out = [], it = carpeta('Cartolas', 'Banco').getFiles();

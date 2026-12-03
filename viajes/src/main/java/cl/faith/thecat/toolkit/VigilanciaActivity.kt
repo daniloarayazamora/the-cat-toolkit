@@ -181,6 +181,7 @@ class VigilanciaActivity : Activity() {
         btn("📤 Traer fotos del modo prueba y subirlas a Drive") { camFetch("prueba") }
         btn("⏸ Pausa (en la casa: no graba ni habla, 12 h)") { camCommand("pausa", "campausa") }
         btn("▶ Reanudar") { camCommand("reanudar", "camreanudar") }
+        btn("⬇ Buscar versión nueva del Sidekick en Drive") { camCommand("actualizar", "camactualizar") }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
 
         list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "\nVigilancia del auto" })

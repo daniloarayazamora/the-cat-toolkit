@@ -65,6 +65,11 @@ class MainActivity : Activity() {
     private lateinit var controls: android.widget.LinearLayout
     private lateinit var pauseBtn: android.widget.Button
     private val prefs by lazy { getSharedPreferences("pantalla", MODE_PRIVATE) }
+    private lateinit var updater: Updater
+    /** Versión nueva bajada de Drive, esperando que el dueño elija (3-dic). Mientras se ve el aviso, no graba. */
+    @Volatile private var pendingUpdate: Updater.Ready? = null
+    private var updatePanel: android.widget.LinearLayout? = null
+    private lateinit var root: FrameLayout
     /** En pausa (en la casa, por ejemplo): no graba ni habla; vuelve sola a las 12 h. La alarma sigue vigilando. */
     private val paused get() = System.currentTimeMillis() < prefs.getLong("pausa_hasta", 0)
 
@@ -161,7 +166,8 @@ class MainActivity : Activity() {
             addView(button, FrameLayout.LayoutParams((190 * dp).toInt(), (48 * dp).toInt()))
             setOnTouchListener { _, e -> toCamera.onTouchEvent(e) }
         }
-        setContentView(FrameLayout(this).apply {
+        root = FrameLayout(this)
+        setContentView(root.apply {
             setBackgroundColor(Color.BLACK)
             addView(preview, FrameLayout.LayoutParams(-1, -1).apply { gravity = android.view.Gravity.CENTER })
             addView(info, FrameLayout.LayoutParams(-1, -2).apply { gravity = android.view.Gravity.BOTTOM })
@@ -350,6 +356,11 @@ class MainActivity : Activity() {
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
+            "actualizar" -> {
+                // Bajar 45 MB toma minutos: se responde altiro y el resultado llega después al Moto
+                Thread { guard.tellMoto("Sidekick, actualización: " + runCatching { updater.check(force = true) }.getOrElse { "error ($it)" }) }.start()
+                "Buscando una versión nueva del Sidekick en Drive (estoy en la ${BuildConfig.VERSION_NAME})…"
+            }
             "ves" -> if (barrido.active || barrido.finishedAt > 0 && System.currentTimeMillis() - barrido.finishedAt < 600_000) barrido.text
                      else if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
                      else "Sin modo prueba. " + (if (rec.active) "Grabando (${rec.frames} fotos). " else "Sin grabar (auto quieto). ") +
@@ -375,6 +386,7 @@ class MainActivity : Activity() {
             else if (++tick % 60 == 0) moveButton()
             if (tick % 60 == 0 && !paused && prefs.getLong("pausa_hasta", 0) > 0) resume()   // pasaron las 12 h
             checkBattery()
+            pendingUpdate?.let { if (updatePanel == null && !rec.active) showUpdate(it) }
             if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
             if (System.currentTimeMillis() / 1000 % 5 == 0L) { Vision.check(); keepFocus() }   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
@@ -509,6 +521,14 @@ class MainActivity : Activity() {
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }
         guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)
+        instance = this
+        updater = Updater(this, ::log)
+        updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
+            pendingUpdate = r
+            guard.tellMoto("Sidekick: versión nueva ${r.name} lista. Elige en su pantalla: Instalar o Seguir con la actual" +
+                (if (rec.active) " (aparece al terminar el viaje)." else ". Mientras no elijas, no graba."))
+        } }
+        updater.start()
         guard.start()     // vigilancia: alarma del auto y órdenes del Moto (Firebase)
         ticker.run()
         freeUntil = getSharedPreferences("camara", 0).getLong("suelto_hasta", 0L)
@@ -518,7 +538,7 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
     override fun onResume() { super.onResume(); resumed = true; if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); cam.close() }
-    override fun onDestroy() { resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
+    override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -628,7 +648,67 @@ class MainActivity : Activity() {
         log("ok: $line")
     }
 
+    /**
+     * Aviso de versión nueva a pantalla completa: Instalar (Android pide confirmar) o Seguir con la actual. Mientras se ve,
+     * el Sidekick no graba (la alarma sigue vigilando). Solo aparece con el auto quieto (sin grabar).
+     */
+    private fun showUpdate(r: Updater.Ready, error: String? = null) = runOnUiThread {
+        updatePanel?.let { root.removeView(it) }
+        rec.stopAuto(); tts?.stop()
+        val dp = resources.displayMetrics.density
+        fun b(t: String, f: () -> Unit) = android.widget.Button(this).apply { text = t; isAllCaps = false; textSize = 20f; setOnClickListener { f() } }
+        val msg = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 20f
+            text = "Hay una versión nueva del Sidekick: ${r.name}\n(ahora tienes la ${BuildConfig.VERSION_NAME})" +
+                (if (r.notes.isNotBlank()) "\n\n${r.notes}" else "") +
+                (if (error != null) "\n\n⚠ No se instaló: $error" else "") +
+                (if (!updater.canInstall()) "\n\nLa primera vez Android pide permitir que el Sidekick instale apps: actívalo y vuelve con Atrás." else "") +
+                "\n\nMientras no elijas, el Sidekick no graba (la alarma sigue vigilando)."
+        }
+        val panel = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL; setBackgroundColor(0xFF102030.toInt())
+            val pad = (24 * dp).toInt(); setPadding(pad, pad, pad, pad); gravity = android.view.Gravity.CENTER
+            isClickable = true   // los toques no pasan a la pantalla de abajo
+            addView(msg)
+            addView(android.widget.LinearLayout(this@MainActivity).apply {
+                orientation = android.widget.LinearLayout.HORIZONTAL; setPadding(0, (20 * dp).toInt(), 0, 0)
+                addView(b("⬇ Instalar") { installUpdate(r) })
+                addView(android.widget.Space(this@MainActivity), android.widget.LinearLayout.LayoutParams((24 * dp).toInt(), 1))
+                addView(b("Seguir con la actual") {
+                    updater.skip(r); pendingUpdate = null; closeUpdate()
+                    guard.tellMoto("Sidekick: sigue con la versión ${BuildConfig.VERSION_NAME} (no se instaló la ${r.name}).")
+                })
+            })
+        }
+        root.addView(panel, FrameLayout.LayoutParams(-1, -1))
+        updatePanel = panel
+        log("actualización: aviso en pantalla (${r.name}); sin grabar hasta que elijas")
+    }
+
+    private fun closeUpdate() = runOnUiThread {
+        updatePanel?.let { root.removeView(it) }; updatePanel = null
+        if (!paused) rec.startAuto()
+    }
+
+    private fun installUpdate(r: Updater.Ready) {
+        // Android no deja salir del aviso de permiso si el Sidekick se vuelve a poner al frente: 3 min libres
+        freeUntil = maxOf(freeUntil, System.currentTimeMillis() + 3 * 60_000L)
+        if (!updater.canInstall()) {
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName"))) }
+            return
+        }
+        worker.execute { runCatching { updater.install(r) }.onFailure { onInstallFailed(it.toString()) } }
+    }
+
+    /** El instalador de Android no lo instaló (cancelado o error): vuelve el aviso, para reintentar o seguir. */
+    fun onInstallFailed(why: String) {
+        log("actualización: no se instaló ($why)")
+        freeUntil = getSharedPreferences("camara", 0).getLong("suelto_hasta", 0L)
+        pendingUpdate?.let { showUpdate(it, why) }
+    }
+
     companion object {
+        @Volatile var instance: MainActivity? = null
         const val ACTION = "cl.faith.thecat.ayudante.CMD"
         /** Para KeepAlive: si la pantalla está al frente y desde cuándo no lo está. */
         @Volatile var resumed = false

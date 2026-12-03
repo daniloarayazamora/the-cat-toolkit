@@ -146,6 +146,9 @@ class Guard(
         }
     }
 
+    /** Texto informativo al Moto (por la cola: si no hay internet sale después). */
+    fun tellMoto(texto: String) = work.execute { notifyMoto("info", JSONObject().put("texto", texto)) }
+
     private val outboxLock = Any()
     private val outboxFile get() = File(ctx.filesDir, "pendientes.json")
     private fun outbox(): org.json.JSONArray = runCatching { org.json.JSONArray(outboxFile.readText()) }.getOrDefault(org.json.JSONArray())
