@@ -335,7 +335,7 @@ object Drive {
             p.getFloat("bias", 0f).toDouble(), p.getInt("bias_n", 0), splitOnLongStop = !Edition.amigos)
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
-        wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live()
+        wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live(Tolls.hasTag(app))
         val ext = Charger.endExternal(app)
         startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
         startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
@@ -604,7 +604,7 @@ object Drive {
                     loc?.let { dem?.elevation(it.latitude, it.longitude) }, loc?.latitude, loc?.longitude, e.limit?.kmh, e.limit?.road)
                 tipTracker.feed(sample)
                 // Aviso por voz ~2 km antes de una plaza que está en el camino que viene
-                if (loc != null) Tolls.upcoming(lastAhead)?.let { (p, m) ->
+                if (loc != null) Tolls.upcoming(lastAhead, Tolls.hasTag(app))?.let { (p, m) ->
                     if (wall - (tollWarned[p.name] ?: 0L) > 20 * 60_000L) {
                         tollWarned[p.name] = wall
                         val txt = Tolls.warning(p, m, wall, loc.latitude, loc.longitude)

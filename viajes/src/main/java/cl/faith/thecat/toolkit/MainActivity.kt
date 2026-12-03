@@ -266,7 +266,8 @@ class MainActivity : Activity() {
             }
             menu.add(0, 9, 7, "Google (planilla y respaldo)")
             if (Charger.configured(c) && Config.shareKey(c).isNotEmpty()) menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
-            menu.add(0, 10, 9, "Configuración")
+            menu.add(0, 17, 9, "Tengo TAG (avisar solo peajes manuales)").apply { isCheckable = true; isChecked = Tolls.hasTag(c) }
+            menu.add(0, 10, 10, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     8 -> startActivity(Intent(this@MainActivity, ChargerActivity::class.java))
@@ -281,6 +282,8 @@ class MainActivity : Activity() {
                     9 -> startActivity(Intent(this@MainActivity, CloudActivity::class.java))
                     10 -> startActivity(Intent(this@MainActivity, WizardActivity::class.java))
                     11 -> PairingQr.show(this@MainActivity)
+                    17 -> { val on = !Tolls.hasTag(c); Tolls.setTag(c, on); Events.add("peajes: " + if (on) "con TAG" else "sin TAG (aviso en todas las plazas)")
+                        Toast.makeText(c, if (on) "Con TAG: aviso solo en peajes manuales" else "Sin TAG: aviso en todos los peajes", Toast.LENGTH_LONG).show() }
                 }
                 true
             }

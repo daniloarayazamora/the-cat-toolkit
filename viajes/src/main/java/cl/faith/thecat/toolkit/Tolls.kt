@@ -23,6 +23,15 @@ object Tolls {
     data class Charge(val ms: Long, val plaza: Plaza, val pesos: Int, val kind: String, val towardAndes: Boolean)
 
     const val NEAR_M = 80.0
+    /** Plaza con vías de TAG y de pago manual: con TAG el cobro llega en la boleta, sin aviso ni registro aquí. */
+    const val TAG_O_MANUAL = "TAG o manual"
+
+    /** Interruptor "Tengo TAG" (por omisión sí; sin TAG, p. ej. si te lo roban, avisa y anota todas las plazas). */
+    fun hasTag(c: android.content.Context) = c.getSharedPreferences("peajes", 0).getBoolean("tag", true)
+    fun setTag(c: android.content.Context, on: Boolean) = c.getSharedPreferences("peajes", 0).edit().putBoolean("tag", on).apply()
+
+    /** Plazas que importan: con TAG, las exclusivamente manuales (y las estimadas, solo para anotarlas). */
+    fun relevant(p: Plaza, tag: Boolean) = !tag || p.payment != TAG_O_MANUAL
     private val ZONE: ZoneId = ZoneId.of("America/Santiago")
     private const val VINA_LAT = -33.0245
     private const val VINA_LON = -71.5518
@@ -32,9 +41,9 @@ object Tolls {
         Plaza("Panquehue", -32.76025, -70.8283, "Autopista Los Andes (Ruta 60 CH)", "manual"),
         Plaza("Túnel El Melón", -32.6296, -71.2307, "Túnel El Melón (Ruta 5)", "manual"),
         // Ruta 68 (Rutas del Pacífico), posiciones de OpenStreetMap (2-dic-2026); efectivo o tarjeta, también TAG
-        Plaza("Troncal Sur", -33.06314, -71.43409, "Rutas del Pacífico (Troncal Sur)", "manual"),
-        Plaza("Zapata", -33.37110, -71.29977, "Rutas del Pacífico (Ruta 68)", "manual"),
-        Plaza("Lo Prado", -33.45689, -70.89853, "Rutas del Pacífico (Ruta 68)", "manual"),
+        Plaza("Troncal Sur", -33.06314, -71.43409, "Rutas del Pacífico (Troncal Sur)", TAG_O_MANUAL),
+        Plaza("Zapata", -33.37110, -71.29977, "Rutas del Pacífico (Ruta 68)", TAG_O_MANUAL),
+        Plaza("Lo Prado", -33.45689, -70.89853, "Rutas del Pacífico (Ruta 68)", TAG_O_MANUAL),
         Plaza("Las Vegas", -32.8438, -70.9892, "Autopase (Ruta 5 Norte)", "TAG, estimado"),
         Plaza("Pichidangui", -32.1749, -71.5209, "Autopase (Ruta 5 Norte)", "TAG, estimado"),
     )
@@ -136,7 +145,7 @@ object Tolls {
      * En vivo, durante el viaje: cada segundo recibe la posición y avisa apenas se pasa por una plaza (al alejarse
      * después de haber estado a menos de [NEAR_M]). El sentido sale de dónde estaba 2 min antes y dónde está ahora.
      */
-    class Live {
+    class Live(private val tag: Boolean = true) {
         private val recent = ArrayDeque<TripTips.Sample>()              // últimos ~5 min, para el sentido
         private val best = HashMap<String, TripTips.Sample>()           // punto más cercano de la pasada en curso
         private val last = HashMap<String, Long>()
@@ -149,6 +158,7 @@ object Tolls {
             while (recent.isNotEmpty() && s.ms - recent.first().ms > 5 * 60_000) recent.removeFirst()
             var out: Charge? = null
             for (p in PLAZAS) {
+                if (!relevant(p, tag)) continue
                 val d = meters(la, lo, p.lat, p.lon)
                 val b = best[p.name]
                 if (d <= NEAR_M && (last[p.name] == null || s.ms - last[p.name]!! > 20 * 60_000L)) {
@@ -170,10 +180,11 @@ object Tolls {
      * ([ahead]: puntos (distancia m, lat, lon) del camino por delante, de RoadAhead), así no avisa por un camino paralelo.
      * Devuelve la plaza y a cuántos metros está, si está entre [WARN_MIN_M] y [WARN_MAX_M].
      */
-    fun upcoming(ahead: List<Triple<Double, Double, Double>>): Pair<Plaza, Double>? {
+    fun upcoming(ahead: List<Triple<Double, Double, Double>>, tag: Boolean): Pair<Plaza, Double>? {
         for ((d, la, lo) in ahead) {
             if (d > WARN_MAX_M) break
-            val p = PLAZAS.firstOrNull { meters(la, lo, it.lat, it.lon) < 60 } ?: continue
+            // Con TAG solo se avisan las exclusivamente manuales (pedido del usuario, 2-dic)
+            val p = PLAZAS.firstOrNull { meters(la, lo, it.lat, it.lon) < 60 && (if (tag) it.payment == "manual" else true) } ?: continue
             return if (d >= WARN_MIN_M) p to d else null
         }
         return null
@@ -186,7 +197,7 @@ object Tolls {
     fun warning(p: Plaza, m: Double, nowMs: Long, lat: Double, lon: Double): String {
         val km = Math.round(m / 1000.0).coerceAtLeast(1)
         val head = "Peaje " + p.name + " en " + km + (if (km == 1L) " kilómetro" else " kilómetros")
-        if (p.payment != "manual") return "$head, con TAG."
+        if (p.payment != "manual" && p.payment != TAG_O_MANUAL) return "$head, con TAG."
         val toward = fromVina(p.lat, p.lon) > fromVina(lat, lon)
         val (pesos, kind) = fare(p.name, LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZONE), toward)
         if (p.name == "Zapata" || p.name == "Lo Prado") return "$head: $pesos pesos, o 4000 si es hora punta."
