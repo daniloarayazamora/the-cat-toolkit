@@ -64,6 +64,7 @@ class Guard(
         detector.start()
         if (robbery) startRobbery()
         Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
+        Thread { while (true) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
     }
 
     /** Avisa al Moto cuando la batería del teléfono del auto baja de 20, 10 y 5 % sin estar cargando (una vez cada umbral). */
@@ -97,13 +98,76 @@ class Guard(
         if (robbery) f = f or 4
         if (detector.calibrated) f = f or 8
         f = f or Vision.flags          // 16 ve el tablero, 32 lee sus números
-        statusSink?.invoke(byteArrayOf(1, p.toByte(), f.toByte()))
+        // Versión 2 (3-dic): también la última lectura del tablero y el último "sacado del soporte", para que el Moto
+        // los tenga por Bluetooth aunque no haya internet. Horas en minutos desde 1970 (2 bytes); el contador del final
+        // hace que cada minuto el anuncio cambie y se vuelva a emitir.
+        fun lo(ms: Long) = ((ms / 60_000L) and 0xFF).toByte()
+        fun hi(ms: Long) = (((ms / 60_000L) shr 8) and 0xFF).toByte()
+        val soc = when { dashLow -> 254; dashSoc != null -> dashSoc!!.coerceIn(0, 100); else -> 255 }
+        statusSink?.invoke(byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
+            endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte()))
+    }
+
+    @Volatile private var dashSoc: Int? = null
+    @Volatile private var dashLow = false
+    @Volatile private var dashAt = 0L
+    @Volatile private var endSeq = prefs.getInt("fin_seq", 0)
+    @Volatile private var endAt = prefs.getLong("fin_ms", 0L)
+    private var tick = 0
+
+    /** Nueva lectura del tablero (o "--"): va al anuncio Bluetooth. */
+    fun noteDash(soc: Int?, at: Long, low: Boolean) {
+        if (at < dashAt) return
+        dashSoc = soc; dashLow = low && soc == null; dashAt = at
+        runCatching { publishStatus() }
+    }
+
+    /** Lo sacaste del soporte (fin del viaje): va al anuncio Bluetooth con un número nuevo. */
+    fun noteEnd(at: Long) {
+        endSeq = (endSeq % 255) + 1; endAt = at
+        prefs.edit().putInt("fin_seq", endSeq).putLong("fin_ms", at).apply()
+        runCatching { publishStatus() }
     }
 
     // ---------- Avisos al Moto ----------
-    private fun notifyMoto(type: String, fields: JSONObject): Boolean {
+    /**
+     * Aviso al Moto por Firebase. Si no hay internet queda en una cola guardada (pendientes.json) y se manda en orden
+     * apenas se pueda (se reintenta cada 30 s). Devuelve true solo si salió ahora.
+     */
+    private fun notifyMoto(type: String, fields: JSONObject): Boolean = synchronized(outboxLock) {
+        if (!fields.has("ts")) fields.put("ts", System.currentTimeMillis())
+        val q = outbox()
+        if (q.length() > 0) { q.put(JSONObject().put("t", type).put("f", fields)); saveOutbox(q); return flushOutbox() && outbox().length() == 0 }
         try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(type, fields)); lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}"; return true }
-        catch (e: Exception) { log("aviso al Moto falló: ${e.message}"); return false }
+        catch (e: Exception) {
+            log("aviso al Moto falló (${e.message}): queda pendiente")
+            q.put(JSONObject().put("t", type).put("f", fields)); saveOutbox(q); return false
+        }
+    }
+
+    private val outboxLock = Any()
+    private val outboxFile get() = File(ctx.filesDir, "pendientes.json")
+    private fun outbox(): org.json.JSONArray = runCatching { org.json.JSONArray(outboxFile.readText()) }.getOrDefault(org.json.JSONArray())
+    private fun saveOutbox(q: org.json.JSONArray) {
+        // A lo más 60 avisos y de las últimas 24 h
+        val now = System.currentTimeMillis(); val keep = org.json.JSONArray()
+        for (i in maxOf(0, q.length() - 60) until q.length()) q.optJSONObject(i)?.takeIf { now - it.optJSONObject("f")!!.optLong("ts") < 24 * 3600_000L }?.let { keep.put(it) }
+        if (keep.length() == 0) outboxFile.delete() else outboxFile.writeText(keep.toString())
+    }
+
+    /** Manda los pendientes en orden; para en el primero que falla. */
+    private fun flushOutbox(): Boolean = synchronized(outboxLock) {
+        val q = outbox(); if (q.length() == 0) return true
+        var i = 0
+        while (i < q.length()) {
+            val m = q.getJSONObject(i)
+            try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(m.getString("t"), m.getJSONObject("f"))) } catch (e: Exception) { break }
+            i++
+        }
+        val rest = org.json.JSONArray(); for (k in i until q.length()) rest.put(q.get(k))
+        saveOutbox(rest)
+        if (i > 0) { log("pendientes enviados al Moto: $i" + if (rest.length() > 0) " (quedan ${rest.length()})" else ""); lastSent = "pendientes ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}" }
+        return rest.length() == 0
     }
 
     /** Batería leída en el tablero al final del viaje: el Moto la toma como % de llegada (sin aviso en pantalla). */
@@ -115,7 +179,7 @@ class Guard(
 
     /** Batería del tablero en el viaje (o "--": bajo 10 %), para que el Moto la estime en vivo. */
     fun sendLiveBattery(soc: Int?, low: Boolean) = work.execute {
-        notifyMoto("bateria_viaje", JSONObject().put("soc", soc ?: -1).put("bajo10", low))
+        notifyMoto("bateria_viaje", JSONObject().put("soc", soc ?: -1).put("bajo10", low).put("ts", System.currentTimeMillis()))
         log("batería en vivo al Moto: ${soc?.let { "$it %" } ?: "--"}")
     }
 

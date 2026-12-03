@@ -25,6 +25,7 @@ object CarPhoneWatch {
     @Volatile var fast = false
     /** Hasta cuándo escanear seguido porque el auto está encendido (se ve el tablero) y aún no hay viaje. */
     @Volatile private var nearUntil = 0L
+    @Volatile private var afterTripUntil = 0L
 
     fun start(c: Context) {
         if (running || Edition.amigos) return
@@ -33,7 +34,9 @@ object CarPhoneWatch {
             while (running) {
                 runCatching { scanOnce(c.applicationContext) }
                 var waited = 0
-                while (waited < 120_000 && !((fast || System.currentTimeMillis() < nearUntil) && waited >= 22_000)) { Thread.sleep(2_000); waited += 2_000 }
+                // Manejando y 20 min después (para la lectura final y el fin de viaje): cada ~30 s
+                if (Drive.active) afterTripUntil = System.currentTimeMillis() + 20 * 60_000L
+                while (waited < 120_000 && !((fast || Drive.active || System.currentTimeMillis() < maxOf(nearUntil, afterTripUntil)) && waited >= 22_000)) { Thread.sleep(2_000); waited += 2_000 }
             }
         }.apply { isDaemon = true; name = "telefono-auto" }.start()
     }
@@ -48,6 +51,42 @@ object CarPhoneWatch {
     fun sidekickNear(c: Context) = System.currentTimeMillis() - (lastSeen(c)?.optLong("ts") ?: 0L) < 10 * 60_000L
 
     fun lastSeen(c: Context): JSONObject? = c.getSharedPreferences("vigilancia", 0).getString("ble", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+
+    /** Minutos desde 1970 módulo 65536 (dos bytes) → hora absoluta, suponiendo que es del último mes y medio. */
+    private fun minuteAt(lo: Int, hi: Int, now: Long): Long {
+        val nowMin = now / 60_000L
+        val back = (nowMin - (lo or (hi shl 8))) and 0xFFFF
+        return (nowMin - back) * 60_000L
+    }
+
+    /**
+     * Versión 2 del estado (3-dic, respaldo sin internet): [2, batería, banderas, % del tablero (255 nada, 254 "--"),
+     * hora de la lectura (2 bytes, minutos), n° de fin de viaje (sacado del soporte), su hora (2 bytes), contador].
+     * Se pasa por el mismo camino que los avisos de Firebase; lo que ya llegó por internet no cambia nada.
+     */
+    private fun dashOverBle(c: Context, d: ByteArray, now: Long) {
+        val p = c.getSharedPreferences("vigilancia", 0)
+        val soc = d[3].toInt() and 255
+        val at = minuteAt(d[4].toInt() and 255, d[5].toInt() and 255, now)
+        if (soc != 255 && at > p.getLong("ble_lectura_ms", 0L) && now - at < 12 * 3600_000L) {
+            p.edit().putLong("ble_lectura_ms", at).apply()
+            val low = soc == 254
+            val v = if (low) -1 else soc.coerceIn(0, 100)
+            Events.init(c); Events.add("Sidekick por Bluetooth: tablero ${if (low) "--" else "$v %"} (leído a las ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(at))})")
+            if (Drive.active && at >= Drive.startedAt - 5 * 60_000L) {
+                if (!low && !Drive.sidekickStart) Vigilancia.onMessage(c, JSONObject().put("t", "bateria").put("soc", v).put("lectura_ts", at).put("salida", true))
+                Vigilancia.onMessage(c, JSONObject().put("t", "bateria_viaje").put("soc", v).put("bajo10", low).put("ts", at))
+            } else if (!low && !Drive.active) Vigilancia.onMessage(c, JSONObject().put("t", "bateria").put("soc", v).put("lectura_ts", at))
+        }
+        val seq = d[6].toInt() and 255
+        val last = p.getInt("ble_fin", -1)
+        if (seq != last) {
+            p.edit().putInt("ble_fin", seq).apply()
+            val endAt = minuteAt(d[7].toInt() and 255, d[8].toInt() and 255, now)
+            // El minuto se redondea hacia abajo: +59 s para no quedar antes del inicio del viaje
+            if (last >= 0 && seq != 0) Vigilancia.onMessage(c, JSONObject().put("t", "fin_viaje").put("ts", endAt + 59_000L))
+        }
+    }
 
     @SuppressLint("MissingPermission")
     private fun scanOnce(c: Context) {
@@ -64,12 +103,13 @@ object CarPhoneWatch {
         Thread.sleep(8_000)
         runCatching { scanner.stopScan(cb) }
         val d = data ?: return
-        if (d.size < 3 || d[0].toInt() != 1) return
+        if (d.size < 3 || d[0].toInt() !in 1..2) return
         val pct = d[1].toInt() and 255; val flags = d[2].toInt() and 255
         val now = System.currentTimeMillis()
         c.getSharedPreferences("vigilancia", 0).edit().putString("ble", JSONObject().put("ts", now).put("bateria", pct)
             .put("cargando", flags and 1 != 0).put("robo", flags and 4 != 0).put("calibrada", flags and 8 != 0)
             .put("tablero", flags and 16 != 0).put("lee", flags and 32 != 0).put("anda", flags and 64 != 0).toString()).apply()
+        if (d[0].toInt() == 2 && d.size >= 10) runCatching { dashOverBle(c, d, now) }
         if (flags and 64 != 0) Drive.onCarPhoneMoving(c)
         else if (flags and 16 != 0 && !Drive.active) nearUntil = now + 5 * 60_000L
 

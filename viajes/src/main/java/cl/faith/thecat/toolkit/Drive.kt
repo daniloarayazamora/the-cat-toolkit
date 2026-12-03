@@ -145,7 +145,9 @@ object Drive {
     private var startSoc: Double? = null
 
     /** % leído en el tablero al empezar (edición amigos): reemplaza la estimación. */
-    fun setStartSoc(soc: Int) { startSoc = soc.toDouble(); startSource = "lectura" }
+    fun setStartSoc(soc: Int) { startSoc = soc.toDouble(); startSource = "lectura"; sidekickStart = true }
+    /** Ya llegó el % de salida del Sidekick en este viaje (por internet o por Bluetooth): no se vuelve a tomar. */
+    @Volatile var sidekickStart = false; private set
 
     // ---------- Batería en vivo (lecturas del Sidekick) y estimación bajo 10 % ----------
     /** Última batería leída en el tablero durante el viaje y en qué km del viaje; bajo 10 % el tablero muestra "--". */
@@ -399,6 +401,7 @@ object Drive {
         // (con el Sidekick en el auto no se pregunta: manda su primera lectura del tablero)
         if (!Edition.amigos && !CarPhoneWatch.sidekickNear(app)) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
         lastMovingMs = SystemClock.elapsedRealtime()
+        sidekickStart = false
         leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
         val dir = app.getExternalFilesDir(null) ?: app.filesDir
         recorder = TripRecorder(File(dir, "viajes_moto"))

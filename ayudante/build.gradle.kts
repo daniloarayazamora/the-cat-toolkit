@@ -39,6 +39,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "1.0"
+        ndk { abiFilters += "arm64-v8a" }   // solo el G100: el lector de texto y el modelo pesan mucho por arquitectura
         val (saEmail, saKey) = firebaseSa()
         buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // firma de los mensajes con el Moto
         buildConfigField("String", "FCM_PROJECT", localProp("firebase.projectId"))

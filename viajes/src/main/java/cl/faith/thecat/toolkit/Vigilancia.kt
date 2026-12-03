@@ -53,7 +53,9 @@ object Vigilancia {
     fun onMessage(c: Context, j: JSONObject) {
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         if (j.optString("t") == "bateria_viaje") {
-            // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo
+            // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó
+            // tarde (guardada en el Sidekick sin internet) de antes de este viaje no sirve.
+            if (j.optLong("ts") in 1 until Drive.startedAt - 5 * 60_000L) return
             Drive.onDashBattery(j.optInt("soc", -1).takeIf { it in 0..100 }, j.optBoolean("bajo10"))
             return
         }
@@ -61,7 +63,8 @@ object Vigilancia {
             // Sacaste el Sidekick del soporte con el auto detenido: el viaje terminó (no hay que esperar que camines)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 Events.init(c)
-                if (Drive.active && System.currentTimeMillis() - Drive.startedAt > 60_000L) {
+                val at = j.optLong("ts").takeIf { it > 0 } ?: System.currentTimeMillis()
+                if (Drive.active && at - Drive.startedAt > 60_000L && System.currentTimeMillis() - at < 15 * 60_000L) {
                     Events.add("fin del viaje: sacaste el Sidekick del soporte"); Drive.stop(c)
                 }
             }
@@ -135,6 +138,7 @@ object Vigilancia {
         h.post {
             // Puede llegar antes de que el Moto note el viaje: se espera hasta 5 min
             if (!Drive.active && tries < 5) { h.postDelayed({ departureBattery(c, j, tries + 1) }, 60_000L); return@post }
+            if (Drive.sidekickStart) return@post   // ya llegó (por internet o Bluetooth)
             if (!Drive.active || at < Drive.startedAt - 5 * 60_000L) { Events.add("salida $soc % (Sidekick): no hay viaje en curso, no se usa"); return@post }
             Drive.setStartSoc(soc)
             if (ArrivalPanel.departure) ArrivalPanel.hide()
