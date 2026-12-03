@@ -60,4 +60,6 @@ class AlertActivity : Activity() {
     /** Calla el sonido; la notificación queda hasta "Detener" (o su botón Apagar). */
     private fun stop() { runCatching { player?.stop(); player?.release() }; player = null }
     override fun onDestroy() { stop(); super.onDestroy() }
+    /** Tocaste la pantalla de alarma: ya la estás revisando (la alerta se abre sola, así que abrirla no cuenta). */
+    override fun onUserInteraction() { super.onUserInteraction(); RelojAviso.ack(this, "pantalla de alarma") }
 }

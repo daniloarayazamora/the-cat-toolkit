@@ -39,6 +39,8 @@ object AvisoSinRed {
             .put("texto", "El teléfono del auto escuchó la alarma (aviso por SMS: allá no hay internet)."))
     }
 
+    fun isCar(c: Context, number: String?): Boolean { val car = digits(carNumber(c)) ?: return false; return digits(number) == car }
+
     fun onCall(c: Context, number: String?) {
         val car = digits(carNumber(c)) ?: return
         if (digits(number) != car || recentAlarm(c)) return
@@ -57,8 +59,22 @@ class SmsAlarmReceiver : BroadcastReceiver() {
 
 class CallAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
-        if (i.getStringExtra(TelephonyManager.EXTRA_STATE) != TelephonyManager.EXTRA_STATE_RINGING) return
-        @Suppress("DEPRECATION") val n = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: return
-        AvisoSinRed.onCall(c, n)
+        when (i.getStringExtra(TelephonyManager.EXTRA_STATE)) {
+            TelephonyManager.EXTRA_STATE_RINGING -> {
+                @Suppress("DEPRECATION") val n = i.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: return
+                if (AvisoSinRed.isCar(c, n)) ringingFromCar = true
+                AvisoSinRed.onCall(c, n)
+            }
+            // Contestaste la llamada del auto: alarma reconocida (el auto corta y deja de llamar) y se abre la alerta
+            TelephonyManager.EXTRA_STATE_OFFHOOK -> if (ringingFromCar) {
+                ringingFromCar = false
+                Events.init(c); Events.add("contestaste la llamada del auto: alarma reconocida")
+                RelojAviso.ack(c, "contestaste la llamada", force = true)
+                runCatching { c.startActivity(Intent(c, AlertActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            TelephonyManager.EXTRA_STATE_IDLE -> ringingFromCar = false
+        }
     }
+
+    companion object { @Volatile private var ringingFromCar = false }
 }

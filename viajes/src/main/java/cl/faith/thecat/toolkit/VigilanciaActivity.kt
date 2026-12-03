@@ -200,6 +200,9 @@ class VigilanciaActivity : Activity() {
             })
         }
         btn("🔔 Probar aviso (ida y vuelta)") { send("prueba", done = "Enviado. En unos segundos debería sonar la prueba.") }
+        btn("⌚ Probar aviso al reloj (y llamada si no la revisas en 2 min)") {
+            send("prueba", JSONObject().put("arg", "reloj"), "Enviado. El reloj vibrará cada 20 s; toca la alerta en el teléfono antes de 2 min o te llama el auto.")
+        }
         btn("🚨 Activar modo robo") { send("robo", JSONObject().put("on", true), "Modo robo activado: irán llegando ubicación y fotos.") }
         btn("Desactivar modo robo") { send("robo", JSONObject().put("on", false), "Modo robo desactivado.") }
         btn("📷 Fotos ahora (ambas cámaras)") { send("fotos", done = "Pedido. Llegan en un minuto aprox.") }

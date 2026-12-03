@@ -207,16 +207,44 @@ class Guard(
         if (messageOn) warn()
         // Sin internet: SMS firmado y llamada al dueño (si el teléfono tiene chip)
         if (!notifyMoto("alarma", JSONObject().put("texto", "El teléfono del auto escuchó la alarma."))) SinRed.alert(ctx, log)
+        else callIfUnseen(alarmAt)
         // Después, evidencia: ubicación, fotos de ambas cámaras y audio
         evidence("Alarma: fotos, ubicación y audio", withAudio = true)
     }
 
+    /** Cuándo el dueño revisó la alarma en el Moto (orden "visto"). */
+    @Volatile private var seenAt = 0L
+
+    /**
+     * Si en [CALL_AFTER_MS] no revisaste la alarma en el Moto (el reloj vibró y no tomaste el teléfono), te llama: la llamada
+     * hace vibrar el reloj sin parar. Una vez por alarma.
+     */
+    private fun callIfUnseen(since: Long) = Thread {
+        Thread.sleep(CALL_AFTER_MS)
+        if (seenAt >= since) return@Thread
+        val tel = SinRed.owner(ctx) ?: return@Thread log("alarma sin revisar, pero no hay número del dueño para llamar")
+        // Llama hasta que la reconozcas (contestar la llamada o tocar la alerta en el Moto manda "visto"), a lo más 5 veces
+        for (k in 1..CALLS) {
+            if (seenAt >= since) break
+            log("alarma sin revisar: llamada $k de $CALLS al dueño")
+            SinRed.call(ctx, tel, 45) { seenAt >= since }
+            if (seenAt >= since) { log("alarma reconocida: dejo de llamar"); break }
+            Thread.sleep(15_000)
+        }
+        notifyMoto("info", JSONObject().put("texto", if (seenAt >= since) "Alarma reconocida." else "No reconociste la alarma: te llamé $CALLS veces."))
+    }.apply { isDaemon = true }.start()
+
     fun onCommand(j: JSONObject) = work.execute {
         log("orden del Moto: ${j.optString("t")}")
         when (j.optString("t")) {
+            "visto" -> { seenAt = System.currentTimeMillis(); log("el dueño revisó la alarma: no llamo") }
             "prueba" -> if (j.optString("arg") == "sms") {
                 val r = SinRed.alert(ctx, log, force = true)
                 notifyMoto("info", JSONObject().put("texto", "Prueba del aviso sin internet: $r."))
+            } else if (j.optString("arg") == "reloj") {
+                // Prueba completa: aviso como alarma (el reloj vibra cada 20 s) y llamada si no la revisas en 2 min
+                val t0 = System.currentTimeMillis()
+                if (notifyMoto("prueba", JSONObject().put("texto", "Prueba del aviso al reloj: revisa la alarma en el teléfono antes de 2 min o te llamo."))) callIfUnseen(t0)
             } else notifyMoto("prueba", JSONObject().put("texto", "Prueba OK: el teléfono del auto recibe órdenes y avisa."))
             "telefono" -> {
                 prefs.edit().putString("tel_dueno", j.optString("arg").filter { it.isDigit() || it == '+' }).apply()
@@ -396,6 +424,8 @@ class Guard(
     }
 
     companion object {
+        const val CALL_AFTER_MS = 120_000L
+        const val CALLS = 5
         @Volatile var instance: Guard? = null
         const val DEFAULT_MSG = "Este vehículo está siendo vigilado por un sistema inteligente y tenemos fotos de sus rostros. Recomiendo desistir."
     }

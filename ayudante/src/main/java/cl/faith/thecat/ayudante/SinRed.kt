@@ -35,14 +35,20 @@ object SinRed {
             c.getSystemService(SmsManager::class.java).sendTextMessage(tel, null, body, null, null); "SMS enviado"
         }.getOrElse { "SMS falló: ${it.message}" }
         log("sin red: $sms")
-        val call = runCatching {
-            Thread.sleep(8_000)   // que el SMS llegue antes que la llamada
-            c.startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:$tel")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            Thread.sleep(30_000)
-            @Suppress("DEPRECATION") c.getSystemService(TelecomManager::class.java).endCall()
-            "llamada hecha"
-        }.getOrElse { "llamada falló: ${it.message}" }
+        Thread.sleep(8_000)   // que el SMS llegue antes que la llamada
+        val call = call(c, tel, 30)
         log("sin red: $call")
         return "$sms, $call"
     }
+
+    /** Llama al número y corta sola a los [seconds] s (bloqueante). */
+    @SuppressLint("MissingPermission")
+    fun call(c: Context, tel: String, seconds: Int, stopIf: () -> Boolean = { false }): String = runCatching {
+        c.startActivity(Intent(Intent.ACTION_CALL, Uri.parse("tel:$tel")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // Corta antes si la alarma ya se reconoció (contestaste: el Moto manda "visto")
+        val end = System.currentTimeMillis() + seconds * 1000L
+        while (System.currentTimeMillis() < end && !stopIf()) Thread.sleep(1_000)
+        @Suppress("DEPRECATION") c.getSystemService(TelecomManager::class.java).endCall()
+        "llamada hecha"
+    }.getOrElse { "llamada falló: ${it.message}" }
 }

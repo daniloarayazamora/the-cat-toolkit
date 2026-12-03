@@ -116,6 +116,7 @@ object Vigilancia {
                 Intent(c, AlarmOff::class.java), PendingIntent.FLAG_IMMUTABLE)).build())
             .build()
         c.getSystemService(NotificationManager::class.java).notify(70, n)
+        RelojAviso.start(c, j)   // el reloj vibra cada 20 s hasta que revises la alarma
         runCatching { c.startActivity(open) }   // si Android lo permite, la alerta aparece directo
     }
 
@@ -138,7 +139,7 @@ object Vigilancia {
 
 /** Botón "Apagar" de la notificación de alarma. */
 class AlarmOff : android.content.BroadcastReceiver() {
-    override fun onReceive(c: Context, i: Intent) { c.getSystemService(NotificationManager::class.java).cancel(70) }
+    override fun onReceive(c: Context, i: Intent) { c.getSystemService(NotificationManager::class.java).cancel(70); RelojAviso.ack(c, "Apagar") }
 }
 
 /** Recibe los mensajes de Firebase (firmados) y se los pasa a Vigilancia. */
