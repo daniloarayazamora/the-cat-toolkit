@@ -12,15 +12,14 @@ import android.view.Gravity
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
+import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /**
- * Barrita flotante bajo la ventanita de Manejo, para la cámara del tablero (el teléfono del techo):
- *  ● conexión: verde si se vio por Bluetooth hace menos de 1 min, amarillo < 5 min, rojo más (o nunca).
- *  👁 visión: "veo bien" (lee los números del tablero), "veo el tablero" (lo encuentra pero no lee), "no veo".
- *  Botones: 🔗 ¿qué ves? (respuesta en la barra), 🗣 verboso 5 min, 🧪 modo prueba 10 min, ⏹ terminar,
- *  ⏸ pausa (no graba ni habla; se reanuda con 🔗 "reanudar" en Cámara y vigilancia, en el J6 o sola a las 12 h).
+ * Barrita flotante bajo la ventanita de Manejo, para el Sidekick (el teléfono del techo), rehecha el 3-dic:
+ *  📶 antena: verde si se vio por Bluetooth hace menos de 1 min, amarillo < 5 min, rojo más (o nunca).
+ *  🔋 batería y 🚗 velocidad leídas en el tablero (llegan en el anuncio Bluetooth); "--" si no está leyendo.
+ *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
 @SuppressLint("SetTextI18n")
 class CamBar(private val c: Context) {
@@ -33,8 +32,9 @@ class CamBar(private val c: Context) {
         textSize = size; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false
         setTextColor(Color.WHITE); maxLines = 1
     }
-    private val link = label(15f)
-    private val sight = label(15f)
+    private val antenna = TextView(c).apply { text = "📶"; textSize = 18f; gravity = Gravity.CENTER }
+    private val antennaBg = GradientDrawable().apply { cornerRadius = 10 * d }
+    private val dash = label(17f)
     private fun button(t: String, f: () -> Unit) = TextView(c).apply {
         text = t; textSize = 20f; gravity = Gravity.CENTER
         background = GradientDrawable().apply { cornerRadius = 10 * d; setColor(Color.argb(255, 55, 55, 55)) }
@@ -42,20 +42,18 @@ class CamBar(private val c: Context) {
     }
     private var note: String? = null
     private var noteUntil = 0L
+    private val tripBtn = button("⏹") { trip() }
 
     private val view = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         background = GradientDrawable().apply { cornerRadius = 20 * d; setColor(Color.argb(225, 20, 20, 20)) }
-        val p = (8 * d).toInt(); setPadding(p + 4, p / 2, p / 2, p / 2)
-        addView(link, LinearLayout.LayoutParams(-2, -1))
-        addView(sight, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (12 * d).toInt() })
+        val p = (8 * d).toInt(); setPadding(p / 2, p / 2, p / 2, p / 2)
+        antenna.background = antennaBg
         val bw = (44 * d).toInt(); val m = (4 * d).toInt()
-        fun add(t: String, f: () -> Unit) = addView(button(t, f), LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
-        add("🔗") { order("ves", "camves") }
-        add("🗣") { order("verboso 5", "verboso", JSONObject().put("arg", "5")) }
-        add("🧪") { order("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
-        add("⏹") { order("prueba off", "camprueba", JSONObject().put("arg", "off")) }
-        add("⏸") { order("pausa", "campausa") }
+        addView(antenna, LinearLayout.LayoutParams(bw, -1))
+        addView(dash, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (12 * d).toInt() })
+        addView(button("🗣") { order("verboso", JSONObject().put("arg", "5"), "verboso 5 min") }, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
+        addView(tripBtn, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
     }
 
     private val params = WindowManager.LayoutParams(
@@ -66,38 +64,53 @@ class CamBar(private val c: Context) {
     ).apply { gravity = Gravity.TOP or Gravity.START; x = 0 }
     private var shown = false
 
-    private fun order(cmd: String, fcm: String, extra: JSONObject = JSONObject()) {
-        note = "… enviando"; noteUntil = System.currentTimeMillis() + 15_000; refresh()
-        CamControl.send(c, cmd, fcm, extra) { ok, text ->
+    /** Orden al Sidekick (Bluetooth primero, internet de respaldo); en la barra queda por dónde salió. */
+    private fun order(type: String, extra: JSONObject, what: String) {
+        note = "… $what"; noteUntil = System.currentTimeMillis() + 20_000; refresh()
+        thread {
+            val via = runCatching { Vigilancia.order(c, type, extra) }.getOrNull()
             ui.post {
-                // En la barra, la respuesta corta (primera línea útil); completa en un aviso
-                val body = text.lines().drop(1).joinToString(" ").trim()
-                note = if (ok) "✔ " + body.ifEmpty { "conectado" } else "✘ sin Bluetooth"
-                noteUntil = System.currentTimeMillis() + 12_000
+                note = if (via != null) "✔ $what (por $via)" else "✘ $what: sin Bluetooth ni internet"
+                noteUntil = System.currentTimeMillis() + 8_000
                 refresh()
-                Toast.makeText(c, text, Toast.LENGTH_LONG).show()
             }
         }
     }
 
+    /** ▶/⏹: empieza o termina el viaje en el Moto y le dice al Sidekick que grabe o pare. */
+    private fun trip() {
+        if (Drive.active) { Drive.stop(c); order("camviaje", JSONObject().put("arg", "fin"), "viaje terminado") }
+        else { Drive.start(c, manual = true); order("camviaje", JSONObject().put("arg", "inicio"), "viaje empezado") }
+        refresh()
+    }
+
     private fun refresh() {
-        val s = CarPhoneWatch.lastSeen(c)
-        val age = s?.let { System.currentTimeMillis() - it.optLong("ts") } ?: Long.MAX_VALUE
-        val (dot, col) = when {
-            age < 60_000 -> "●" to Color.rgb(80, 200, 120)
-            age < 300_000 -> "●" to Color.rgb(240, 200, 60)
-            else -> "●" to Color.rgb(230, 80, 70)
-        }
-        link.text = "$dot J6" + (s?.let { " ${it.optInt("bateria")}%" } ?: "")
-        link.setTextColor(col)
-        if (note != null && System.currentTimeMillis() < noteUntil) { sight.text = note; sight.setTextColor(Color.LTGRAY); return }
+        val st = status(c)
+        antennaBg.setColor(st.color)
+        tripBtn.text = if (Drive.active) "⏹" else "▶"
+        if (note != null && System.currentTimeMillis() < noteUntil) { dash.text = note; dash.setTextColor(Color.LTGRAY); return }
         note = null
-        val fresh = age < 300_000
-        when {
-            !fresh -> { sight.text = "👁 ?"; sight.setTextColor(Color.GRAY) }
-            s!!.optBoolean("lee") -> { sight.text = "👁 Veo bien"; sight.setTextColor(Color.rgb(80, 200, 120)) }
-            s.optBoolean("tablero") -> { sight.text = "👁 Veo el tablero, no leo"; sight.setTextColor(Color.rgb(240, 200, 60)) }
-            else -> { sight.text = "👁 No veo el tablero"; sight.setTextColor(Color.rgb(230, 80, 70)) }
+        dash.text = st.dash
+        dash.setTextColor(if (st.reading) Color.WHITE else Color.GRAY)
+    }
+
+    companion object {
+        class Status(val color: Int, val dash: String, val reading: Boolean)
+
+        /** Antena (color), batería y velocidad leídas en el tablero ("--" si no está leyendo), del último anuncio Bluetooth. */
+        fun status(c: Context): Status {
+            val s = CarPhoneWatch.lastSeen(c)
+            val age = s?.let { System.currentTimeMillis() - it.optLong("ts") } ?: Long.MAX_VALUE
+            val color = when {
+                age < 60_000 -> Color.rgb(40, 150, 80)
+                age < 300_000 -> Color.rgb(190, 150, 30)
+                else -> Color.rgb(180, 50, 45)
+            }
+            // Solo vale lo de un anuncio reciente en que el Sidekick está leyendo los números del tablero
+            val reading = s != null && age < 120_000 && s.optBoolean("lee")
+            val soc = if (reading && s!!.has("tablero_soc")) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"
+            val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
+            return Status(color, "🔋 $soc %   🚗 $vel km/h", reading || vel != "--")
         }
     }
 

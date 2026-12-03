@@ -72,6 +72,20 @@ class Recorder(
         log("grabador automático: graba cuando el auto se mueva")
     }
 
+    /**
+     * Viaje a mano (botón ▶/⏹ del Moto): graba aunque no sienta movimiento, hasta ⏹ o 15 min sin movimiento.
+     * Al terminar se manda la última batería leída, como en un viaje normal.
+     */
+    @Volatile var manualOn = false; private set
+    fun manual(on: Boolean) {
+        manualOn = on
+        if (on) { lastMotion = System.currentTimeMillis(); if (auto) start() } else stop()
+        log("grabador: viaje ${if (on) "empezado" else "terminado"} a mano")
+    }
+
+    /** Velocidad leída en el tablero (para la barrita del Moto: así se ve si está leyendo). */
+    @Volatile var onSpeed: ((Int) -> Unit)? = null
+
     fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto() }
 
     @Volatile private var lastMotion = 0L
@@ -128,7 +142,8 @@ class Recorder(
                 // "El auto anda" solo si está en el soporte y vio el tablero hace poco (3-dic: en una micro, en el
                 // bolsillo, la vibración bastaba y el Moto empezaba un viaje)
                 if (sustained() && mountedNow() && System.currentTimeMillis() - Vision.tableroAt < 180_000L) Vision.anda()
-                val moving = System.currentTimeMillis() - lastMotion < STILL_MS
+                if (manualOn && System.currentTimeMillis() - lastMotion > 15 * 60_000L) { manualOn = false; log("grabador: viaje a mano terminado (15 min sin movimiento)") }
+                val moving = manualOn || System.currentTimeMillis() - lastMotion < STILL_MS
                 if (!active) {
                     if (moving) start() else { Thread.sleep(1_000); continue }
                 }
@@ -193,6 +208,7 @@ class Recorder(
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()
+            d.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
             if ((d.speed ?: 0) >= 5) { Vision.anda(); movingAt = lastPhotoAt }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas

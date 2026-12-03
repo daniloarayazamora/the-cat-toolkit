@@ -105,9 +105,15 @@ class Guard(
         fun lo(ms: Long) = ((ms / 60_000L) and 0xFF).toByte()
         fun hi(ms: Long) = (((ms / 60_000L) shr 8) and 0xFF).toByte()
         val soc = when { dashLow -> 254; dashSoc != null -> dashSoc!!.coerceIn(0, 100); else -> 255 }
+        // Byte 10 (3-dic): velocidad leída en el último minuto (255: no está leyendo), para la barrita del Moto
+        val spd = dashSpeed?.takeIf { System.currentTimeMillis() - dashSpeedAt < 60_000L }?.coerceIn(0, 250) ?: 255
         statusSink?.invoke(byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
-            endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte()))
+            endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte(), spd.toByte()))
     }
+
+    @Volatile private var dashSpeed: Int? = null
+    @Volatile private var dashSpeedAt = 0L
+    fun noteSpeed(v: Int) { val changed = v != dashSpeed; dashSpeed = v; dashSpeedAt = System.currentTimeMillis(); if (changed) publishStatus() }
 
     @Volatile private var dashSoc: Int? = null
     @Volatile private var dashLow = false

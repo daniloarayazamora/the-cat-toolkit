@@ -358,6 +358,11 @@ class MainActivity : Activity() {
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
+            "viaje" -> when (a.getOrNull(1)) {
+                "inicio" -> if (paused) "En pausa: no grabo (usa Reanudar)." else { rec.manual(true); "Viaje empezado a mano: grabo y leo el tablero." }
+                "fin" -> { rec.manual(false); "Viaje terminado a mano." }
+                else -> if (rec.active) "Grabando" + (if (rec.manualOn) " (viaje a mano)." else ".") else "Sin grabar."
+            }
             // Orden del Moto por Bluetooth: el mismo mensaje firmado que por Firebase (se verifica firma y hora)
             "orden" -> {
                 val j = runCatching { org.json.JSONObject(c.trim().substringAfter(' ')) }.getOrNull()
@@ -537,6 +542,7 @@ class MainActivity : Activity() {
         rec.onUnmounted = { guard.noteEnd(System.currentTimeMillis()); guard.sendTripEnd() }
         rec.onLiveBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
+        rec.onSpeed = { v -> guard.noteSpeed(v) }
         rec.onDepartureBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo, departure = true) }
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }

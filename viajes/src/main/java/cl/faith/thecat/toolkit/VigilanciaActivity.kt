@@ -172,6 +172,18 @@ class VigilanciaActivity : Activity() {
                     if (min > 5) "" else if (b.optBoolean("lee")) "\n👁 Veo bien (leo el tablero)" else if (b.optBoolean("tablero")) "\n👁 Veo el tablero, pero no leo" else "\n👁 No veo el tablero"
             } ?: "⚪ Todavía no lo he visto por Bluetooth"
         })
+        list.addView(TextView(this).apply {
+            val st = CamBar.status(this@VigilanciaActivity)
+            textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 8, 0, 8)
+            text = "📶 " + st.dash
+            setTextColor(st.color)
+        })
+        btn(if (Drive.active) "⏹ Terminar viaje (Moto y Sidekick)" else "▶ Empezar viaje (Moto y Sidekick)") {
+            val start = !Drive.active
+            if (start) Drive.start(this, manual = true) else Drive.stop(this)
+            send("camviaje", JSONObject().put("arg", if (start) "inicio" else "fin"), if (start) "Viaje empezado" else "Viaje terminado")
+            render()
+        }
         btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }

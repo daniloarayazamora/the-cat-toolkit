@@ -106,9 +106,16 @@ object CarPhoneWatch {
         if (d.size < 3 || d[0].toInt() !in 1..2) return
         val pct = d[1].toInt() and 255; val flags = d[2].toInt() and 255
         val now = System.currentTimeMillis()
-        c.getSharedPreferences("vigilancia", 0).edit().putString("ble", JSONObject().put("ts", now).put("bateria", pct)
+        val j = JSONObject().put("ts", now).put("bateria", pct)
             .put("cargando", flags and 1 != 0).put("robo", flags and 4 != 0).put("calibrada", flags and 8 != 0)
-            .put("tablero", flags and 16 != 0).put("lee", flags and 32 != 0).put("anda", flags and 64 != 0).toString()).apply()
+            .put("tablero", flags and 16 != 0).put("lee", flags and 32 != 0).put("anda", flags and 64 != 0)
+        // Para la barrita (3-dic): batería del tablero con la hora de su lectura (-1 = "--", bajo 10 %) y la velocidad leída en el último minuto
+        if (d[0].toInt() == 2 && d.size >= 10) {
+            val soc = d[3].toInt() and 255
+            if (soc != 255) j.put("tablero_soc", if (soc == 254) -1 else soc).put("tablero_ms", minuteAt(d[4].toInt() and 255, d[5].toInt() and 255, now))
+            if (d.size >= 11 && (d[10].toInt() and 255) != 255) j.put("vel", d[10].toInt() and 255)
+        }
+        c.getSharedPreferences("vigilancia", 0).edit().putString("ble", j.toString()).apply()
         if (d[0].toInt() == 2 && d.size >= 10) runCatching { dashOverBle(c, d, now) }
         if (flags and 64 != 0) Drive.onCarPhoneMoving(c)
         else if (flags and 16 != 0 && !Drive.active) nearUntil = now + 5 * 60_000L
