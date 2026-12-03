@@ -490,6 +490,17 @@ object CloudSync {
             .put("lleno_sin_validar", Charger.fullUnverified(c))
             .put("exacto", soc != null && Charger.socExact(c))
             .put("llegada", Charger.arrivalSoc(c) ?: JSONObject.NULL)
+            .put("sidekick", sidekickReading(c))
+    }
+
+    /**
+     * Última batería leída en el tablero por el Sidekick (3-dic), como llegó al Moto (Firebase o Bluetooth, en vivo o
+     * la final), con su hora: cambia solo cuando llega una lectura nueva. null si nunca llegó ninguna.
+     */
+    private fun sidekickReading(c: Context): Any {
+        val p = Drive.prefs(c)
+        val soc = p.getInt("sidekick_soc", -1); val at = p.getLong("sidekick_ms", 0L)
+        return if (soc in 0..100 && at > 0) JSONObject().put("soc", soc).put("hora", at) else JSONObject.NULL
     }
 
     private fun publishShared(c: Context, token: String, folder: String, state: JSONObject) {
