@@ -308,6 +308,23 @@ object Drive {
         }
     }
 
+    private var noCarLoggedAt = 0L
+    /**
+     * 3-dic (en una micro con los dos teléfonos): el GPS dice que vas rápido, pero el Sidekick se vio por Bluetooth hace
+     * < 3 min y no ve el tablero ni siente el auto andar: no es el auto, no empieza viaje. (Android Auto y el propio
+     * Sidekick siguen empezándolo como siempre.)
+     */
+    private fun sidekickSaysNoCar(): Boolean {
+        val b = CarPhoneWatch.lastSeen(app) ?: return false
+        if (System.currentTimeMillis() - b.optLong("ts") > 3 * 60_000L) return false
+        if (b.optBoolean("tablero") || b.optBoolean("anda") || b.optBoolean("lee")) return false
+        if (System.currentTimeMillis() - noCarLoggedAt > 10 * 60_000L) {
+            noCarLoggedAt = System.currentTimeMillis()
+            Events.add("el GPS dice que vas rápido, pero el Sidekick no ve el tablero: no es el auto, no empieza viaje")
+        }
+        return true
+    }
+
     private val watchListener = object : LocationListener {
         override fun onLocationChanged(l: Location) {
             if (active || !autoOn(app)) return
@@ -323,6 +340,7 @@ object Drive {
                 else -> false
             }
             if (!fast) return
+            if (sidekickSaysNoCar()) return
             if (l.provider == LocationManager.GPS_PROVIDER) {
                 Log.i(TAG, "manejo detectado (gps)"); Events.add("manejo detectado por GPS"); start(app, manual = false)
             } else confirmWithGps()
@@ -339,6 +357,7 @@ object Drive {
         override fun onLocationChanged(l: Location) {
             if (active) { endConfirm(null); return }
             if (l.hasSpeed() && l.speed > 5.5f && l.accuracy < 50) {
+                if (sidekickSaysNoCar()) { endConfirm(null); return }
                 endConfirm("manejo confirmado por GPS (%.0f km/h)".format(l.speed * 3.6))
                 start(app, manual = false)
             }

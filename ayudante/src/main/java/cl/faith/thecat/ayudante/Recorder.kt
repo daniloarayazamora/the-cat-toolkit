@@ -125,7 +125,9 @@ class Recorder(
     private fun loop(g: Int) {
         while (auto && g == gen) {
             try {
-                if (sustained()) Vision.anda()
+                // "El auto anda" solo si está en el soporte y vio el tablero hace poco (3-dic: en una micro, en el
+                // bolsillo, la vibración bastaba y el Moto empezaba un viaje)
+                if (sustained() && mountedNow() && System.currentTimeMillis() - Vision.tableroAt < 180_000L) Vision.anda()
                 val moving = System.currentTimeMillis() - lastMotion < STILL_MS
                 if (!active) {
                     if (moving) start() else { Thread.sleep(1_000); continue }
@@ -194,7 +196,7 @@ class Recorder(
             if ((d.speed ?: 0) >= 5) { Vision.anda(); movingAt = lastPhotoAt }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
-            if (d.bat != null && d.odo != null) {
+            if (d.bat != null && d.odo != null && mountedNow()) {
                 if (d.bat == batCandidate) {
                     // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
                     if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(d.bat, lastPhotoAt, d.odo) } }
@@ -263,6 +265,9 @@ class Recorder(
      * Cada segundo: con el auto detenido (el tablero dijo 0 km/h después de la última vez que anduvo, o 45 s sin
      * vibración), si el teléfono lleva 4 s fuera de la posición del soporte, lo sacaste al bajarte: fin del viaje.
      */
+    /** En la posición del soporte (la de la última lectura del tablero) en este segundo. */
+    private fun mountedNow() = mountGrav != null && offMountS == 0
+
     private fun checkMount(g: DoubleArray, sec: Long) {
         val ref = mountGrav ?: return
         if (angle(g, ref) < SOPORTE_DEG) { if (offMountS == 0) endSent = false; offMountS = 0; return }
