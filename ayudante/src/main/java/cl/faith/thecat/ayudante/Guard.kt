@@ -113,6 +113,19 @@ class Guard(
         log("fin del viaje al Moto (sacado del soporte)${if (ok) "" else " (falló)"}")
     }
 
+    /** Batería del tablero en el viaje (o "--": bajo 10 %), para que el Moto la estime en vivo. */
+    fun sendLiveBattery(soc: Int?, low: Boolean) = work.execute {
+        notifyMoto("bateria_viaje", JSONObject().put("soc", soc ?: -1).put("bajo10", low))
+        log("batería en vivo al Moto: ${soc?.let { "$it %" } ?: "--"}")
+    }
+
+    /** Mensaje del tablero (auto encendido al bajarte, llave adentro…): aviso al Moto (y al reloj). */
+    fun sendDashMessage(key: String) = work.execute {
+        val txt = Vision.MESSAGE_TEXT[key] ?: return@execute
+        val ok = notifyMoto("tablero", JSONObject().put("texto", txt).put("clave", key))
+        log("aviso del tablero al Moto: $key${if (ok) "" else " (falló)"}")
+    }
+
     fun sendTripBattery(soc: Int, readAt: Long, odo: Int?, departure: Boolean = false) = work.execute {
         val ok = notifyMoto("bateria", JSONObject().put("soc", soc).put("lectura_ts", readAt).put("salida", departure)
             .apply { odo?.let { put("odo", it) } })

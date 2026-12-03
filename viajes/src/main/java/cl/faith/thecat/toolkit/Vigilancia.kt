@@ -52,6 +52,11 @@ object Vigilancia {
 
     fun onMessage(c: Context, j: JSONObject) {
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
+        if (j.optString("t") == "bateria_viaje") {
+            // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo
+            Drive.onDashBattery(j.optInt("soc", -1).takeIf { it in 0..100 }, j.optBoolean("bajo10"))
+            return
+        }
         if (j.optString("t") == "fin_viaje") {
             // Sacaste el Sidekick del soporte con el auto detenido: el viaje terminó (no hay que esperar que camines)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -151,7 +156,7 @@ object Vigilancia {
         val (text, links) = split(j)
         val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
-            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; else -> "Auto" })
+            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; else -> "Auto" })
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true)
         // Los enlaces como botones de la notificación (fotos, audio, mapa), no como texto largo

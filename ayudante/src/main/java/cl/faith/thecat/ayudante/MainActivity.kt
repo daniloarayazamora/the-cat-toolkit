@@ -479,6 +479,8 @@ class MainActivity : Activity() {
         guard.statusSink = { jac.setStatus(it) }
         rec.onTripBattery = { soc, at, odo -> guard.sendTripBattery(soc, at, odo) }
         rec.onUnmounted = { guard.sendTripEnd() }
+        rec.onLiveBattery = { soc, low -> guard.sendLiveBattery(soc, low) }
+        rec.onDashMessage = { k -> guard.sendDashMessage(k) }
         rec.onDepartureBattery = { soc, at, odo -> guard.sendTripBattery(soc, at, odo, departure = true) }
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }

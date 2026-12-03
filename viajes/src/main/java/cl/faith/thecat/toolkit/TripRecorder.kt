@@ -23,6 +23,8 @@ class TripRecorder(private val dir: File) {
         val tempC: Double? = null, val windKmh: Double? = null, val windFromDeg: Double? = null, val headwindKmh: Double? = null,
         /** Sugerencia vigente donde va el auto (para saber después si se siguió): velocidad, si era con crucero, sube/baja. */
         val hintKmh: Int? = null, val hintCruise: Boolean? = null, val hintUp: Boolean? = null,
+        /** Velocidad máxima del tramo (mapa) y batería estimada por el Moto (bajo 10 % el tablero muestra "--"). */
+        val limitKmh: Int? = null, val socEst: Double? = null,
     )
 
     fun write(r: Row) {
@@ -39,7 +41,8 @@ class TripRecorder(private val dir: File) {
                 n(r.dashSpeed), n(r.soc), n(r.odometer), n(r.range), if (r.charging) 1 else 0,
                 r.gradePercent?.let { "%.2f".format(Locale.US, it) } ?: "", n(r.pressureHpa), if (r.cruise) 1 else 0,
                 n(r.tempC), n(r.windKmh), n(r.windFromDeg), r.headwindKmh?.let { "%.1f".format(Locale.US, it) } ?: "",
-                n(r.hintKmh), r.hintCruise?.let { if (it) 1 else 0 } ?: "", r.hintUp?.let { if (it) "sube" else "baja" } ?: "").joinToString(",") + "\n")
+                n(r.hintKmh), r.hintCruise?.let { if (it) 1 else 0 } ?: "", r.hintUp?.let { if (it) "sube" else "baja" } ?: "",
+                n(r.limitKmh), r.socEst?.let { "%.1f".format(Locale.US, it) } ?: "").joinToString(",") + "\n")
             flush()
         }
     }
@@ -50,7 +53,7 @@ class TripRecorder(private val dir: File) {
         val f = File(dir, "viaje_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(utcMs)) + ".csv")
         val isNew = !f.exists()
         writer = FileWriter(f, true).apply {
-            if (isNew) write("utc,lat,lon,alt_gps_m,vel_gps_kmh,precision_gps_m,vel_tablero_kmh,carga_pct,odometro_km,autonomia_km,cargando,pendiente_pct,presion_hpa,crucero,temp_c,viento_kmh,viento_desde_grados,viento_frente_kmh,sugerida_kmh,sugerida_crucero,sugerida_tramo\n")
+            if (isNew) write("utc,lat,lon,alt_gps_m,vel_gps_kmh,precision_gps_m,vel_tablero_kmh,carga_pct,odometro_km,autonomia_km,cargando,pendiente_pct,presion_hpa,crucero,temp_c,viento_kmh,viento_desde_grados,viento_frente_kmh,sugerida_kmh,sugerida_crucero,sugerida_tramo,limite_kmh,bateria_estimada\n")
         }
         currentFile = f
     }

@@ -83,7 +83,13 @@ object Vision {
     data class Dash(val bat: Int? = null, val rangeKm: Int? = null, val odo: Int? = null, val speed: Int? = null,
                     val minutes: Int? = null, val clock: String? = null,
                     /** Crucero: velocidad fijada (km/h), [CRUCERO_SIN_VEL] si está activado sin velocidad ("--"), null si no se ve. */
-                    val cruise: Int? = null) {
+                    val cruise: Int? = null,
+                    /** El tablero muestra "--" en vez del %: batería bajo 10 % (manual del e-JS1). */
+                    val lowBat: Boolean = false,
+                    /** Marcha que muestra el tablero (P, R, N, D) y si dice READY. */
+                    val gear: Char? = null, val ready: Boolean = false,
+                    /** Mensaje del tablero que importa (ver [MESSAGES]), su clave. */
+                    val msg: String? = null) {
         val empty get() = bat == null && rangeKm == null && odo == null && speed == null
     }
 
@@ -125,7 +131,7 @@ object Vision {
         // La fila de abajo: la del ODO; si no se leyó, la más baja que tenga un % y "km" (y no sea el anillo)
         val bottom = rows.firstOrNull { odoRx.containsMatchIn(text(it)) || Regex("""^[O0][D0][O0]$""").matches(it.minByOrNull { w -> w.r.left }!!.t) }
             ?: rows.lastOrNull { val t = text(it); t.contains('%') && Regex("""\d\s*km(?!\s*/)""", RegexOption.IGNORE_CASE).containsMatchIn(t) && !ringRx.containsMatchIn(t) }
-        var bat: Int? = null; var range: Int? = null; var odo: Int? = null; var clock: String? = null
+        var bat: Int? = null; var range: Int? = null; var odo: Int? = null; var clock: String? = null; var lowBat = false
         if (bottom != null) {
             // La fila puede verse inclinada (perspectiva): se toma todo lo que está a su altura o más abajo, menos el anillo
             val top = bottom.minOf { it.r.centerY() } - 0.8 * h
@@ -140,6 +146,9 @@ object Vision {
             if (iPct >= 0) bat = Regex("""(\d{1,3})\s*%""").find(row[iPct].t)?.groupValues?.get(1)?.toIntOrNull()
                 ?: Regex("""(\d{1,3})\s*$""").find(row.getOrNull(iPct - 1)?.t ?: "")?.groupValues?.get(1)?.toIntOrNull()
             bat = bat?.takeIf { it in 0..100 }
+            // Bajo 10 % el tablero muestra "--" donde iba el número (entre la hora y la autonomía)
+            if (bat == null) lowBat = row.drop((iClock + 1).coerceAtLeast(0)).take(3)
+                .any { Regex("""^[-—–_=~]{1,2}\s*[-—–_=~]{0,2}\s*%?$""").matches(it.t) && it.t.count { c -> c in "-—–_=~" } >= 2 }
             val rightPart = text(when { iPct >= 0 -> row.drop(iPct + 1); iClock >= 0 -> row.drop(iClock + 1); else -> emptyList() })
             range = Regex("""(\d{1,3})\s*k""", RegexOption.IGNORE_CASE).findAll(rightPart).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
                 ?.takeIf { it in 0..450 }
@@ -161,8 +170,30 @@ object Vision {
                 .minByOrNull { p.r.top - it.r.centerY() }
                 ?.let { w -> w.t.toIntOrNull()?.takeIf { it in 20..140 } ?: if (w.t.first().isDigit()) null else CRUCERO_SIN_VEL }
         }
-        return Dash(bat, range, odo, speed, minutes, clock, cruise)
+        // READY (letras verdes arriba al centro) y la marcha justo encima ("DE" = D + modo E; "P" estacionado)
+        val readyW = ws.firstOrNull { Regex("""^R[EF]A[DO0]Y$""", RegexOption.IGNORE_CASE).matches(it.t) }
+        val gear = readyW?.let { r ->
+            // Pegada a READY por arriba (o por abajo si la orientación no se pudo saber), centrada sobre ella
+            ws.filter { w -> w !== r && kotlin.math.abs(w.r.centerY() - r.r.centerY()).toDouble() in r.r.height() * 0.6..r.r.height() * 3.0 &&
+                    w.r.centerX() in r.r.left..r.r.right && w.t.length in 1..2 && w.t[0].uppercaseChar() in "PRND" &&
+                    (w.t.length == 1 || w.t[1].uppercaseChar() in "E3S") }
+                .minByOrNull { kotlin.math.abs(it.r.centerY() - r.r.centerY()) }?.t?.get(0)?.uppercaseChar()
+        }
+        val msg = MESSAGES.entries.firstOrNull { it.value.containsMatchIn(all) }?.key
+        return Dash(bat, range, odo, speed, minutes, clock, cruise, lowBat, gear, readyW != null, msg)
     }
+
+    /** Mensajes del tablero (en inglés) que vale la pena avisar al Moto. */
+    val MESSAGES = linkedMapOf(
+        "encendido" to Regex("""power\s*switch\s*o[fF]{1,2}|before\s*leaving\s*the""", RegexOption.IGNORE_CASE),
+        "llave_adentro" to Regex("""for\s*g?otten\s*inside|forgotten|key\s*was\s*for""", RegexOption.IGNORE_CASE),
+        "no_estaciona" to Regex("""unable\s*to\s*park""", RegexOption.IGNORE_CASE),
+    )
+    val MESSAGE_TEXT = mapOf(
+        "encendido" to "El tablero dice que el auto quedó ENCENDIDO al bajarte: apágalo.",
+        "llave_adentro" to "El tablero dice que la LLAVE quedó adentro del auto.",
+        "no_estaciona" to "El tablero dice \"Unable to park\": no quedó en P.",
+    )
 
     /** ¿Es texto del tablero? (no de la multimedia ni de otro teléfono) */
     fun isDashboard(words: List<String>): Boolean {

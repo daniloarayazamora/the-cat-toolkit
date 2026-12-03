@@ -177,6 +177,14 @@ class Recorder(
         Exposicion.update(cam, bmp, sure && z != null)?.let { log("grabador: $it") }
         val (o, flipped) = Vision.ocrEitherWay(bmp); bmp.recycle()
         val words = o.lines
+        // Mensajes del tablero ("Turn power switch off before leaving the vehicle"…): aunque no se lea lo demás.
+        // Dos veces seguidas el mismo, y cada uno a lo más una vez cada 10 min
+        val all = words.joinToString(" ")
+        val msg = Vision.MESSAGES.entries.firstOrNull { it.value.containsMatchIn(all) }?.key
+        if (msg != null && msg == lastMsg && System.currentTimeMillis() - (msgSentAt[msg] ?: 0L) > 10 * 60_000L) {
+            msgSentAt[msg] = System.currentTimeMillis(); runCatching { onDashMessage?.invoke(msg) }
+        }
+        lastMsg = msg
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
         if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
@@ -193,13 +201,21 @@ class Recorder(
                     lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo
                 }
                 batCandidate = d.bat
+                // Al Moto cuando cambia (su batería en vivo); a lo más cada 30 s
+                if (d.bat == lastBat && d.bat != liveSent && lastPhotoAt - liveSentAt > 30_000) {
+                    liveSent = d.bat; liveSentAt = lastPhotoAt; runCatching { onLiveBattery?.invoke(d.bat, false) }
+                }
             }
+            // "--" dos veces seguidas: bajo 10 % (una vez por viaje)
+            if (d.lowBat) { if (lowSeen++ >= 1 && liveSent != -1) { liveSent = -1; liveSentAt = lastPhotoAt; runCatching { onLiveBattery?.invoke(null, true) } } }
+            else if (d.bat != null) lowSeen = 0
             // Lo leído queda en el viaje (crucero = velocidad fijada; 0 = activado sin velocidad; vacío = no se vio)
             dir?.let { dd ->
                 val f = File(dd, "lecturas.csv")
                 runCatching {
-                    if (!f.exists()) f.writeText("t_ms,vel_kmh,crucero_kmh,bateria_pct,autonomia_km,odo_km\n")
-                    f.appendText(listOf(lastPhotoAt, d.speed, d.cruise, d.bat, d.rangeKm, d.odo).joinToString(",") { it?.toString() ?: "" } + "\n")
+                    if (!f.exists()) f.writeText("t_ms,vel_kmh,crucero_kmh,bateria_pct,autonomia_km,odo_km,bajo10,marcha,ready,mensaje\n")
+                    f.appendText(listOf(lastPhotoAt, d.speed, d.cruise, d.bat, d.rangeKm, d.odo, if (d.lowBat) 1 else null, d.gear,
+                        if (d.ready) 1 else null, d.msg).joinToString(",") { it?.toString() ?: "" } + "\n")
                 }
             }
             log("grabador: leo el tablero${if (flipped) " (girado)" else ""}: $d")
@@ -267,6 +283,13 @@ class Recorder(
     /** Al terminar la grabación con una batería leída: (%, hora de la lectura, ODO). */
     @Volatile var onTripBattery: ((Int, Long, Int?) -> Unit)? = null
     @Volatile var onDepartureBattery: ((Int, Long, Int?) -> Unit)? = null
+    /** Batería del tablero durante el viaje (o null + true: "--", bajo 10 %). */
+    @Volatile var onLiveBattery: ((Int?, Boolean) -> Unit)? = null
+    /** Mensaje del tablero que importa (clave de [Vision.MESSAGES]). */
+    @Volatile var onDashMessage: ((String) -> Unit)? = null
+    private var liveSent: Int? = null; private var liveSentAt = 0L; private var lowSeen = 0
+    private val msgSentAt = HashMap<String, Long>()
+    private var lastMsg: String? = null
     @Volatile private var sentDeparture = false
 
     @Synchronized fun stop() {
@@ -274,7 +297,7 @@ class Recorder(
         active = false
         val b = lastBat
         if (b != null && lastBatAt > startedAt) runCatching { onTripBattery?.invoke(b, lastBatAt, lastOdo) }
-        lastBat = null; batCandidate = null; sentDeparture = false
+        lastBat = null; batCandidate = null; sentDeparture = false; liveSent = null; lowSeen = 0
         runCatching { acc?.close() }; acc = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
         cam.setZone(null)

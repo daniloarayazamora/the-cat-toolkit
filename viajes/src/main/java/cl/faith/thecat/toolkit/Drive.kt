@@ -146,6 +146,60 @@ object Drive {
 
     /** % leído en el tablero al empezar (edición amigos): reemplaza la estimación. */
     fun setStartSoc(soc: Int) { startSoc = soc.toDouble(); startSource = "lectura" }
+
+    // ---------- Batería en vivo (lecturas del Sidekick) y estimación bajo 10 % ----------
+    /** Última batería leída en el tablero durante el viaje y en qué km del viaje; bajo 10 % el tablero muestra "--". */
+    @Volatile private var dashSoc: Double? = null
+    private var dashKm = 0.0
+    @Volatile var below10 = false; private set
+    private var lowSpoken = 100
+
+    /** El Sidekick leyó la batería ([soc]) o vio "--" ([low]: bajo 10 %). */
+    fun onDashBattery(soc: Int?, low: Boolean) = main.post {
+        if (!active) return@post
+        val km = engine?.trip?.km() ?: 0.0
+        if (soc != null && soc in 10..100) { dashSoc = soc.toDouble(); dashKm = km; below10 = false; lowSpoken = 100 }
+        else if (low && !below10) {
+            // Recién pasó bajo 10 %: se parte de 9,5 y se descuenta según lo que se maneja
+            below10 = true; dashSoc = 9.5; dashKm = km
+            Events.add("batería bajo 10 % (el tablero muestra --): se estima según la conducción")
+        }
+    }
+
+    private fun whKmNow(): Double = lastTrip?.optDouble("wh_km", Double.NaN)?.takeIf { it in 50.0..400.0 }
+        ?: runCatching { LearnedConsumption(prefs(app)).whPerKm() }.getOrNull() ?: 130.0
+
+    /** Batería estimada ahora: la última lectura del tablero (o la de salida) menos lo gastado desde entonces. */
+    fun liveSoc(): Double? {
+        val a = dashSoc ?: startSoc ?: return null
+        val km = engine?.trip?.km() ?: return a
+        val s = a - (km - dashKm) * whKmNow() / (Charger.BATTERY_KWH * 10)
+        return if (below10) s.coerceIn(0.0, 9.9) else s.coerceIn(0.0, 100.0)
+    }
+
+    /** Pedido del usuario (2-dic): cuando el tablero ya no muestra la batería, el Moto la dice (9, 7, 5, 3, 1 %) con los km que quedan. */
+    private fun lowBatteryTick() {
+        if (!below10) return
+        val s = liveSoc() ?: return
+        val step = listOf(9, 7, 5, 3, 1).firstOrNull { s < it + 1 && it < lowSpoken } ?: return
+        lowSpoken = step
+        val km = (s / 100 * Charger.BATTERY_KWH * 1000 / whKmNow()).toInt()
+        val txt = "Batería cerca de $step por ciento, unos $km kilómetros."
+        Events.add("aviso: $txt"); speak(txt)
+    }
+
+    /** Segundos sobre el límite del mapa, por cuánto (para la nota del viaje). Ignora picos de menos de 4 s. */
+    class OverLimit {
+        var withLimit = 0; var over = 0; var o10 = 0; var o20 = 0; private var run = 0
+        fun feed(kmh: Double, limit: Int) {
+            if (kmh < 5) { run = 0; return }
+            withLimit++
+            val d = kmh - limit
+            if (d > 2) { run++; if (run >= 4) { over++; if (d > 10) o10++; if (d > 20) o20++ } } else run = 0
+        }
+        fun toJson() = JSONObject().put("seg_con_limite", withLimit).put("seg_sobre", over).put("seg_sobre_10", o10).put("seg_sobre_20", o20)
+    }
+    private var overLimit = OverLimit()
     /** Hora (reloj) en que partió el viaje en curso. */
     val startedAt get() = tripStartWall
     private const val SIDEKICK_WAIT_MS = 12 * 60_000L
@@ -336,6 +390,7 @@ object Drive {
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
         wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live(Tolls.hasTag(app))
+        dashSoc = null; dashKm = 0.0; below10 = false; lowSpoken = 100; overLimit = OverLimit()
         val ext = Charger.endExternal(app)
         startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
         startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
@@ -595,7 +650,11 @@ object Drive {
                 pressureHpa = null, cruise = false,
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
                 headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) },
-                hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up))
+                hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
+                limitKmh = e.limit?.kmh, socEst = liveSoc()))
+            // Velocidad contra el límite del mapa (para la nota del viaje, sin avisos): GPS, que no marca de más
+            loc?.takeIf { it.hasSpeed() }?.let { l -> e.limit?.let { lim -> overLimit.feed(l.speed * 3.6, lim.kmh) } }
+            lowBatteryTick()
             updateWeather(loc, wall)
             runCatching {
                 morning.feed(loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 } ?: s.speedKmh?.toDouble(),
@@ -710,6 +769,8 @@ object Drive {
             .put("litros_morning", Math.round(morning.liters * 100) / 100.0)
             .put("tips", runCatching { TripTips.toJson(tipTracker.tips()) }.getOrDefault(org.json.JSONArray()))
             .put("peajes", Tolls.toJson(tolls.charges))
+            .put("limite", overLimit.toJson())
+            .apply { if (below10) put("bajo_10", true) }
             .let { wxTrip.toJson(it) }
             .apply {
                 startLoc?.let { put("ini_lat", Places.round(it.latitude)).put("ini_lon", Places.round(it.longitude)) }
@@ -780,7 +841,8 @@ object Drive {
     /** Texto corto (botón de la pantalla principal): "↘ BAJA 6.2 %". */
     fun notificationText(): String? {
         val s = state ?: return if (active) "Iniciando…" else null
-        return if (s.big == "—") s.advice else "${arrow(s.terrain)} ${word(s.terrain)} ${s.big}"
+        val bat = if (below10) liveSoc()?.let { " · 🔋≈ %.0f %%".format(java.util.Locale.US, it) } ?: "" else ""
+        return (if (s.big == "—") s.advice else "${arrow(s.terrain)} ${word(s.terrain)} ${s.big}") + bat
     }
 
     fun arrow(t: Terrain?) = terrainArrow(t)
