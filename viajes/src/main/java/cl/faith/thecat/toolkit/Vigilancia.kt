@@ -70,6 +70,7 @@ object Vigilancia {
      */
     private fun tripBattery(c: Context, j: JSONObject, tries: Int = 0) {
         Events.init(c)
+        if (j.optBoolean("salida")) { departureBattery(c, j); return }
         // Llega justo al bajarse, a veces antes de que el Moto cierre el viaje: se espera a que termine (hasta 20 min)
         if (Drive.active && tries < 20) {
             if (tries == 0) Events.add("batería del tablero ${j.optInt("soc")} % (teléfono del auto): se aplica al terminar el viaje")
@@ -84,6 +85,21 @@ object Vigilancia {
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             Charger.setArrival(c, soc, id)
             Events.add("llegada: $soc % leído en el tablero por el teléfono del auto" + (if (j.has("odo")) " (ODO ${j.optInt("odo")} km)" else ""))
+        }
+    }
+
+    /** Primera lectura del tablero del viaje: es el % de salida (reemplaza la estimación; no hace falta el panel). */
+    private fun departureBattery(c: Context, j: JSONObject, tries: Int = 0) {
+        val soc = j.optInt("soc", -1).takeIf { it in 0..100 } ?: return
+        val at = j.optLong("lectura_ts")
+        val h = android.os.Handler(android.os.Looper.getMainLooper())
+        h.post {
+            // Puede llegar antes de que el Moto note el viaje: se espera hasta 5 min
+            if (!Drive.active && tries < 5) { h.postDelayed({ departureBattery(c, j, tries + 1) }, 60_000L); return@post }
+            if (!Drive.active || at < Drive.startedAt - 5 * 60_000L) { Events.add("salida $soc % (Sidekick): no hay viaje en curso, no se usa"); return@post }
+            Drive.setStartSoc(soc)
+            if (ArrivalPanel.departure) ArrivalPanel.hide()
+            Events.add("salida: $soc % leído en el tablero por el Sidekick")
         }
     }
 

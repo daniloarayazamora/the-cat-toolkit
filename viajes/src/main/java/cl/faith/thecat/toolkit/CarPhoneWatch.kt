@@ -44,6 +44,9 @@ object CarPhoneWatch {
         c.getSharedPreferences("vigilancia", 0).edit().putString("ble", j.put("ts", System.currentTimeMillis()).toString()).apply()
     }
 
+    /** El Sidekick (G100) se vio por Bluetooth hace poco: está en el auto. */
+    fun sidekickNear(c: Context) = System.currentTimeMillis() - (lastSeen(c)?.optLong("ts") ?: 0L) < 10 * 60_000L
+
     fun lastSeen(c: Context): JSONObject? = c.getSharedPreferences("vigilancia", 0).getString("ble", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
 
     @SuppressLint("MissingPermission")

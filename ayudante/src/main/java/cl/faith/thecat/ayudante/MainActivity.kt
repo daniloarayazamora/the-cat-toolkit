@@ -478,6 +478,7 @@ class MainActivity : Activity() {
         updatePauseUi()
         guard.statusSink = { jac.setStatus(it) }
         rec.onTripBattery = { soc, at, odo -> guard.sendTripBattery(soc, at, odo) }
+        rec.onDepartureBattery = { soc, at, odo -> guard.sendTripBattery(soc, at, odo, departure = true) }
         jac.extra = { remote(it) }
         Vision.onChange = { guard.publishStatus() }
         guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)

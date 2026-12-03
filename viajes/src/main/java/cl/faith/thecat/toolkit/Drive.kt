@@ -146,6 +146,9 @@ object Drive {
 
     /** % leído en el tablero al empezar (edición amigos): reemplaza la estimación. */
     fun setStartSoc(soc: Int) { startSoc = soc.toDouble(); startSource = "lectura" }
+    /** Hora (reloj) en que partió el viaje en curso. */
+    val startedAt get() = tripStartWall
+    private const val SIDEKICK_WAIT_MS = 12 * 60_000L
     /** De dónde salió el % de salida: "lectura", "carga fuera", "lectura + cargador" o "estimado". */
     private var startSource = "estimado"
     /** Id del último viaje guardado (para anotarle el % de llegada). */
@@ -337,7 +340,8 @@ object Drive {
         startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
         startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
         // Sugerencia (no obligatoria): leer el % del tablero al salir; si no, queda la estimación
-        if (!Edition.amigos) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
+        // (con el Sidekick en el auto no se pregunta: manda su primera lectura del tablero)
+        if (!Edition.amigos && !CarPhoneWatch.sidekickNear(app)) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
         lastMovingMs = SystemClock.elapsedRealtime()
         leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
         val dir = app.getExternalFilesDir(null) ?: app.filesDir
@@ -361,7 +365,12 @@ object Drive {
         // (si ya leíste el % hace poco, por ejemplo antes de bajarte, no se vuelve a preguntar)
         lastTrip?.takeIf { !Edition.amigos && it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
             val s = Arrival.suggest(startSoc, t.optDouble("km"), t.optDouble("wh_km", 130.0), Charger.lastConfirmed(app))
-            ArrivalPanel.show(app, s, t.optLong("id"))
+            val c = app
+            // Con el Sidekick en el auto, su lectura del tablero llega sola al terminar: el panel solo si no llegó (dudas)
+            if (CarPhoneWatch.sidekickNear(c)) main.postDelayed({
+                if (!Charger.readRecently(c)) { Events.add("sin lectura del Sidekick: se pregunta el % de llegada"); ArrivalPanel.show(c, s, t.optLong("id")) }
+            }, SIDEKICK_WAIT_MS)
+            else ArrivalPanel.show(app, s, t.optLong("id"))
         }
         active = false
         main.removeCallbacks(tick)

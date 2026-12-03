@@ -187,7 +187,11 @@ class Recorder(
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
             if (d.bat != null && d.odo != null) {
-                if (d.bat == batCandidate) { lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo }
+                if (d.bat == batCandidate) {
+                    // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
+                    if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(d.bat, lastPhotoAt, d.odo) } }
+                    lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo
+                }
                 batCandidate = d.bat
             }
             // Lo leído queda en el viaje (crucero = velocidad fijada; 0 = activado sin velocidad; vacío = no se vio)
@@ -237,13 +241,15 @@ class Recorder(
     @Volatile private var batCandidate: Int? = null
     /** Al terminar la grabación con una batería leída: (%, hora de la lectura, ODO). */
     @Volatile var onTripBattery: ((Int, Long, Int?) -> Unit)? = null
+    @Volatile var onDepartureBattery: ((Int, Long, Int?) -> Unit)? = null
+    @Volatile private var sentDeparture = false
 
     @Synchronized fun stop() {
         if (!active) return
         active = false
         val b = lastBat
         if (b != null && lastBatAt > startedAt) runCatching { onTripBattery?.invoke(b, lastBatAt, lastOdo) }
-        lastBat = null; batCandidate = null
+        lastBat = null; batCandidate = null; sentDeparture = false
         runCatching { acc?.close() }; acc = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
         cam.setZone(null)
