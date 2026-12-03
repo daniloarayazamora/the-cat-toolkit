@@ -12,7 +12,7 @@ import java.util.Locale
  * ventanita. Guarda las últimas [MAX] líneas en files/eventos.txt.
  */
 object Events {
-    private const val MAX = 400
+    private const val MAX = 2000
     private var file: File? = null
     private val fmt = SimpleDateFormat("dd/MM HH:mm:ss", Locale.US)
 

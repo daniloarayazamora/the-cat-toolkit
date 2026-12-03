@@ -86,7 +86,10 @@ object CloudSync {
         val shared = if (Edition.amigos) JSONObject() else sharedState(c)
         val needShare = !Edition.amigos && shared.toString() != p.getString("minicat_ultimo", null) &&
             now - p.getLong("minicat_ms", 0L) >= 60_000L
-        if (!needSheet && !needBackup && !needShare) return
+        // El registro (☰ → Registro) también va a Drive como registro.txt, cada 10 min si cambió (3-dic: para revisarlo desde el PC)
+        val log = File(c.filesDir, "eventos.txt")
+        val needLog = log.exists() && log.lastModified() > p.getLong("registro_mod", 0L) && now - p.getLong("registro_ms", 0L) >= 10 * 60_000L
+        if (!needSheet && !needBackup && !needShare && !needLog) return
         // Después de un error no se insiste más que cada 10 min
         if (!forceSheet && !forceBackup && now - p.getLong("error_ms", 0L) < 10 * 60_000L) return
         busy = true
@@ -101,6 +104,12 @@ object CloudSync {
                 runCatching { TipsBackfill.run(c) }.onFailure { Log.w(TAG, "tips anteriores", it) }
                 writeSheet(c, token, folder)
                 p.edit().putString("firma", sig).putLong("planilla_ms", System.currentTimeMillis()).apply()
+            }
+            if (needLog) {
+                val mod = log.lastModified()
+                list(token, folder).filter { it.second == "registro.txt" }.forEach { delete(token, it.first) }
+                upload(token, folder, "registro.txt", log, "text/plain")
+                p.edit().putLong("registro_mod", mod).putLong("registro_ms", now).apply()
             }
             if (needBackup) {
                 backup(c, token, folder)
