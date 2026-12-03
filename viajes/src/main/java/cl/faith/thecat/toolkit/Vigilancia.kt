@@ -85,6 +85,12 @@ object Vigilancia {
      */
     private fun tripBattery(c: Context, j: JSONObject, tries: Int = 0) {
         Events.init(c)
+        // Toda lectura queda guardada: aunque no calce con el viaje, sirve para "Batería según el Sidekick" (menú)
+        if (tries == 0) j.optInt("soc", -1).takeIf { it in 0..100 }?.let { s ->
+            val at = j.optLong("lectura_ts").takeIf { it > 0 } ?: System.currentTimeMillis()
+            val p = Drive.prefs(c)
+            if (at > p.getLong("sidekick_ms", 0L)) p.edit().putInt("sidekick_soc", s).putLong("sidekick_ms", at).apply()
+        }
         if (j.optBoolean("salida")) { departureBattery(c, j); return }
         // Llega justo al bajarse, a veces antes de que el Moto cierre el viaje: se espera a que termine (hasta 20 min)
         if (Drive.active && tries < 20) {
@@ -101,6 +107,24 @@ object Vigilancia {
             Charger.setArrival(c, soc, id)
             Events.add("llegada: $soc % leído en el tablero por el teléfono del auto" + (if (j.has("odo")) " (ODO ${j.optInt("odo")} km)" else ""))
         }
+    }
+
+    /**
+     * Menú "Batería según el Sidekick" (3-dic): toma la última lectura del tablero que mandó el Sidekick (en vivo o la
+     * final, aunque no haya calzado con el viaje) como % actual. Con un viaje en curso no: ahí ya se usa sola.
+     */
+    fun syncFromSidekick(c: Context): String {
+        if (Drive.active) return "Hay un viaje en curso: la lectura del Sidekick se usa sola al terminar."
+        val p = Drive.prefs(c)
+        val soc = p.getInt("sidekick_soc", -1); val at = p.getLong("sidekick_ms", 0L)
+        if (soc !in 0..100 || at == 0L) return "Aún no llega ninguna lectura del tablero desde el Sidekick."
+        val min = (System.currentTimeMillis() - at) / 60_000
+        val ago = if (min >= 120) "hace ${min / 60} h" else "hace $min min"
+        if (min > 12 * 60) return "La última lectura del Sidekick ($soc %) es de $ago: muy vieja, usa \"Indicar %\"."
+        val id = runCatching { Store(c).latest()?.optLong("id") }.getOrNull() ?: System.currentTimeMillis()
+        Charger.setArrival(c, soc, id)
+        Events.init(c); Events.add("batería según el Sidekick (menú): $soc %, leída $ago")
+        return "Batería: $soc % (leída por el Sidekick $ago)."
     }
 
     /** Primera lectura del tablero del viaje: es el % de salida (reemplaza la estimación; no hace falta el panel). */

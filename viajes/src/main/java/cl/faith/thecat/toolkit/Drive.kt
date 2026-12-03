@@ -158,7 +158,8 @@ object Drive {
     fun onDashBattery(soc: Int?, low: Boolean) = main.post {
         if (!active) return@post
         val km = engine?.trip?.km() ?: 0.0
-        if (soc != null && soc in 10..100) { dashSoc = soc.toDouble(); dashKm = km; below10 = false; lowSpoken = 100 }
+        if (soc != null && soc in 10..100) { dashSoc = soc.toDouble(); dashKm = km; below10 = false; lowSpoken = 100
+            prefs(app).edit().putInt("sidekick_soc", soc).putLong("sidekick_ms", System.currentTimeMillis()).apply() }
         else if (low && !below10) {
             // Recién pasó bajo 10 %: se parte de 9,5 y se descuenta según lo que se maneja
             below10 = true; dashSoc = 9.5; dashKm = km
@@ -416,6 +417,16 @@ object Drive {
     fun stop(c: Context) {
         if (!active) return
         saveTrip(ended = true)
+        // 3-dic (llegó a Santiago y la pila decía 99 %): si en el viaje llegó alguna lectura del tablero del Sidekick, la
+        // llegada es esa lectura menos lo andado desde entonces, al tiro. Si después llega su lectura final, la reemplaza.
+        if (dashSoc != null && !Edition.amigos) lastTrip?.let { t ->
+            liveSoc()?.let { v ->
+                val pct = Math.round(v).toInt()
+                val km = (engine?.trip?.km() ?: dashKm) - dashKm
+                Charger.setArrival(app, pct, t.optLong("id"))
+                Events.add("llegada: $pct %% según la última lectura del Sidekick (%.0f %% a %.1f km del final)".format(dashSoc, km))
+            }
+        }
         // Al bajarte: panel para indicar con cuánto llegó el auto
         // (si ya leíste el % hace poco, por ejemplo antes de bajarte, no se vuelve a preguntar)
         lastTrip?.takeIf { !Edition.amigos && it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
