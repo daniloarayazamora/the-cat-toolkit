@@ -531,6 +531,8 @@ object Charger {
         if (st != null) updateEstimate(c, st) else estimatedSoc = soc.toDouble()
         runCatching { Store(c).setArrival(tripId, soc) }
         notifyListeners()
+        // El widget (también en la pantalla bloqueada) se refresca con el cargador; sin cargador quedaba con "≈" viejo
+        runCatching { ChargeWidget.updateAll(c) }
         sendSoc(soc, charging = false, label = "llegada")
     }
 
