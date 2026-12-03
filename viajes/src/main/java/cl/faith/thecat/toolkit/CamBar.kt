@@ -18,7 +18,7 @@ import org.json.JSONObject
 /**
  * Barrita flotante bajo la ventanita de Manejo, para el Sidekick (el teléfono del techo), rehecha el 3-dic:
  *  📶 antena: verde si se vio por Bluetooth hace menos de 1 min, amarillo < 5 min, rojo más (o nunca).
- *  🔋 batería y 🚗 velocidad leídas en el tablero (llegan en el anuncio Bluetooth); "--" si no está leyendo.
+ *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería y 🚗 velocidad leídas en el tablero (llegan en el anuncio Bluetooth); "--" si no está leyendo.
  *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
 @SuppressLint("SetTextI18n")
@@ -34,7 +34,7 @@ class CamBar(private val c: Context) {
     }
     private val antenna = TextView(c).apply { text = "📶"; textSize = 18f; gravity = Gravity.CENTER }
     private val antennaBg = GradientDrawable().apply { cornerRadius = 10 * d }
-    private val dash = label(17f)
+    private val dash = label(16f)
     private fun button(t: String, f: () -> Unit) = TextView(c).apply {
         text = t; textSize = 20f; gravity = Gravity.CENTER
         background = GradientDrawable().apply { cornerRadius = 10 * d; setColor(Color.argb(255, 55, 55, 55)) }
@@ -110,7 +110,10 @@ class CamBar(private val c: Context) {
             val reading = s != null && age < 120_000 && s.optBoolean("lee")
             val soc = if (reading && s!!.has("tablero_soc")) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"
             val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
-            return Status(color, "🔋 $soc %   🚗 $vel km/h", reading || vel != "--")
+            // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)
+            val phone = if (s != null && age < 600_000) s.optInt("bateria").let { b ->
+                "📱 $b %" + if (s.optBoolean("cargando")) "⚡" else if (b <= 20) "⚠" else "" } else "📱 --"
+            return Status(color, "$phone   🔋 $soc %   🚗 $vel km/h", reading || vel != "--")
         }
     }
 
