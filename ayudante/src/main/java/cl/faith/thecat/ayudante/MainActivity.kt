@@ -314,6 +314,20 @@ class MainActivity : Activity() {
     }
 
     /** Órdenes del Moto (por Bluetooth o Firebase) para la cámara del tablero; devuelve la respuesta en texto. */
+    /** Última batería leída en el tablero (de las lecturas guardadas de los viajes), para "¿qué ves?" por Bluetooth. */
+    private fun lastDashBattery(): String = runCatching {
+        val dirs = java.io.File(getExternalFilesDir(null), "viajes").listFiles()?.sortedByDescending { it.name } ?: emptyList()
+        for (d in dirs.take(15)) {
+            val f = java.io.File(d, "lecturas.csv"); if (!f.exists()) continue
+            val row = f.readLines().drop(1).lastOrNull { it.split(',').getOrNull(3)?.toIntOrNull() != null } ?: continue
+            val c = row.split(',')
+            val t = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US).format(java.util.Date(c[0].toLong()))
+            return@runCatching "Última batería leída en el tablero: ${c[3]} % ($t" + (c.getOrNull(5)?.takeIf { it.isNotEmpty() }?.let { ", ODO $it km" } ?: "") +
+                (c.getOrNull(4)?.takeIf { it.isNotEmpty() }?.let { ", autonomía $it km" } ?: "") + ")."
+        }
+        "Aún no hay batería leída en el tablero."
+    }.getOrDefault("No pude revisar las lecturas guardadas.")
+
     private fun remote(c: String): String? {
         val a = c.trim().split(Regex("\\s+"))
         val n = a.getOrNull(1)?.toIntOrNull()
@@ -335,10 +349,12 @@ class MainActivity : Activity() {
                 "congelar" -> cam.freezeFocus()
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
+            "ultima" -> lastDashBattery()
             "ves" -> if (barrido.active || barrido.finishedAt > 0 && System.currentTimeMillis() - barrido.finishedAt < 600_000) barrido.text
                      else if (prueba.active) prueba.text.lines().drop(1).joinToString("\n")
                      else "Sin modo prueba. " + (if (rec.active) "Grabando (${rec.frames} fotos). " else "Sin grabar (auto quieto). ") +
-                         when (rec.seen) { true -> "Tablero encontrado."; false -> "Tablero NO encontrado."; null -> "" } + " " + guard.status()
+                         when (rec.seen) { true -> "Tablero encontrado."; false -> "Tablero NO encontrado."; null -> "" } + " " + guard.status() +
+                         "\n" + lastDashBattery()
             else -> null
         }
     }
