@@ -31,6 +31,10 @@ object Tolls {
         Plaza("Troncal Quillota", -32.93497, -71.2883, "Autopista Los Andes (Ruta 60 CH)", "manual"),
         Plaza("Panquehue", -32.76025, -70.8283, "Autopista Los Andes (Ruta 60 CH)", "manual"),
         Plaza("Túnel El Melón", -32.6296, -71.2307, "Túnel El Melón (Ruta 5)", "manual"),
+        // Ruta 68 (Rutas del Pacífico), posiciones de OpenStreetMap (2-dic-2026); efectivo o tarjeta, también TAG
+        Plaza("Troncal Sur", -33.06314, -71.43409, "Rutas del Pacífico (Troncal Sur)", "manual"),
+        Plaza("Zapata", -33.37110, -71.29977, "Rutas del Pacífico (Ruta 68)", "manual"),
+        Plaza("Lo Prado", -33.45689, -70.89853, "Rutas del Pacífico (Ruta 68)", "manual"),
         Plaza("Las Vegas", -32.8438, -70.9892, "Autopase (Ruta 5 Norte)", "TAG, estimado"),
         Plaza("Pichidangui", -32.1749, -71.5209, "Autopase (Ruta 5 Norte)", "TAG, estimado"),
     )
@@ -88,6 +92,10 @@ object Tolls {
             }
             return if (peak60(t, towardAndes)) peak to "punta" else normal to "normal"
         }
+        // Ruta 68, tarifas 2026 del MOP (desde el 1-ene): troncales $2.700 normal / $4.000 punta; Troncal Sur $1.100.
+        // El horario punta no está publicado claro: se cobra normal y el aviso dice también el de punta
+        if (plaza == "Zapata" || plaza == "Lo Prado") return 2700 to "normal"
+        if (plaza == "Troncal Sur") return 1100 to "plana"
         if (plaza == "Túnel El Melón" && d.isBefore(LocalDate.of(2025, 7, 15))) return 3100 to "normal"
         return (if (d.isBefore(LocalDate.of(2026, 1, 1))) 2800 else 2900) to "plana"
     }
@@ -181,6 +189,7 @@ object Tolls {
         if (p.payment != "manual") return "$head, con TAG."
         val toward = fromVina(p.lat, p.lon) > fromVina(lat, lon)
         val (pesos, kind) = fare(p.name, LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZONE), toward)
+        if (p.name == "Zapata" || p.name == "Lo Prado") return "$head: $pesos pesos, o 4000 si es hora punta."
         return "$head: $pesos pesos" + (if (kind == "punta") ", hora punta." else ".")
     }
 
