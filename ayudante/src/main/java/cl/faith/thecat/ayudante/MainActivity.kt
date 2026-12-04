@@ -469,7 +469,7 @@ class MainActivity : Activity() {
                 if (updatePanel == null && !rec.active) showUpdate(it)
                 if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
             }
-            if (System.currentTimeMillis() / 1000 % 15 == 0L) jac.ensure()
+            if (System.currentTimeMillis() / 1000 % 15 == 0L) { startJac(); jac.ensure() }
             if (System.currentTimeMillis() / 1000 % 5 == 0L) { Vision.check(); keepFocus() }   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
@@ -589,11 +589,17 @@ class MainActivity : Activity() {
             // aviso sin internet: SMS y llamada al dueño
             listOf(android.Manifest.permission.SEND_SMS, android.Manifest.permission.CALL_PHONE, android.Manifest.permission.ANSWER_PHONE_CALLS))
             .filter { checkSelfPermission(it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1) else jac.start()
+        // Con la pantalla apagada la respuesta de permisos no llega nunca: el Bluetooth de la cámara arranca igual si ya
+        // tiene los suyos (dueño del dispositivo: se conceden solos), y el reloj de cada segundo lo vuelve a intentar
+        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+        startJac()
         startForegroundService(Intent(this, KeepAlive::class.java))
         if (!paused) rec.startAuto()   // graba solo cuando el auto se mueve (salvo en pausa)
         updatePauseUi()
         guard.statusSink = { jac.setStatus(it) }
+        // Se abre después (hilo "vivo" de Guard, a los 8 s): dos servidores Bluetooth abiertos a la vez se pisan y quedaba
+        // sin el de la cámara (3-dic)
+        guard.live = LiveLink(this, ::log)
         // Todo va también al anuncio Bluetooth (respaldo sin internet, 3-dic)
         rec.onTripBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo) }
         rec.onUnmounted = { guard.noteEnd(System.currentTimeMillis()); guard.sendTripEnd() }
@@ -629,7 +635,13 @@ class MainActivity : Activity() {
         log("The Cat Sidekick listo")
     }
 
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
+    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); startJac() }
+
+    private fun startJac() {
+        val bt = if (android.os.Build.VERSION.SDK_INT >= 31) listOf(android.Manifest.permission.BLUETOOTH_CONNECT,
+            android.Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList()
+        if (bt.all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) jac.start()
+    }
     override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     // Con la pantalla apagada la cámara sigue abierta (graba y lee el tablero igual)
     override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); if (!screenOffMode) cam.close() }

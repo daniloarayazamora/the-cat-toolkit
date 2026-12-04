@@ -103,7 +103,7 @@ class MainActivity : Activity() {
         Update.available?.let { u -> list.addView(Button(this).apply {
             isAllCaps = false; textSize = 16f
             text = "⬆ Hay una versión nueva (${u.name}): descargar"
-            setOnClickListener { startActivity(Update.downloadIntent()) }
+            setOnClickListener { startActivity(Update.updateIntent(this@MainActivity)) }
         }) }
         list.addView(BatteryView(this).apply {
             this.soc = soc

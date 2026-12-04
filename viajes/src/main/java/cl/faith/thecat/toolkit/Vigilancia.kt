@@ -65,6 +65,8 @@ object Vigilancia {
     }.getOrDefault(JSONArray())
 
     fun onMessage(c: Context, j: JSONObject) {
+        // "hora" = cuándo pasó (el Sidekick la pone; "ts" es la hora de la firma, que en un aviso guardado es más tarde)
+        if (j.has("hora")) j.put("ts", j.optLong("hora"))
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         if (j.optString("t") == "bateria_viaje") {
             // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó

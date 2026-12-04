@@ -66,6 +66,8 @@ class Guard(
         Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
         Thread { while (true) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
         Thread { Thread.sleep(60_000); while (true) { runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
+        // Estado en vivo al Moto por Bluetooth cada 10 s (y al tiro cuando cambia algo)
+        Thread { Thread.sleep(8_000); while (true) { runCatching { live?.ensure(); publishStatus() }; Thread.sleep(10_000) } }.apply { isDaemon = true; name = "vivo" }.start()
     }
 
     /** Avisa al Moto cuando la batería del teléfono del auto baja de 20, 10 y 5 % sin estar cargando (una vez cada umbral). */
@@ -107,9 +109,22 @@ class Guard(
         val soc = when { dashLow -> 254; dashSoc != null -> dashSoc!!.coerceIn(0, 100); else -> 255 }
         // Byte 10 (3-dic): velocidad leída en el último minuto (255: no está leyendo), para la barrita del Moto
         val spd = dashSpeed?.takeIf { System.currentTimeMillis() - dashSpeedAt < 60_000L }?.coerceIn(0, 250) ?: 255
-        statusSink?.invoke(byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
-            endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte(), spd.toByte()))
+        val st = byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
+            endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte(), spd.toByte())
+        statusSink?.invoke(st)
+        // El mismo estado por el enlace en vivo (Moto conectado): sin esperar el anuncio (que va cada 30 s)
+        liveStatus = st
+        if (live?.connected == true && liveBusy.compareAndSet(false, true)) liveExec.execute {
+            try { liveStatus?.let { live?.send(Fcm.pack("vivo", JSONObject().put("b", android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)))) } }
+            finally { liveBusy.set(false) }
+        }
     }
+
+    /** Enlace en vivo por Bluetooth con el Moto (lo arma MainActivity). */
+    @Volatile var live: LiveLink? = null
+    @Volatile private var liveStatus: ByteArray? = null
+    private val liveBusy = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val liveExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     @Volatile private var dashSpeed: Int? = null
     @Volatile private var dashSpeedAt = 0L
@@ -143,7 +158,13 @@ class Guard(
      */
     private fun notifyMoto(type: String, fields: JSONObject): Boolean = synchronized(outboxLock) {
         if (!fields.has("ts")) fields.put("ts", System.currentTimeMillis())
+        // Hora del hecho: "ts" lo pisa la firma con la hora de envío (un aviso guardado sale más tarde)
+        if (!fields.has("hora")) fields.put("hora", fields.optLong("ts"))
         val q = outbox()
+        // Primero por Bluetooth (Moto conectado en vivo); internet solo si no hay enlace (3-dic)
+        if (q.length() == 0 && live?.send(Fcm.pack(type, JSONObject(fields.toString()))) == true) {
+            lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())} (Bluetooth)"; return true
+        }
         if (q.length() > 0) { q.put(JSONObject().put("t", type).put("f", fields)); saveOutbox(q); return flushOutbox() && outbox().length() == 0 }
         try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(type, fields)); lastSent = "$type ${SimpleDateFormat("HH:mm", Locale.US).format(Date())}"; return true }
         catch (e: Exception) {
@@ -171,7 +192,8 @@ class Guard(
         var i = 0
         while (i < q.length()) {
             val m = q.getJSONObject(i)
-            try { Fcm.send(Fcm.TOPIC_ALERTS, Fcm.pack(m.getString("t"), m.getJSONObject("f"))) } catch (e: Exception) { break }
+            val msg = Fcm.pack(m.getString("t"), m.getJSONObject("f"))
+            if (live?.send(msg) != true) try { Fcm.send(Fcm.TOPIC_ALERTS, msg) } catch (e: Exception) { break }
             i++
         }
         val rest = org.json.JSONArray(); for (k in i until q.length()) rest.put(q.get(k))

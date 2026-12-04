@@ -32,7 +32,8 @@ object CarPhoneWatch {
         running = true
         Thread {
             while (running) {
-                runCatching { scanOnce(c.applicationContext) }
+                // Con el enlace en vivo funcionando el estado llega solo: no hace falta escanear
+                if (!SidekickLive.alive) runCatching { scanOnce(c.applicationContext) }
                 var waited = 0
                 // Manejando y 20 min después (para la lectura final y el fin de viaje): cada ~30 s
                 if (Drive.active) afterTripUntil = System.currentTimeMillis() + 20 * 60_000L
@@ -95,17 +96,24 @@ object CarPhoneWatch {
         val scanner = bt.bluetoothLeScanner ?: return
         val uuid = ParcelUuid.fromString(CamLink.SERVICE)
         var data: ByteArray? = null
+        var device: android.bluetooth.BluetoothDevice? = null
         val cb = object : ScanCallback() {
-            override fun onScanResult(type: Int, r: ScanResult) { r.scanRecord?.getServiceData(uuid)?.let { data = it } }
+            override fun onScanResult(type: Int, r: ScanResult) { device = r.device; r.scanRecord?.getServiceData(uuid)?.let { data = it } }
         }
         scanner.startScan(listOf(ScanFilter.Builder().setServiceUuid(uuid).build()),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_BALANCED).build(), cb)
         Thread.sleep(8_000)
         runCatching { scanner.stopScan(cb) }
+        // Visto: se queda conectado para recibir todo en vivo (si el Sidekick tiene el enlace)
+        device?.let { dv -> runCatching { SidekickLive.ensure(c, dv) } }
         val d = data ?: return
+        onStatus(c, d, System.currentTimeMillis())
+    }
+
+    /** Estado del Sidekick (del anuncio o del enlace en vivo): bandera, batería del tablero, fin de viaje, alarma… */
+    fun onStatus(c: Context, d: ByteArray, now: Long) {
         if (d.size < 3 || d[0].toInt() !in 1..2) return
         val pct = d[1].toInt() and 255; val flags = d[2].toInt() and 255
-        val now = System.currentTimeMillis()
         val j = JSONObject().put("ts", now).put("bateria", pct)
             .put("cargando", flags and 1 != 0).put("robo", flags and 4 != 0).put("calibrada", flags and 8 != 0)
             .put("tablero", flags and 16 != 0).put("lee", flags and 32 != 0).put("anda", flags and 64 != 0)

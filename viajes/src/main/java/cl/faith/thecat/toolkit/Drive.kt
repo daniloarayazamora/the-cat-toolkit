@@ -782,7 +782,8 @@ object Drive {
             loc.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
             pressureAlt ?: loc.takeIf { it.hasAltitude() }?.altitude,
             loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble(),
-            e.soc, extTempC = wx?.tempC)
+            // % en vivo: la lectura del Sidekick (o el de salida) descontando lo manejado desde entonces
+            e.soc ?: liveSoc()?.let { Math.round(it).toInt() }, extTempC = wx?.tempC)
         abrpBusy = true
         abrpWorker.execute {
             val r = Abrp.send(tlm)

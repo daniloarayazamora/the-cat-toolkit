@@ -47,11 +47,16 @@ class MiniService : Service() {
             if (now - lastUpdate > 5_000) { lastUpdate = now; nm.notify(ID_STATE, stateNotification()) }
         }
         Update.onNew = { u ->
+            // ¿Actualizar? Sí: la baja de Drive y la instala sola (UpdateActivity); No: se cierra el aviso
+            val yes = PendingIntent.getActivity(this, 3, Intent(this, UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
+            val no = PendingIntent.getBroadcast(this, 4, Intent(this, UpdateNo::class.java), PendingIntent.FLAG_IMMUTABLE)
             nm.notify(ID_UPDATE, Notification.Builder(this, CH_EVENTS)
-                .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle("Hay una versión nueva de Mini Cat (${u.name})")
-                .setContentText(u.notes.ifEmpty { "Toca para descargarla e instalarla" })
-                .setStyle(Notification.BigTextStyle().bigText((u.notes.takeIf { it.isNotEmpty() }?.let { "$it\n" } ?: "") + "Toca para descargarla e instalarla."))
-                .setContentIntent(PendingIntent.getActivity(this, 3, Update.downloadIntent(), PendingIntent.FLAG_IMMUTABLE))
+                .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle("¿Actualizar Mini Cat a la ${u.name}?")
+                .setContentText(u.notes.ifEmpty { "Versión nueva disponible" })
+                .setStyle(Notification.BigTextStyle().bigText(u.notes.ifEmpty { "Versión nueva disponible" }))
+                .setContentIntent(yes)
+                .addAction(Notification.Action.Builder(null, "Sí, actualizar", yes).build())
+                .addAction(Notification.Action.Builder(null, "No", no).build())
                 .setAutoCancel(true).build())
         }
         Mini.start(this)
@@ -133,7 +138,7 @@ class MiniService : Service() {
         private const val CH_EVENTS = "avisos"
         private const val ID_STATE = 1
         private const val ID_EVENT = 100
-        private const val ID_UPDATE = 50
+        const val ID_UPDATE = 50
 
         fun start(c: Context) = c.startForegroundService(Intent(c, MiniService::class.java))
     }

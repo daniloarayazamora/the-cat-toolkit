@@ -347,17 +347,10 @@ class ReceiverService : Service() {
                 .setCustomBigContentView(views(R.layout.notif_solo_pila_grande))
         } else if (pila != null && Build.VERSION.SDK_INT >= 36) {
             // "Actualización en vivo" de Android 16: queda abierta en la pantalla de bloqueo (como Spotify) y con
-            // el % en un chip de la barra de estado. Exige estilo estándar (no vista propia): barra de progreso + pila.
+            // el % en un chip de la barra de estado. Exige estilo estándar (no vista propia): texto + pila.
+            // Sin barra de progreso (3-dic, pedido del usuario: ya está la pila); estilo de texto, que también sirve
             val soc = sum.soc
-            val color = when { soc == null -> android.graphics.Color.GRAY; soc <= 20 -> android.graphics.Color.rgb(230, 80, 70)
-                soc <= 40 -> android.graphics.Color.rgb(240, 190, 60); else -> android.graphics.Color.rgb(80, 200, 110) }
-            val ps = Notification.ProgressStyle()
-                .setStyledByProgress(true)
-                .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100).setColor(color)))
-                .setProgress(soc ?: 0)
-            if (sum.goal in 1..99) ps.setProgressPoints(listOf(Notification.ProgressStyle.Point(sum.goal).setColor(android.graphics.Color.WHITE)))
-            if (soc == null) ps.setProgressIndeterminate(true)
-            b.setStyle(ps)
+            b.setStyle(Notification.BigTextStyle().bigText(text))
                 .setLargeIcon(android.graphics.drawable.Icon.createWithBitmap(batteryBitmap(compact = true) ?: pila))
                 .setShortCriticalText(soc?.let { "$it %" } ?: "? %")
                 .addExtras(android.os.Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
