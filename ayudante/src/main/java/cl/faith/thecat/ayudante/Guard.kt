@@ -429,6 +429,7 @@ class Guard(
             "ubicacion" -> location()?.let { notifyMoto("info", locFields(it).put("texto", "Ubicación del auto")) }
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
+            "video" -> video((j.optString("arg").toIntOrNull() ?: 30).coerceIn(5, 60))
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
             // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
@@ -499,6 +500,47 @@ class Guard(
             .put("texto", title + (if (loc == null) " (sin ubicación)" else "") + if (links.isEmpty()) "" else "\n" + links.joinToString("\n"))
         links.firstOrNull()?.substringAfter(": ")?.let { f.put("url", it) }
         notifyMoto("info", f)
+    }
+
+    /**
+     * "Video" del tablero (4-dic, pedido del usuario: para los testigos de la autoprueba al encender): fotos seguidas
+     * por [sec] s, cada una recortada al tablero con margen amplio (los testigos están arriba de la pantalla), en un
+     * zip a Drive. Llega al Moto el enlace.
+     */
+    private fun video(sec: Int) {
+        val stamp = fmt.format(Date())
+        notifyMoto("info", JSONObject().put("texto", "Grabando video del tablero por $sec s…"))
+        val bos = java.io.ByteArrayOutputStream()
+        val zip = java.util.zip.ZipOutputStream(bos)
+        val t0 = System.currentTimeMillis(); var n = 0
+        var zone = Tablero.lastGood
+        while (System.currentTimeMillis() - t0 < sec * 1000L && bos.size() < 6_000_000) {
+            val jpg = backPhoto() ?: break
+            val t = System.currentTimeMillis() - t0
+            if (zone == null && n == 0) zone = runCatching { Tablero.findOrRead(jpg)?.r }.getOrNull()
+            val out = runCatching { videoFrame(jpg, zone) }.getOrNull() ?: continue
+            zip.putNextEntry(java.util.zip.ZipEntry("cuadro_%05d.jpg".format(t))); zip.write(out); zip.closeEntry(); n++
+        }
+        zip.close()
+        val secs = (System.currentTimeMillis() - t0) / 1000
+        log("video: $n cuadros en $secs s (${bos.size() / 1024} KB)")
+        val url = if (n > 0) upload("video_tablero_$stamp.zip", "application/zip", bos.toByteArray()) else null
+        notifyMoto("info", JSONObject().put("texto", "Video del tablero: $n cuadros en $secs s" + (url?.let { "\nVideo: $it" } ?: " (no se pudo subir)"))
+            .apply { url?.let { put("url", it) } })
+    }
+
+    /** Un cuadro del video: el tablero con margen (o el cuadro completo), a lo más 1600 px de ancho. */
+    private fun videoFrame(jpg: ByteArray, zone: android.graphics.RectF?): ByteArray? {
+        val opts = android.graphics.BitmapFactory.Options()
+        val bmp = if (zone != null) {
+            val z = Tablero.margin(zone, 0.35f)
+            val dec = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)
+            val r = android.graphics.Rect((z.left * dec.width).toInt(), (z.top * dec.height).toInt(), (z.right * dec.width).toInt(), (z.bottom * dec.height).toInt())
+            dec.decodeRegion(r, opts).also { dec.recycle() }
+        } else android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, opts.apply { inSampleSize = 2 })
+        bmp ?: return null
+        val out = if (bmp.width > 1600) android.graphics.Bitmap.createScaledBitmap(bmp, 1600, bmp.height * 1600 / bmp.width, true).also { bmp.recycle() } else bmp
+        return java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it); out.recycle() }.toByteArray()
     }
 
     private fun locFields(l: Location) = JSONObject().put("lat", l.latitude).put("lon", l.longitude).put("precision_m", l.accuracy.toInt())
