@@ -57,20 +57,9 @@ class ReceiverService : Service() {
         thread(name = "viajes-server", isDaemon = true) { serve() }
         thread(name = "migrar", isDaemon = true) { runCatching { Migration.run(this) } }
         thread(name = "minicat", isDaemon = true) { listenMiniCat() }
-        Charger.onTargetReached = { target ->
-            nm.notify(ID_TRIP, Notification.Builder(this, CH_TRIP)
-                .setSmallIcon(R.drawable.ic_stat_cat)
-                .setContentTitle("Carga detenida")
-                .setContentText("El auto llegó a ≈ $target % (estimado)")
-                .setContentIntent(openApp()).setAutoCancel(true).build())
-        }
-        Charger.onFull = {
-            nm.notify(ID_FULL, Notification.Builder(this, CH_CHARGE)   // canal de la carga: sin sonido
-                .setSmallIcon(R.drawable.ic_stat_cat)
-                .setContentTitle("Auto cargado al 100 %")
-                .setContentText("El auto terminó la carga solo. Enviado a ABRP: 100 %")
-                .setContentIntent(openApp()).setAutoCancel(true).build())
-        }
+        // Sin aviso de carga terminada (4-dic, pedido del usuario): la pila ya lo muestra
+        Charger.onTargetReached = null
+        Charger.onFull = null
         Charger.onAlert = { title, text ->
             nm.notify(ID_ALERT, Notification.Builder(this, CH_TRIP)
                 .setSmallIcon(R.drawable.ic_stat_cat)
@@ -344,7 +333,8 @@ class ReceiverService : Service() {
         // Cerrada: la versión delgada y ancha (una línea legible); abierta: la grande (3-dic)
         val slim = if (pila != null) PilaImagen.bitmap(this, slim = true) else null
         fun slimView() = android.widget.RemoteViews(packageName, R.layout.notif_solo_pila).apply { setImageViewBitmap(R.id.n_pila, slim ?: pila) }
-        val rest = sum.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
+        // Sin texto extra (4-dic, pedido del usuario: ni "Carga terminada"): solo la pila, y texto solo si hay un problema
+        val rest = ""
         if (pila != null && locked()) {
             // En la pantalla de bloqueo: solo la pila
             fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply { setImageViewBitmap(R.id.n_pila, pila) }

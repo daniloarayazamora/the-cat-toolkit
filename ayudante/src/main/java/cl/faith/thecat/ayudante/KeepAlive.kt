@@ -17,7 +17,7 @@ class KeepAlive : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("ay", "The Cat Sidekick", NotificationManager.IMPORTANCE_LOW))
-        val n = Notification.Builder(this, "ay").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+        val n = Notification.Builder(this, "ay").setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle("The Cat Sidekick activo").setOngoing(true).build()
         // Cámara y micrófono también: así siguen funcionando con la pantalla apagada (3-dic)
         runCatching { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or

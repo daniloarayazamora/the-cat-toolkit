@@ -489,7 +489,8 @@ object CloudSync {
             .put("eficiencia", Math.round(Charger.efficiency(c) * 1000) / 1000.0)
             .put("lleno_sin_validar", Charger.fullUnverified(c))
             .put("exacto", soc != null && Charger.socExact(c))
-            .put("llegada", Charger.arrivalSoc(c) ?: JSONObject.NULL)
+            .put("llegada", Charger.chargeBase(c)?.toInt() ?: Charger.arrivalSoc(c) ?: JSONObject.NULL)
+            .put("lleno_a", Charger.doneAtMs(c) ?: JSONObject.NULL)
             .put("sidekick", sidekickReading(c))
     }
 

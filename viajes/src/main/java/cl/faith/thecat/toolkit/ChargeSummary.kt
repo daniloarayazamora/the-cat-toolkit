@@ -73,6 +73,8 @@ data class ChargeSummary(
                 // 3-dic, pedido del usuario: "8:35 → 🔋" (o "→ 80 %" si la meta no es llenarla)
                 "%d:%02d → ".format(min / 60, min % 60) + (if (goal >= 100) "🔋" else "$goal %")
             } else if (active && soc != null && soc >= goal) "meta alcanzada" else null
+            // Ya se llenó: la pilita verde queda con la hora a la que se llenó (4-dic)
+            if (fullAt == null) fullAt = Charger.doneAtMs(c)
             return ChargeSummary(active, soc, goal, title, detail, eta, fullAt)
         }
     }

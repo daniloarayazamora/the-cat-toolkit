@@ -849,8 +849,23 @@ object Charger {
     fun chargeBase(c: Context): Double? {
         val a = arrivalSoc(c) ?: return null
         val soc = estimatedSoc ?: return null
-        return a.toDouble().takeIf { deliveredKwh(c) > 0.05 && soc >= a + 1 }
+        a.toDouble().takeIf { deliveredKwh(c) > 0.05 && soc >= a + 1 }?.let { return it }
+        return doneFrom(c)?.toDouble()
     }
+
+    /**
+     * Carga que terminó llenándolo (4-dic, pedido del usuario: la última pila mantiene toda la información): con qué %
+     * llegó. Vale mientras siga lleno y sin moverse (un viaje nuevo cambia la llegada y esto deja de valer).
+     */
+    private fun doneFrom(c: Context): Int? {
+        val p = prefs(c)
+        val from = p.getInt("done_from", -1).takeIf { it in 0..98 } ?: return null
+        val soc = estimatedSoc ?: return null
+        return from.takeIf { p.getInt("arrival_soc", -1) == 100 && p.getFloat("kwh_since_arrival", 0f) < 0.05f && soc >= 99 }
+    }
+
+    /** Hora a la que se llenó (la de [doneFrom]), para la pilita verde. */
+    fun doneAtMs(c: Context): Long? = doneFrom(c)?.let { prefs(c).getLong("done_ms", 0L).takeIf { it > 0 } }
 
     // ------------------------------------------------------------ detener al llegar al % objetivo
 
@@ -910,7 +925,7 @@ object Charger {
                 if (r == "ok") { onFull?.invoke(); return@Thread }
                 Thread.sleep(60_000L * (i + 1))
             }
-            onAlert?.invoke("Auto cargado al 100 %", "No se pudo avisar a ABRP (sin internet o error).")
+            onAlert?.invoke("ABRP sin el 100 %", "El auto se llenó pero no se pudo avisar a ABRP (sin internet o error).")
         }, "abrp-lleno").apply { isDaemon = true; start() }
     }
 
@@ -945,6 +960,7 @@ object Charger {
             }
         }
         prefs(c).edit().putInt("arrival_soc", 100).putBoolean("arrival_est", false).putInt("confirmed_soc", 100).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
+            .putInt("done_from", if (arrival in 0..99 && delivered > 0.05) arrival else -1).putLong("done_ms", System.currentTimeMillis())
             .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).apply()
         estimatedSoc = 100.0
     }

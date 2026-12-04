@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Ícono de notificación: cabeza de gato angulosa con ojos rasgados y bigotes que salen de la silueta -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFF" android:fillType="evenOdd"
+        android:pathData="M4.5,3L9.3,7.6L14.7,7.6L19.5,3L19.5,13.5L16.5,18.5L12,20.5L7.5,18.5L4.5,13.5Z
+            M7.3,12L10.2,12L9.3,14.3Z M16.7,12L13.8,12L14.7,14.3Z M10.9,15.6L13.1,15.6L12,16.9Z" />
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M0.5,14L6,15L6,15.8L0.5,15.2Z M0.8,17.8L6,16.4L6,17.2L1,18.8Z
+            M23.5,14L18,15L18,15.8L23.5,15.2Z M23.2,17.8L18,16.4L18,17.2L23,18.8Z" />
+</vector>

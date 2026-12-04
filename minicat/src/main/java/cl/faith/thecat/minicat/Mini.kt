@@ -39,13 +39,14 @@ data class Status(val state: String, val switchOn: Boolean, val amps: Int, val p
 
 /** Lo que publica The Cat Toolkit (Moto del papá) en Drive: % estimado, si carga, eficiencia… */
 data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long,
-                  val exact: Boolean = false, val arrival: Int? = null) {
+                  val exact: Boolean = false, val arrival: Int? = null, val doneMs: Long? = null) {
     companion object {
         fun parse(json: String): Shared {
             val j = JSONObject(json)
             return Shared(if (j.isNull("soc")) null else j.optDouble("soc"), j.optBoolean("cargando"),
                 j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"), j.optBoolean("exacto"),
-                if (j.isNull("llegada") || !j.has("llegada")) null else j.optInt("llegada"))
+                if (j.isNull("llegada") || !j.has("llegada")) null else j.optInt("llegada"),
+                j.optLong("lleno_a", 0L).takeIf { it > 0 })
         }
     }
 }
@@ -389,9 +390,12 @@ object Mini {
     fun eta(c: Context): String? = etaMin(c)?.let { min -> "%d:%02d → ".format(min / 60, min % 60) + (if (goal(c) >= 100) "🔋" else "${goal(c)} %") }
 
     /** Hora a la que estará llena (o en la meta), "07:10", para la pilita de la pila. */
-    fun fullAt(c: Context): String? = etaMin(c)?.let {
-        java.text.SimpleDateFormat("HH:mm", java.util.Locale("es", "CL")).format(java.util.Date(System.currentTimeMillis() + it * 60_000L))
+    fun fullAt(c: Context): String? = (etaMin(c)?.let { System.currentTimeMillis() + it * 60_000L } ?: doneAt())?.let {
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale("es", "CL")).format(java.util.Date(it))
     }
+
+    /** Ya se llenó: a qué hora (lo publica el Moto mientras siga lleno y sin moverse), para la pilita verde (4-dic). */
+    private fun doneAt(): Long? = shared?.doneMs?.takeIf { (soc() ?: 0.0) >= 99 }
 
     /** El % con que llegó el auto (lo publica el Moto), si desde entonces se cargó algo: la pila va en dos tonos. */
     fun chargeBase(): Double? {

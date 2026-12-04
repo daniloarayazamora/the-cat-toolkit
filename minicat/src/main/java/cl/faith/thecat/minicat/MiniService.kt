@@ -109,33 +109,38 @@ class MiniService : Service() {
             .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setLargeIcon(battery(soc, st))
-        // La pila grande (la misma de la app: lo cargado, kWh y hora de llenado); texto solo si no está cargando
+        // Solo la pila (4-dic, pedido del usuario: sin texto extra): cerrada la delgada de una línea, abierta la grande.
+        // Texto solo si hay un problema (no se ve el cargador)
         val pila = battery(soc, st, compact = false)
-        val info = if (st != null && st.charging) "" else text
+        val slim = battery(soc, st, compact = false, slim = true)
+        val info = if (st == null) text else ""
         fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
             setImageViewBitmap(R.id.n_pila, pila)
             setViewVisibility(R.id.n_title, android.view.View.GONE)
             setTextViewText(R.id.n_text, info)
             setViewVisibility(R.id.n_text, if (info.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
         }
+        val slimView = android.widget.RemoteViews(packageName, R.layout.notif_solo_pila).apply { setImageViewBitmap(R.id.n_pila, slim) }
         b.setStyle(Notification.DecoratedCustomViewStyle())
-            .setCustomContentView(views(R.layout.notif_carga))
+            .setCustomContentView(if (info.isEmpty()) slimView else views(R.layout.notif_carga))
             .setCustomBigContentView(views(R.layout.notif_carga_grande))
         return b.build()
     }
 
     /** La pila (con 🛜 si se ve el cargador, ☁️✕ si no) como imagen para la notificación. */
-    private fun battery(soc: Double?, st: Status?, compact: Boolean = true): Bitmap {
+    private fun battery(soc: Double?, st: Status?, compact: Boolean = true, slim: Boolean = false): Bitmap {
         val v = BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true
             target = Mini.target(this@MiniService)
             link = if (st != null) BatteryView.Link.WIFI else BatteryView.Link.NONE
             this.compact = compact   // chica: nítida al tamaño del ícono de la notificación
+            this.slim = slim
             if (!compact) Mini.decorate(this@MiniService, this)
         }
         val d = resources.displayMetrics.density
-        val h = if (compact) (48 * d).toInt() else (80 * d).toInt(); val w = if (compact) (h * 1.8f).toInt() else (h / 0.24f).toInt()
+        val h = when { compact -> (48 * d).toInt(); slim -> (44 * d).toInt(); else -> (80 * d).toInt() }
+        val w = when { compact -> (h * 1.8f).toInt(); slim -> h * 7; else -> (h / 0.24f).toInt() }
         v.layout(0, 0, w, h)
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
     }
