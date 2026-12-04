@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color
+import android.hardware.camera2.CameraDevice
 import android.os.Bundle
 import android.util.Log
 import android.view.TextureView
@@ -67,6 +68,8 @@ class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("pantalla", MODE_PRIVATE) }
     private lateinit var updater: Updater
     /** Pantalla apagada (3-dic): todo se ve en el Moto; se prende solo con "pantalla ver" o en las pruebas en pantalla. */
+    @Volatile private var backReleased = false
+    private var camWokeAt = 0L
     private val screenOffMode get() = prefs.getBoolean("pantalla_apagada", true)
     @Volatile private var screenOnUntil = 0L
     private var interactiveSince = 0L
@@ -469,7 +472,19 @@ class MainActivity : Activity() {
                 if (updatePanel == null && !rec.active) showUpdate(it)
                 if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
             }
-            if (System.currentTimeMillis() / 1000 % 15 == 0L) { startJac(); jac.ensure() }
+            if (System.currentTimeMillis() / 1000 % 15 == 0L) {
+                startJac(); jac.ensure()
+                // La cámara abierta siempre (4-dic: tras actualizarse con la pantalla apagada quedaba cerrada horas)
+                if (!cam.isOpen && !backReleased && (resumed || screenOffMode) && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) {
+                    // Android no deja abrir la cámara a una app que partió por detrás (tras actualizarse): se prende la
+                    // pantalla 20 s para que quede a la vista; la cámara abre y sigue con la pantalla apagada
+                    val now = System.currentTimeMillis()
+                    if (cam.lastError == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED && now - camWokeAt > 5 * 60_000L) {
+                        camWokeAt = now; log("cámara bloqueada por estar detrás: prendo la pantalla un momento")
+                        wakeScreen(1); screenOnUntil = now + 20_000L
+                    } else cam.open()
+                }
+            }
             if (System.currentTimeMillis() / 1000 % 5 == 0L) { Vision.check(); keepFocus() }   // el "veo bien" se vence solo   // Bluetooth siempre prendido
             if (tick % 5 == 0) immersive()   // la barra de navegación puede volver al tocar: se esconde de nuevo
             ui.postDelayed(this, 1_000)
@@ -575,7 +590,7 @@ class MainActivity : Activity() {
         ble = BleHid(this, ::log)
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
-        guard = Guard(this, ::log, { takePhoto() }, { release -> runOnUiThread { if (release) cam.close() else cam.open() } })
+        guard = Guard(this, ::log, { takePhoto() }, { release -> backReleased = release; runOnUiThread { if (release) cam.close() else cam.open() } })
         prueba = Prueba(this, cam, ::log) { takePhoto() }
         barrido = Barrido(this, cam, ::log)
         jac.blob = { pack(it) }

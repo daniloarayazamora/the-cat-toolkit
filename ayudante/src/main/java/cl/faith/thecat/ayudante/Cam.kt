@@ -106,16 +106,30 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         view.setTransform(m)
     }
 
+    /** Último error al abrir (3 = Android no deja usar la cámara a una app que no está a la vista). */
+    @Volatile var lastError = 0
+    /** Abierta y lista para fotos. */
+    val isOpen get() = dev != null && session != null
+
+    /**
+     * Vista previa sin pantalla (4-dic): si la app parte con la pantalla apagada (tras una actualización, por ejemplo)
+     * la vista nunca está disponible y la cámara quedaba cerrada (sin grabar ni fotos). Entonces la vista previa va a
+     * un lector chico que se descarta, y al aparecer la vista se reabre sobre ella.
+     */
+    private var drain: ImageReader? = null
+
     fun open() {
         if (!view.isAvailable) {
             view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, hh: Int) = open()
+                override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, hh: Int) {
+                    if (dev != null && drain != null) { log("cámara: aparece la vista, se pasa a ella"); close() }
+                    open()
+                }
                 override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, hh: Int) = fitPreview()
                 // No se suelta: con la pantalla apagada la cámara sigue mandando imágenes ahí (3-dic)
                 override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = false
                 override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
             }
-            return
         }
         if (dev != null) return
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
@@ -132,23 +146,35 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
                 }
             }, h)
         }
-        view.surfaceTexture!!.setDefaultBufferSize(1440, 1080)
-        view.post { fitPreview() }
+        if (view.isAvailable) {
+            view.surfaceTexture!!.setDefaultBufferSize(1440, 1080)
+            view.post { fitPreview() }
+        } else if (drain == null) {
+            drain = ImageReader.newInstance(640, 480, ImageFormat.YUV_420_888, 2).apply {
+                setOnImageAvailableListener({ r -> r.acquireLatestImage()?.close() }, h)
+            }
+            log("cámara: sin pantalla, vista previa sin mostrar")
+        }
         log("cámara: exposición ${ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)} ns, ISO " +
             "${ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)}, foco mín " +
             "${ch.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)} dioptrías")
-        openDevice()
+        // Sin caerse si Android la bloquea (app detrás): queda anotado y se reintenta
+        runCatching { openDevice() }.onFailure { e ->
+            lastError = if (e is android.hardware.camera2.CameraAccessException && e.reason == android.hardware.camera2.CameraAccessException.CAMERA_DISABLED)
+                CameraDevice.StateCallback.ERROR_CAMERA_DISABLED else -1
+            log("cámara: no abre ($e)")
+        }
     }
 
     @SuppressLint("MissingPermission")
     private fun openDevice() = mgr.openCamera(id, object : CameraDevice.StateCallback() {
-        override fun onOpened(d: CameraDevice) { dev = d; startSession(d) }
+        override fun onOpened(d: CameraDevice) { dev = d; lastError = 0; startSession(d) }
         override fun onDisconnected(d: CameraDevice) { d.close(); dev = null }
-        override fun onError(d: CameraDevice, e: Int) { log("error de cámara $e"); d.close(); dev = null }
+        override fun onError(d: CameraDevice, e: Int) { log("error de cámara $e"); lastError = e; d.close(); dev = null }
     }, h)
 
     private fun startSession(d: CameraDevice) {
-        val ps = Surface(view.surfaceTexture).also { previewSurface = it }
+        val ps = (if (view.isAvailable) { drain?.close(); drain = null; Surface(view.surfaceTexture) } else drain!!.surface).also { previewSurface = it }
         d.createCaptureSession(listOf(ps, reader!!.surface), object : CameraCaptureSession.StateCallback() {
             override fun onConfigured(s: CameraCaptureSession) {
                 session = s
@@ -159,7 +185,7 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         }, h)
     }
 
-    fun close() { session?.close(); dev?.close(); session = null; dev = null; frozen = false; frozenD = null }
+    fun close() { session?.close(); dev?.close(); session = null; dev = null; frozen = false; frozenD = null; drain?.close(); drain = null }
 
     /**
      * Ajuste de una foto: [focusM] foco fijo en metros (nulo = autofoco), [afLock] enfocar sobre la zona y esperar
