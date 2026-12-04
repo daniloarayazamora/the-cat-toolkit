@@ -78,6 +78,12 @@ function doGet(e) {
     const out = accion === 'sidekick' ? f.getBlob().getDataAsString() : JSON.stringify({ base64: Utilities.base64Encode(f.getBlob().getBytes()) });
     return ContentService.createTextOutput(out).setMimeType(ContentService.MimeType.JSON);
   }
+  if (accion === 'consola' && /^[A-Za-z0-9_-]{4,40}$/.test(e.parameter.id || '')) {
+    // Respuesta de la consola remota del Sidekick (tools/consola_g100.py): la sube el Sidekick o el Moto
+    const v = DriveApp.getFilesByName('consola_' + e.parameter.id + '.txt');
+    const out = v.hasNext() ? { texto: v.next().getBlob().getDataAsString() } : { pendiente: true };
+    return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
+  }
   if (accion === 'cartolas') {
     // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
     const out = [], it = carpeta('Cartolas', 'Banco').getFiles();

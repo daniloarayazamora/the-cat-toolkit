@@ -92,6 +92,26 @@ object Vigilancia {
             }
             return
         }
+        // Consola remota del Sidekick (4-dic): el PC manda la orden firmada también aquí, y el Moto se la pasa por
+        // Bluetooth (el Sidekick sin internet en el auto); la respuesta, si el Sidekick no pudo subirla, la sube el Moto
+        if (j.optString("t") == "reenviar") {
+            val m = j.optString("m"); val sg = j.optString("s")
+            if (m.isNotEmpty() && sg.isNotEmpty()) kotlin.concurrent.thread {
+                val r = runCatching { CamLink(c.applicationContext).use { it.connect(8_000); it.request("orden " + JSONObject().put("m", m).put("s", sg)).text } }
+                Events.init(c); Events.add("consola: orden reenviada al Sidekick por Bluetooth: " + (r.getOrNull() ?: r.exceptionOrNull()?.message))
+            }
+            return
+        }
+        if (j.optString("t") == "consola") {
+            val id = j.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9_-]{4,40}")) } ?: return
+            kotlin.concurrent.thread {
+                val f = java.io.File(c.cacheDir, "consola_$id.txt").apply { writeText(j.optString("texto")) }
+                val err = CloudSync.uploadNow(c.applicationContext, f.name, f, "text/plain")
+                Events.init(c); Events.add("consola: respuesta del Sidekick " + (err?.let { "no se pudo subir ($it)" } ?: "subida a Drive"))
+                f.delete()
+            }
+            return
+        }
         // Historial (últimos 40)
         val h = history(c); h.put(j)
         val keep = JSONArray(); for (i in maxOf(0, h.length() - 40) until h.length()) keep.put(h.get(i))

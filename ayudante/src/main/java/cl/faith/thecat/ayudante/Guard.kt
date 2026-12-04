@@ -429,6 +429,7 @@ class Guard(
             "ubicacion" -> location()?.let { notifyMoto("info", locFields(it).put("texto", "Ubicación del auto")) }
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
+            "consola" -> consola(j.optString("arg"), j.optString("id"))
             "video" -> video((j.optString("arg").toIntOrNull() ?: 30).coerceIn(5, 60))
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
@@ -528,6 +529,32 @@ class Guard(
         notifyMoto("info", JSONObject().put("texto", "Video del tablero: $n cuadros en $secs s" + (url?.let { "\nVideo: $it" } ?: " (no se pudo subir)"))
             .apply { url?.let { put("url", it) } })
     }
+
+    /**
+     * Consola remota (4-dic, en vez de Bugjaeger): un comando de shell, como la app (con sus archivos en $F y $X), a
+     * lo más 60 s. La salida va a Drive ("Sidekick consola/consola_<id>.txt") y, si no hay internet, al Moto por
+     * Bluetooth para que él la suba. La manda el PC (tools/consola_g100.py), directo o a través del Moto.
+     */
+    private fun consola(cmd: String, id: String) = Thread {
+        if (cmd.isBlank() || !id.matches(Regex("[A-Za-z0-9_-]{4,40}"))) return@Thread
+        log("consola [$id]: $cmd")
+        val t0 = System.currentTimeMillis()
+        val out = StringBuilder()
+        val code = try {
+            val p = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).directory(ctx.filesDir).apply {
+                environment()["F"] = ctx.filesDir.path
+                environment()["X"] = ctx.getExternalFilesDir(null)?.path ?: ""
+            }.start()
+            val reader = Thread { runCatching { p.inputStream.bufferedReader().forEachLine { if (out.length < 400_000) out.append(it).append('\n') } } }.apply { start() }
+            val done = p.waitFor(60, TimeUnit.SECONDS)
+            if (!done) { p.destroyForcibly(); out.append("[cortado a los 60 s]\n") }
+            reader.join(2_000)
+            if (done) p.exitValue() else -1
+        } catch (e: Exception) { out.append("error: $e\n"); -2 }
+        val text = "$ $cmd\n$out[código $code · ${(System.currentTimeMillis() - t0) / 1000} s · Sidekick ${BuildConfig.VERSION_NAME}]\n"
+        val url = upload("consola_$id.txt", "text/plain", text.toByteArray(), "Sidekick consola")
+        if (url == null) notifyMoto("consola", JSONObject().put("id", id).put("texto", if (live?.connected == true) text.take(60_000) else text.take(3_000)))
+    }.start()
 
     /** Un cuadro del video: el tablero con margen (o el cuadro completo), a lo más 1600 px de ancho. */
     private fun videoFrame(jpg: ByteArray, zone: android.graphics.RectF?): ByteArray? {
