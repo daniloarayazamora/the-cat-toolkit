@@ -64,6 +64,7 @@ class BatteryView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         if (compact) { drawCompact(c); return }
+        if (slim) { drawSlim(c); return }
         val h = height.toFloat(); val w = width.toFloat()
         val capW = 10 * d
         val body = RectF(4 * d, 4 * d, w - capW - 6 * d, h - 4 * d)
@@ -182,6 +183,74 @@ class BatteryView(context: Context) : View(context) {
             text.textAlign = Paint.Align.CENTER
             text.textSize = t
         }
+    }
+
+    /**
+     * Delgada y ancha, para la notificación cerrada (3-dic): una sola línea legible, sin kWh ni conexión:
+     * "49 %" a la izquierda, "⚡ ≈ 55 %" al centro, "+6 %" y la pilita con la hora de llenado a la derecha.
+     */
+    var slim = false
+
+    private fun drawSlim(c: Canvas) {
+        val h = height.toFloat(); val w = width.toFloat()
+        val u = h / 100f
+        val capW = 6 * u
+        val body = RectF(3 * u, 3 * u, w - capW - 3 * u, h - 3 * u)
+        val r = 22 * u
+        fill.color = Color.rgb(30, 32, 36); c.drawRoundRect(body, r, r, fill)
+        val v = soc
+        val inner = RectF(body.left + 7 * u, body.top + 7 * u, body.right - 7 * u, body.bottom - 7 * u)
+        val b0 = v?.let { baseOf(it) }
+        if (v != null) {
+            fill.color = when { v <= 20 -> Color.rgb(230, 80, 70); v <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
+            c.save()
+            c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
+            c.drawRoundRect(inner, r - 7 * u, r - 7 * u, fill)
+            if (b0 != null) {
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                c.clipRect(inner.left, inner.top, bx, inner.bottom)
+                val col = fill.color; fill.color = shade(col); c.drawRoundRect(inner, r - 7 * u, r - 7 * u, fill); fill.color = col
+            }
+            c.restore()
+            if (b0 != null) {
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                val line = Paint(outline).apply { color = Color.WHITE; strokeWidth = 4 * u }
+                c.drawLine(bx, inner.top, bx, inner.bottom, line)
+            }
+        }
+        val edge = Paint(outline).apply { strokeWidth = 5 * u }
+        c.drawRoundRect(body, r, r, edge)
+        fill.color = Color.LTGRAY
+        c.drawRoundRect(RectF(body.right + 1.5f * u, h * 0.32f, body.right + capW, h * 0.68f), 3 * u, 3 * u, fill)
+        val t0 = text.textSize
+        val cy = body.centerY()
+        // Centro: el % grande
+        text.textSize = 52 * u
+        val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".format(it) } ?: "? %")
+        c.drawText(label, body.centerX(), cy + text.textSize * 0.36f, text)
+        text.textSize = 34 * u
+        // Derecha: pilita verde con la hora y, a su izquierda, lo agregado
+        var xr = body.right - 18 * u
+        fullAt?.let { hhmm ->
+            val ph = 44 * u; val pw = ph * 2.5f
+            val pb = RectF(xr - pw, cy - ph / 2, xr, cy + ph / 2)
+            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(80, 200, 110) }
+            c.save(); c.clipRect(pb.left, pb.top, pb.left + pb.width() * fullAtPct.coerceIn(1, 100) / 100f, pb.bottom)
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small); c.restore()
+            small.style = Paint.Style.STROKE; small.strokeWidth = 3 * u; small.color = Color.WHITE
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
+            val tp = Paint(text).apply { textSize = ph * 0.66f; if (fullAtPct >= 100) { color = Color.rgb(20, 40, 25); clearShadowLayer() } }
+            c.drawText(hhmm, pb.centerX(), cy + tp.textSize * 0.36f, tp)
+            xr = pb.left - 14 * u
+        }
+        if (b0 != null && v != null) {
+            text.textAlign = Paint.Align.RIGHT
+            c.drawText("+%.0f %%".format(v - b0), xr, cy + text.textSize * 0.36f, text)
+            text.textAlign = Paint.Align.LEFT
+            c.drawText("%.0f %%".format(b0), body.left + 18 * u, cy + text.textSize * 0.36f, text)
+            text.textAlign = Paint.Align.CENTER
+        }
+        text.textSize = t0
     }
 
     private fun drawCompact(c: Canvas) {

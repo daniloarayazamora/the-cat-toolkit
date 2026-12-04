@@ -341,24 +341,27 @@ class ReceiverService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
         // La pila (la misma de la pantalla principal) dibujada como imagen
         val pila = batteryBitmap()
+        // Cerrada: la versión delgada y ancha (una línea legible); abierta: la grande (3-dic)
+        val slim = if (pila != null) PilaImagen.bitmap(this, slim = true) else null
+        fun slimView() = android.widget.RemoteViews(packageName, R.layout.notif_solo_pila).apply { setImageViewBitmap(R.id.n_pila, slim ?: pila) }
+        val rest = sum.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
         if (pila != null && locked()) {
             // En la pantalla de bloqueo: solo la pila
             fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply { setImageViewBitmap(R.id.n_pila, pila) }
             b.setStyle(Notification.DecoratedCustomViewStyle())
-                .setCustomContentView(views(R.layout.notif_solo_pila))
+                .setCustomContentView(slimView())
                 .setCustomBigContentView(views(R.layout.notif_solo_pila_grande))
         } else if (pila != null) {
             fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
                 setImageViewBitmap(R.id.n_pila, pila)
                 // Sin "Auto ≈ 53 %": eso ya está en la pila (3-dic, pedido del usuario); queda solo el estado si lo hay
-                val rest = sum.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
                 setTextViewText(R.id.n_title, rest)
                 setViewVisibility(R.id.n_title, if (rest.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
                 setTextViewText(R.id.n_text, pilaText)
                 setViewVisibility(R.id.n_text, if (pilaText.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
             }
             b.setStyle(Notification.DecoratedCustomViewStyle())
-                .setCustomContentView(views(R.layout.notif_carga))
+                .setCustomContentView(if (rest.isEmpty() && pilaText.isEmpty()) slimView() else views(R.layout.notif_carga))
                 .setCustomBigContentView(views(R.layout.notif_carga_grande))
         } else {
             b.setStyle(Notification.BigTextStyle().bigText(text))
