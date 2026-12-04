@@ -663,6 +663,7 @@ class MainActivity : Activity() {
         guard.onWake = { why -> runCatching { ahorro.wake(why) } }
         guard.onPark = { min -> runCatching { ahorro.forcePark(min) } }
         Thread { runCatching { ahorro.trimApps() }.onFailure { log("ahorro: apps ($it)") } }.start()
+        runCatching { Portero.vibrateOnly(this, ::log) }
         updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
             pendingUpdate = r
             // Al Moto como "actualizacion": allá sale una notificación con los botones Instalar / Seguir con la actual

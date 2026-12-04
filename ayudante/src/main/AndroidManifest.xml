@@ -62,6 +62,9 @@
         <service android:name=".AyFcmService" android:exported="false">
             <intent-filter><action android:name="com.google.firebase.MESSAGING_EVENT" /></intent-filter>
         </service>
+        <service android:name=".Portero" android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter><action android:name="android.telecom.CallScreeningService" /></intent-filter>
+        </service>
         <service android:name=".KeepAlive" android:exported="false" android:foregroundServiceType="connectedDevice|camera|microphone" />
     </application>
 </manifest>
