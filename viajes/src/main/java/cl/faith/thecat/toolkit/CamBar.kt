@@ -130,6 +130,13 @@ class CamBar(private val c: Context) {
         } else if (params.y != ny) { params.y = ny; runCatching { wm.updateViewLayout(view, params) } }
     }
 
+    /**
+     * La misma barra dentro de una pantalla (4-dic, pedido del usuario: también en la principal, bajo el interruptor del
+     * cargador). Se puede volver a agregar en cada render; [tick] la actualiza.
+     */
+    fun embedded(): android.view.View { refresh(); (view.parent as? android.view.ViewGroup)?.removeView(view); return view }
+    fun tick() = refresh()
+
     fun hide() {
         CarPhoneWatch.fast = false
         if (shown) { runCatching { wm.removeView(view) }; shown = false }

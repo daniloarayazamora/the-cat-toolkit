@@ -57,14 +57,21 @@ class MainActivity : Activity() {
         setContentView(scroll)
     }
 
+    private val sidekickBar by lazy { CamBar(this) }
+    private val barTick = object : Runnable {
+        override fun run() { sidekickBar.tick(); list.postDelayed(this, 5_000) }
+    }
+
     override fun onResume() {
         super.onResume()
+        CarPhoneWatch.fast = true   // con la barra a la vista, el Sidekick se busca más seguido
+        list.removeCallbacks(barTick); list.postDelayed(barTick, 5_000)
         Charger.listener = { runOnUiThread { render() } }
         Charger.refreshNow(this)
         render()
     }
 
-    override fun onPause() { Charger.listener = null; super.onPause() }
+    override fun onPause() { Charger.listener = null; list.removeCallbacks(barTick); CarPhoneWatch.fast = false; super.onPause() }
 
     // ------------------------------------------------------------ tarjeta del cargador
 
@@ -189,6 +196,9 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
         chargerCard()
+        // Barra del Sidekick (la misma que va bajo la ventanita de Manejo): antena, pilas, velocidad, verboso y viaje
+        val d = resources.displayMetrics.density
+        list.addView(sidekickBar.embedded(), LinearLayout.LayoutParams(-1, sidekickBar.heightPx).apply { topMargin = (4 * d).toInt(); bottomMargin = (8 * d).toInt() })
         balanceCard()
     }
 
