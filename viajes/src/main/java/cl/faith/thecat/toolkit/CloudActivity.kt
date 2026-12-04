@@ -109,6 +109,7 @@ class CloudActivity : Activity() {
                 toast("Enlace copiado")
             }
         }
+        if (Charger.configured(this) && Config.shareKey(this).isNotEmpty()) button("📱 Vincular Mini Cat (QR)") { PairingQr.show(this) }
         button("⬆ Actualizar planilla ahora") { CloudSync.syncNow(this, backup = false); toast("Subiendo…") }
         button("💾 Respaldar ahora") { CloudSync.syncNow(this, backup = true); toast("Respaldando…") }
         // Boletas de carga y de Chilquinta (script de Google): busca nuevas en Gmail y las cruza con las cargas

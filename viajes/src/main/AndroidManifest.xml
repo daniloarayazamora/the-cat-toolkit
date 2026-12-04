@@ -51,12 +51,11 @@
         <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" />
         <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" />
         <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" />
-        <activity android:name=".CloudActivity" android:exported="false" android:label="Google" />
+        <activity android:name=".CloudActivity" android:exported="false" android:label="Google y Mini Cat" />
         <activity android:name=".WizardActivity" android:exported="false" android:label="Configuración"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
-        <activity android:name=".CamTestActivity" android:exported="false" android:label="Cámara BLE" />
-        <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Vigilancia del auto" />
+        <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Sidekick" />
         <activity android:name=".AlertActivity" android:exported="false" android:label="Alarma del auto"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
         <service android:name=".FcmService" android:exported="false">

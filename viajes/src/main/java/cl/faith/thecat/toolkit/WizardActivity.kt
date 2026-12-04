@@ -84,6 +84,17 @@ class WizardActivity : Activity() {
                 if (err != null) Toast.makeText(this@WizardActivity, err, Toast.LENGTH_LONG).show() else next()
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
+        // Otros ajustes (4-dic: salieron del menú ☰), al pie de la primera página, que es la que abre ☰ → Configuración
+        if (index == 0) {
+            root.addView(TextView(this).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); text = "Otros"; setPadding(0, (28 * d).toInt(), 0, (4 * d).toInt()) })
+            root.addView(android.widget.CheckBox(this).apply {
+                text = "Tengo TAG (avisar solo peajes manuales)"; textSize = 15f; isChecked = Tolls.hasTag(context)
+                setOnCheckedChangeListener { _, on ->
+                    Tolls.setTag(context, on); Events.add("peajes: " + if (on) "con TAG" else "sin TAG (aviso en todas las plazas)")
+                }
+            })
+            root.addView(button("📜 Registro") { startActivity(android.content.Intent(this, EventsActivity::class.java)) })
+        }
     }
 
     private fun next() {

@@ -46,13 +46,6 @@ class VigilanciaActivity : Activity() {
         CamControl.send(this, cmd, fcmType, extra) { _, text -> runOnUiThread { camReply = text; render() } }
     }
 
-    private fun camFetch(kind: String) {
-        camReply = "Pidiendo las fotos…"; render()
-        CamControl.fetchAndUpload(this, kind, { p -> runOnUiThread { camReply = p; render() } }) { _, text ->
-            runOnUiThread { camReply = text; render(); android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show() }
-        }
-    }
-
     /**
      * Mensaje que el teléfono del auto dice por el parlante cuando suena la alarma: un texto (voz sintética) o una
      * grabación con tu voz (hasta 15 s). Se puede probar allá (Decir ahora) o apagar.
@@ -158,11 +151,13 @@ class VigilanciaActivity : Activity() {
             .setNegativeButton("Cerrar", null).show()
     }
 
+    private var more = false
+
     private fun render() {
         list.removeAllViews()
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
         // ---------- Cámara del tablero (J6) ----------
-        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Cámara del tablero" })
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Sidekick" })
         list.addView(TextView(this).apply {
             textSize = 14f
             text = CarPhoneWatch.lastSeen(this@VigilanciaActivity)?.let { b ->
@@ -178,6 +173,8 @@ class VigilanciaActivity : Activity() {
             text = "📶 " + st.dash
             setTextColor(st.color)
         })
+        // 4-dic (pedido del usuario): primero lo que más usamos; la alarma aparte; el mantenimiento plegado bajo "Más…".
+        // Se quitaron las pruebas que nunca se usaron (foco y exposición, traer fotos de pruebas, pausa, estado, aviso de ida y vuelta)
         btn(if (Drive.active) "⏹ Terminar viaje (Moto y Sidekick)" else "▶ Empezar viaje (Moto y Sidekick)") {
             val start = !Drive.active
             if (start) Drive.start(this, manual = true) else Drive.stop(this)
@@ -186,51 +183,49 @@ class VigilanciaActivity : Activity() {
         }
         btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
-        btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
-        btn("⏹ Terminar prueba / verboso") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
-        btn("🔬 Probar cámara: foco y exposición (3 min, auto detenido y encendido)") { camCommand("barrido", "cambarrido") }
-        btn("📤 Traer fotos de la prueba de cámara y subirlas a Drive") { camFetch("barrido") }
-        btn("📤 Traer fotos del modo prueba y subirlas a Drive") { camFetch("prueba") }
-        btn("⏸ Pausa (en la casa: no graba ni habla, 12 h)") { camCommand("pausa", "campausa") }
-        btn("▶ Reanudar") { camCommand("reanudar", "camreanudar") }
-        btn("⬇ Buscar versión nueva del Sidekick en Drive") { send("camactualizar", done = "Pedido: el resultado llega como aviso") }
-        // Pantalla apagada y táctil desactivado (3-dic): lo que haga falta, desde aquí
-        btn("💡 Ver la pantalla del Sidekick 5 min (cámara)") { send("campantalla", JSONObject().put("arg", "ver 5"), "Pantalla del Sidekick encendida 5 min") }
-        btn("🎚 Calibrar la alarma (hazla sonar 10 s)") { send("camcalibrar", done = "Calibrando: haz sonar la alarma; el resultado llega como aviso") }
-        btn("👆 Activar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "on"), "Táctil activo") }
-        btn("🚫 Desactivar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "off"), "Táctil desactivado") }
+        btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
-
-        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "\nVigilancia del auto" })
-        if (!Fcm.configured) {
-            list.addView(TextView(this).apply { textSize = 15f; text = "\nFalta configurar Firebase (ver instrucciones). Sin eso no llegan los avisos." })
-            return
-        }
-        list.addView(TextView(this).apply {
-            textSize = 14f; alpha = 0.8f
-            text = "El teléfono del auto avisa si suena la alarma. Con el modo robo manda ubicación, fotos de ambas cámaras y audio cada pocos minutos.\n"
-        })
-        CarPhoneWatch.lastSeen(this)?.let { b ->
-            list.addView(TextView(this).apply {
-                textSize = 14f
-                text = (if (b.optBoolean("calibrada")) "Alarma calibrada" else "Alarma SIN calibrar") +
-                    (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "\n"
-            })
-        }
-        btn("🔔 Probar aviso (ida y vuelta)") { send("prueba", done = "Enviado. En unos segundos debería sonar la prueba.") }
-        btn("⌚ Probar ciclo de alarma (reloj; a los 2 min SMS y llamadas)") {
-            send("prueba", JSONObject().put("arg", "reloj"), "Enviado. El reloj vibrará cada 20 s; aprieta Detener en la alerta antes de 2 min o vienen SMS y llamadas (contestar también la reconoce).")
-        }
-        btn("🚨 Activar modo robo") { send("robo", JSONObject().put("on", true), "Modo robo activado: irán llegando ubicación y fotos.") }
-        btn("Desactivar modo robo") { send("robo", JSONObject().put("on", false), "Modo robo desactivado.") }
         btn("📷 Fotos ahora (ambas cámaras)") { send("fotos", done = "Pedido. Llegan en un minuto aprox.") }
         btn("📍 Ubicación ahora") { send("ubicacion", done = "Pedido.") }
         btn("🎙 Grabar audio 30 s") { send("audio", done = "Pedido. Llega en un minuto aprox.") }
-        btn("Estado del teléfono del auto") { send("estado", done = "Pedido.") }
-        btn("🚨 Sirena a todo volumen en el auto…") { sirenDialog() }
-        btn("🔇 Apagar sirena") { send("sirena", JSONObject().put("arg", "off"), "Pedido: se apaga en unos segundos.") }
-        btn("🗣 Mensaje a los ladrones (lo dice al sonar la alarma)…") { messageDialog() }
-        btn("📵 Aviso sin internet (SMS y llamada)…") { noNetDialog() }
+
+        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "\nAlarma y robo" })
+        if (!Fcm.configured) list.addView(TextView(this).apply { textSize = 15f; text = "Falta configurar Firebase (ver instrucciones). Sin eso no llegan los avisos." })
+        else {
+            list.addView(TextView(this).apply {
+                textSize = 14f; alpha = 0.8f
+                text = "El teléfono del auto avisa si suena la alarma. Con el modo robo manda ubicación, fotos de ambas cámaras y audio cada pocos minutos.\n"
+            })
+            CarPhoneWatch.lastSeen(this)?.let { b ->
+                list.addView(TextView(this).apply {
+                    textSize = 14f
+                    text = (if (b.optBoolean("calibrada")) "Alarma calibrada" else "Alarma SIN calibrar") +
+                        (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "\n"
+                })
+            }
+            btn("🎚 Calibrar la alarma (hazla sonar 10 s)") { send("camcalibrar", done = "Calibrando: haz sonar la alarma; el resultado llega como aviso") }
+            btn("⌚ Probar ciclo de alarma (reloj; a los 2 min SMS y llamadas)") {
+                send("prueba", JSONObject().put("arg", "reloj"), "Enviado. El reloj vibrará cada 20 s; aprieta Detener en la alerta antes de 2 min o vienen SMS y llamadas (contestar también la reconoce).")
+            }
+            btn("🚨 Sirena a todo volumen en el auto…") { sirenDialog() }
+            btn("🔇 Apagar sirena") { send("sirena", JSONObject().put("arg", "off"), "Pedido: se apaga en unos segundos.") }
+            btn("🗣 Mensaje a los ladrones (lo dice al sonar la alarma)…") { messageDialog() }
+            btn("🚨 Activar modo robo") { send("robo", JSONObject().put("on", true), "Modo robo activado: irán llegando ubicación y fotos.") }
+            btn("Desactivar modo robo") { send("robo", JSONObject().put("on", false), "Modo robo desactivado.") }
+            btn("📵 Aviso sin internet (SMS y llamada)…") { noNetDialog() }
+        }
+
+        // Mantenimiento: plegado
+        btn(if (more) "▲ Menos" else "▼ Más… (actualizar, pantalla, táctil, calibrar cámara)") { more = !more; render() }
+        if (more) {
+            btn("⬇ Buscar versión nueva del Sidekick en Drive") { send("camactualizar", done = "Pedido: el resultado llega como aviso") }
+            btn("💡 Ver la pantalla del Sidekick 5 min (cámara)") { send("campantalla", JSONObject().put("arg", "ver 5"), "Pantalla del Sidekick encendida 5 min") }
+            btn("👆 Activar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "on"), "Táctil activo") }
+            btn("🚫 Desactivar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "off"), "Táctil desactivado") }
+            btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
+            if (Config.camPass(this).isNotEmpty()) btn("🎯 Calibrar cámara") { startActivity(Intent(this, CamSetupActivity::class.java)) }
+            btn("🔋 Batería según el Sidekick") { Toast.makeText(this, Vigilancia.syncFromSidekick(this), Toast.LENGTH_LONG).show() }
+        }
 
         list.addView(TextView(this).apply { textSize = 17f; setTypeface(typeface, Typeface.BOLD); text = "\nÚltimos avisos" })
         val h = Vigilancia.history(this)

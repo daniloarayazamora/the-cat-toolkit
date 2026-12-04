@@ -129,5 +129,10 @@ class ChargerActivity : Activity() {
                 setOnClickListener { Charger.setTarget(context, t); render() }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
+        // Historial de cargas (4-dic: salió del menú ☰ y vive aquí)
+        list.addView(Button(this).apply {
+            isAllCaps = false; textSize = 17f; text = "📋 Cargas"
+            setOnClickListener { startActivity(android.content.Intent(this@ChargerActivity, ChargesActivity::class.java)) }
+        }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (24 * resources.displayMetrics.density).toInt() })
     }
 }

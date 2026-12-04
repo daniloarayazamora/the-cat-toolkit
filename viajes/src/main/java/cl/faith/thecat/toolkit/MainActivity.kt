@@ -255,40 +255,23 @@ class MainActivity : Activity() {
     private fun menu(anchor: android.view.View) {
         android.widget.PopupMenu(this, anchor).apply {
             val c = this@MainActivity
-            // Solo lo que está configurado (ver Config / asistente)
+            // 4-dic (pedido del usuario): solo los conceptos principales; lo demás vive dentro de cada pantalla
+            // (Cargas en Cargador; calibrar cámara y batería según el Sidekick en Sidekick; QR en Google y Mini Cat;
+            // TAG y Registro en Configuración; Manejo ya tiene su botón en la pantalla principal)
             if (Charger.configured(c)) menu.add(0, 8, 0, "Cargador")
-            menu.add(0, 1, 0, "Viajes")
-            menu.add(0, 3, 1, "Cargas")
-            menu.add(0, 2, 2, "Manejo")
+            menu.add(0, 1, 1, "Viajes")
+            if (!Edition.amigos) menu.add(0, 16, 2, "Sidekick")
             menu.add(0, 5, 3, "Fotos")
-            menu.add(0, 4, 4, "Registro")
-            if (Config.camPass(c).isNotEmpty()) {
-                menu.add(0, 7, 5, "Calibrar cámara")
-                menu.add(0, 6, 6, "Cámara BLE (prueba)")
-                if (!Edition.amigos) menu.add(0, 16, 16, "Cámara y vigilancia del auto")
-            }
-            menu.add(0, 9, 7, "Google (planilla y respaldo)")
-            if (Charger.configured(c) && Config.shareKey(c).isNotEmpty()) menu.add(0, 11, 8, "Vincular Mini Cat (QR)")
-            if (!Edition.amigos) menu.add(0, 18, 9, "🔋 Batería según el Sidekick")
-            menu.add(0, 17, 9, "Tengo TAG (avisar solo peajes manuales)").apply { isCheckable = true; isChecked = Tolls.hasTag(c) }
-            menu.add(0, 10, 10, "Configuración")
+            menu.add(0, 9, 4, "Google y Mini Cat")
+            menu.add(0, 10, 5, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     8 -> startActivity(Intent(this@MainActivity, ChargerActivity::class.java))
                     1 -> startActivity(Intent(this@MainActivity, HistoryActivity::class.java))
-                    2 -> startActivity(Intent(this@MainActivity, DriveActivity::class.java))
-                    3 -> startActivity(Intent(this@MainActivity, ChargesActivity::class.java))
-                    4 -> startActivity(Intent(this@MainActivity, EventsActivity::class.java))
-                    5 -> startActivity(Intent(this@MainActivity, GalleryActivity::class.java))
-                    6 -> startActivity(Intent(this@MainActivity, CamTestActivity::class.java))
                     16 -> startActivity(Intent(this@MainActivity, VigilanciaActivity::class.java))
-                    7 -> startActivity(Intent(this@MainActivity, CamSetupActivity::class.java))
+                    5 -> startActivity(Intent(this@MainActivity, GalleryActivity::class.java))
                     9 -> startActivity(Intent(this@MainActivity, CloudActivity::class.java))
                     10 -> startActivity(Intent(this@MainActivity, WizardActivity::class.java))
-                    11 -> PairingQr.show(this@MainActivity)
-                    18 -> Toast.makeText(c, Vigilancia.syncFromSidekick(c), Toast.LENGTH_LONG).show()
-                    17 -> { val on = !Tolls.hasTag(c); Tolls.setTag(c, on); Events.add("peajes: " + if (on) "con TAG" else "sin TAG (aviso en todas las plazas)")
-                        Toast.makeText(c, if (on) "Con TAG: aviso solo en peajes manuales" else "Sin TAG: aviso en todos los peajes", Toast.LENGTH_LONG).show() }
                 }
                 true
             }
