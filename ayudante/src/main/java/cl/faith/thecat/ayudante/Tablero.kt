@@ -27,12 +27,24 @@ object Tablero {
     @Volatile var lastGoodAt = 0L
     /** Tamaño razonable para el tablero (4-dic: la lectura por texto a veces devuelve una sola palabra, ~1 % del cuadro). */
     fun plausible(r: RectF?) = r != null && r.width() >= 0.06f && r.height() >= 0.025f
+    /**
+     * Zona fijada a mano desde el PC (4-dic): la busqueda automatica confundio la multimedia con el tablero (el "24 min ·
+     * 29 km" de Maps parece texto del tablero). Mientras este fijada, manda sobre lo que se encuentre.
+     */
+    fun pinned(c: android.content.Context): RectF? = c.getSharedPreferences("camara", 0).getString("zona_fija", null)
+        ?.split(',')?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 4 }?.let { RectF(it[0], it[1], it[2], it[3]) }
+    fun pin(c: android.content.Context, r: RectF?) {
+        c.getSharedPreferences("camara", 0).edit().apply {
+            if (r == null) remove("zona_fija") else putString("zona_fija", "${r.left},${r.top},${r.right},${r.bottom}")
+        }.apply()
+        if (r != null) { lastGood = RectF(r); lastGoodAt = System.currentTimeMillis() }
+    }
     fun remember(c: android.content.Context, r: RectF) {
-        if (!plausible(r)) return
+        if (!plausible(r) || pinned(c) != null) return
         lastGood = RectF(r); lastGoodAt = System.currentTimeMillis()
         c.getSharedPreferences("camara", 0).edit().putString("zona_tablero", "${r.left},${r.top},${r.right},${r.bottom}").apply()
     }
-    fun saved(c: android.content.Context): RectF? = lastGood ?: c.getSharedPreferences("camara", 0).getString("zona_tablero", null)
+    fun saved(c: android.content.Context): RectF? = pinned(c) ?: lastGood ?: c.getSharedPreferences("camara", 0).getString("zona_tablero", null)
         ?.split(',')?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 4 }?.let { RectF(it[0], it[1], it[2], it[3]) }
         ?.takeIf { plausible(it) }?.also { lastGood = it }
     /** El teléfono va de cabeza (la última lectura necesitó girar la imagen): la izquierda del auto queda a la derecha. */

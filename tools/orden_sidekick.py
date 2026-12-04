@@ -6,7 +6,7 @@ y publicación en el tema de órdenes con la cuenta de servicio. Lee las claves 
 
 Uso: tools/orden_sidekick.py <orden> [arg]
   ej.: tools/orden_sidekick.py video 30        (fotos seguidas del tablero por 30 s, a Drive)
-       tools/orden_sidekick.py video 30 zona=l,t,r,b   (fija la zona del tablero; zona=no: cuadro completo)
+       tools/orden_sidekick.py zona l,t,r,b   (fija la zona del tablero, fracciones del sensor; "zona no" la suelta)
        tools/orden_sidekick.py camactualizar   (busca versión nueva en Drive)
        tools/orden_sidekick.py estado
 La respuesta del Sidekick llega al Moto como aviso. Para comandos con respuesta: tools/consola_g100.py.

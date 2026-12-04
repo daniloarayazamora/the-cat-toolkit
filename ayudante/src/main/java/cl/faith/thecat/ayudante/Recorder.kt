@@ -152,7 +152,9 @@ class Recorder(
                 val jpg = takePhoto()
                 if (jpg != null) {
                     lastPhotoAt = t0
-                    if (frames % 30 == 0) {
+                    val fija = Tablero.pinned(ctx)
+                    if (fija != null) { if (frames % 30 == 0) { seen = true; if (moved(fija)) { cam.setZone(fija); log("grabador: tablero fijo en $fija") } } }
+                    else if (frames % 30 == 0) {
                         val z = Tablero.findOrRead(jpg)
                         seen = z != null; sure = z?.seguro == true
                         if (z != null) { misses = 0; problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }

@@ -430,6 +430,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
+            "zona" -> { videoZone(j.optString("arg")); log("zona del tablero: " + (Tablero.pinned(ctx)?.toString() ?: "automática")) }
             "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 60).coerceIn(5, 90)) }
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
@@ -518,6 +519,8 @@ class Guard(
         while (System.currentTimeMillis() - prep < 90_000L && found == null) {
             val jpg = backPhoto() ?: break
             mean = brightness(jpg)
+            Tablero.pinned(ctx)?.let { if (mean >= 10 && System.currentTimeMillis() - prep > 3_000L) found = it }
+            if (found != null) break
             // Lo que vio el grabador con el auto encendido (los últimos 5 min) vale más que una lectura suelta
             if (System.currentTimeMillis() - Tablero.lastGoodAt < 5 * 60_000L) { found = Tablero.lastGood; break }
             found = runCatching { Tablero.byText(jpg)?.r }.getOrNull()?.takeIf { Tablero.plausible(it) }
@@ -587,8 +590,8 @@ class Guard(
     /** zona=l,t,r,b (fracciones del cuadro) fija la zona del tablero desde el PC; zona=no la borra (video completo). */
     private fun videoZone(z: String) {
         val v = z.split(',').mapNotNull { it.toFloatOrNull() }
-        if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) Tablero.remember(ctx, android.graphics.RectF(v[0], v[1], v[2], v[3]))
-        else if (z == "no") { Tablero.lastGood = null; ctx.getSharedPreferences("camara", 0).edit().remove("zona_tablero").apply() }
+        if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) Tablero.pin(ctx, android.graphics.RectF(v[0], v[1], v[2], v[3]))
+        else if (z == "no") { Tablero.pin(ctx, null); Tablero.lastGood = null; ctx.getSharedPreferences("camara", 0).edit().remove("zona_tablero").apply() }
     }
 
     /** Un cuadro del video: el tablero con margen (o el cuadro completo), a lo más 1600 px de ancho. */
