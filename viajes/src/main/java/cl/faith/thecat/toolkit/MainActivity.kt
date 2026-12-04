@@ -82,6 +82,7 @@ class MainActivity : Activity() {
             target = Charger.target(this@MainActivity)
             blink = soc != null && Charger.fullUnverified(this@MainActivity)
             exact = soc != null && Charger.socExact(this@MainActivity)
+            base = if (soc != null) Charger.chargeBase(this@MainActivity) else null
             setPadding(0, 16, 0, 0)
             // Tocar la pila abre la pantalla completa del cargador (si hay)
             if (hasCharger) { isClickable = true; setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) } }

@@ -25,6 +25,13 @@ class BatteryView(context: Context) : View(context) {
     enum class Link { WIFI, CLOUD, NONE }
     var link: Link? = null; set(v) { field = v; invalidate() }
     /**
+     * % que tenía antes de cargar (3-dic, pedido del usuario): de 0 a [base] la pila va en tono apagado y lo que agregó
+     * el cargador en tono vivo, con una raya entre los dos y "+N desde B %" abajo. null = un solo tono.
+     */
+    var base: Double? = null; set(v) { field = v; invalidate() }
+    private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
+    private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
+    /**
      * Versión chica para el ícono de la notificación (Android la muestra ~80×43 dp y recorta al centro lo que sobra):
      * proporción 1,8:1, número grande sin sombra ni "≈", rayo y conexión arriba en pequeño.
      */
@@ -69,8 +76,23 @@ class BatteryView(context: Context) : View(context) {
             c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
             fill.alpha = alpha
             c.drawRoundRect(inner, r - 6 * d, r - 6 * d, fill)
+            val b0 = baseOf(v)
+            if (b0 != null) {
+                // Lo que ya tenía: mismo color, apagado; raya donde empezó la carga
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                c.clipRect(inner.left, inner.top, bx, inner.bottom)
+                val col = fill.color; fill.color = shade(col); fill.alpha = alpha
+                c.drawRoundRect(inner, r - 6 * d, r - 6 * d, fill)
+                fill.color = col
+            }
             fill.alpha = 255
             c.restore()
+            if (b0 != null) {
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                outline.color = Color.WHITE; outline.strokeWidth = 2 * d
+                c.drawLine(bx, inner.top, bx, inner.bottom, outline)
+                outline.color = Color.LTGRAY; outline.strokeWidth = 3 * d
+            }
             if (target in 1..99) {
                 val x = inner.left + inner.width() * target / 100f
                 c.drawLine(x, inner.top - 2 * d, x, inner.bottom + 2 * d, goal)
@@ -84,7 +106,14 @@ class BatteryView(context: Context) : View(context) {
         text.textSize = body.height() * 0.42f
         val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".format(it) } ?: "? %")
         text.alpha = maxOf(alpha, 90)
-        c.drawText(label, body.centerX(), body.centerY() + text.textSize * 0.35f, text)
+        val added = v?.let { vv -> baseOf(vv)?.let { b -> "+%.0f desde %.0f %%".format(vv - b, b) } }
+        val y = body.centerY() + text.textSize * 0.35f - (if (added != null) body.height() * 0.08f else 0f)
+        c.drawText(label, body.centerX(), y, text)
+        if (added != null) {
+            val t0 = text.textSize; text.textSize = body.height() * 0.2f
+            c.drawText(added, body.centerX(), body.bottom - 10 * d, text)
+            text.textSize = t0
+        }
         text.alpha = 255
         link?.let { lk ->
             val t = text.textSize
@@ -122,6 +151,10 @@ class BatteryView(context: Context) : View(context) {
             c.save()
             c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
             c.drawRoundRect(inner, r - 6 * u, r - 6 * u, fill)
+            baseOf(v)?.let { b0 ->
+                c.clipRect(inner.left, inner.top, inner.left + inner.width() * (b0 / 100).toFloat(), inner.bottom)
+                val col = fill.color; fill.color = shade(col); c.drawRoundRect(inner, r - 6 * u, r - 6 * u, fill); fill.color = col
+            }
             c.restore()
         }
         val edge = Paint(outline).apply { strokeWidth = 5 * u; color = Color.GRAY }

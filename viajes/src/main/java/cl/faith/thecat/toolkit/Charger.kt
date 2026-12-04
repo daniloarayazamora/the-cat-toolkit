@@ -845,6 +845,13 @@ object Charger {
     fun arrivalSoc(c: Context) = prefs(c).getInt("arrival_soc", -1).takeIf { it >= 0 }
     fun deliveredKwh(c: Context) = prefs(c).getFloat("kwh_since_arrival", 0f).toDouble()
 
+    /** Para la pila en dos tonos: el % con que llegó, si desde entonces el cargador le agregó algo (≥ 1 %). */
+    fun chargeBase(c: Context): Double? {
+        val a = arrivalSoc(c) ?: return null
+        val soc = estimatedSoc ?: return null
+        return a.toDouble().takeIf { deliveredKwh(c) > 0.05 && soc >= a + 1 }
+    }
+
     // ------------------------------------------------------------ detener al llegar al % objetivo
 
     var onTargetReached: ((Int) -> Unit)? = null

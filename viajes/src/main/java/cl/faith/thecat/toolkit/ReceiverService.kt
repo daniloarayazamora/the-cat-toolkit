@@ -383,6 +383,7 @@ class ReceiverService : Service() {
             target = Charger.target(this@ReceiverService)
             exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(this@ReceiverService)
             this.compact = compact
+            base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(this@ReceiverService) else null
             link = if (!hasCharger) null else when {
                 st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
                 st != null && st.fresh(now) -> BatteryView.Link.CLOUD
