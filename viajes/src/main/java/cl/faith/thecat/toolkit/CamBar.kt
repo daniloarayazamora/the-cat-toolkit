@@ -34,7 +34,8 @@ class CamBar(private val c: Context) {
     }
     private val antenna = TextView(c).apply { text = "📶"; textSize = 18f; gravity = Gravity.CENTER }
     private val antennaBg = GradientDrawable().apply { cornerRadius = 10 * d }
-    private val dash = label(16f)
+    // La letra se achica sola si no cabe (4-dic: en el Moto se cortaba "km/h"), en la ventanita y en la pantalla principal
+    private val dash = label(16f).apply { setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }
     private fun button(t: String, f: () -> Unit) = TextView(c).apply {
         text = t; textSize = 20f; gravity = Gravity.CENTER
         background = GradientDrawable().apply { cornerRadius = 10 * d; setColor(Color.argb(255, 55, 55, 55)) }
