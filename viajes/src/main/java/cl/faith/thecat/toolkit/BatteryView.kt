@@ -26,7 +26,7 @@ class BatteryView(context: Context) : View(context) {
     var link: Link? = null; set(v) { field = v; invalidate() }
     /**
      * % que tenía antes de cargar (3-dic, pedido del usuario): de 0 a [base] la pila va en tono apagado y lo que agregó
-     * el cargador en tono vivo, con una raya entre los dos y "+N desde B %" abajo. null = un solo tono.
+     * el cargador en tono vivo, con una raya entre los dos y abajo "B %" a la izquierda y "+N %" a la derecha. null = un solo tono.
      */
     var base: Double? = null; set(v) { field = v; invalidate() }
     private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
@@ -106,12 +106,18 @@ class BatteryView(context: Context) : View(context) {
         text.textSize = body.height() * 0.42f
         val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".format(it) } ?: "? %")
         text.alpha = maxOf(alpha, 90)
-        val added = v?.let { vv -> baseOf(vv)?.let { b -> "+%.0f desde %.0f %%".format(vv - b, b) } }
-        val y = body.centerY() + text.textSize * 0.35f - (if (added != null) body.height() * 0.08f else 0f)
+        val b0 = v?.let { baseOf(it) }
+        val y = body.centerY() + text.textSize * 0.35f - (if (b0 != null) body.height() * 0.08f else 0f)
         c.drawText(label, body.centerX(), y, text)
-        if (added != null) {
+        if (b0 != null && v != null) {
+            // Abajo: lo que tenía a la izquierda, lo que agregó el cargador a la derecha
             val t0 = text.textSize; text.textSize = body.height() * 0.2f
-            c.drawText(added, body.centerX(), body.bottom - 10 * d, text)
+            val yb = body.bottom - 10 * d
+            text.textAlign = Paint.Align.LEFT
+            c.drawText("%.0f %%".format(b0), body.left + 14 * d, yb, text)
+            text.textAlign = Paint.Align.RIGHT
+            c.drawText("+%.0f %%".format(v - b0), body.right - 14 * d, yb, text)
+            text.textAlign = Paint.Align.CENTER
             text.textSize = t0
         }
         text.alpha = 255
