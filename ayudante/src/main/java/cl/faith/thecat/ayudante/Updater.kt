@@ -25,6 +25,8 @@ class Updater(private val ctx: Context, private val log: (String) -> Unit) {
     @Volatile var ready: Ready? = null; private set
     @Volatile private var busy = false
     var onReady: ((Ready) -> Unit)? = null
+    /** Hay Wi-Fi: la revisión automática baja la versión nueva (45 MB) solo así; con la orden, por donde sea. */
+    @Volatile var cheapNet: () -> Boolean = { true }
 
     fun start() {
         Thread {
@@ -52,6 +54,7 @@ class Updater(private val ctx: Context, private val log: (String) -> Unit) {
             val apk = File(ctx.cacheDir, "sidekick-$code.apk")
             ctx.cacheDir.listFiles { f -> f.name.startsWith("sidekick-") && f.name.endsWith(".apk") && f != apk }?.forEach { it.delete() }
             if (!(apk.exists() && sha256(apk) == m.optString("sha256"))) {
+                if (!force && !cheapNet()) return "versión $code disponible: la bajo con Wi-Fi o con la orden"
                 log("actualización: bajando la versión $code ($name, ${m.optLong("bytes") / 1_000_000} MB)")
                 apk.outputStream().use { out ->
                     for (i in 0 until m.optInt("partes")) {

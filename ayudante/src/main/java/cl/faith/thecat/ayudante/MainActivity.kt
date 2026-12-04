@@ -37,13 +37,30 @@ class MainActivity : Activity() {
     private lateinit var ble: BleHid
     private lateinit var jac: JacCamServer
     private lateinit var rec: Recorder
+    private lateinit var ahorro: Ahorro
+    @Volatile private var lastShotAt = 0L
     private lateinit var guard: Guard
     private lateinit var prueba: Prueba
     private lateinit var barrido: Barrido
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
-        return cam.shootSync()?.jpg   // con el ajuste que eligió la prueba de cámara (o automático)
+        // Modo estacionado: la cámara está cerrada; se abre y se espera (hasta 6 s)
+        if (!cam.isOpen && !backReleased) {
+            if (::ahorro.isInitialized) runCatching { ahorro.wake("foto") }
+            runOnUiThread { cam.open() }
+            var t0 = System.currentTimeMillis()
+            while (!cam.isOpen && System.currentTimeMillis() - t0 < 6_000) Thread.sleep(200)
+            // Bloqueada por haber partido por detrás (tras actualizarse): la pantalla un momento y otra vez
+            if (!cam.isOpen && cam.lastError == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED) {
+                runOnUiThread { wakeScreen(1); screenOnUntil = System.currentTimeMillis() + 20_000L }
+                Thread.sleep(1_500); runOnUiThread { cam.open() }
+                t0 = System.currentTimeMillis()
+                while (!cam.isOpen && System.currentTimeMillis() - t0 < 6_000) Thread.sleep(200)
+            }
+        }
+        lastShotAt = System.currentTimeMillis()
+        return cam.shootSync()?.jpg.also { lastShotAt = System.currentTimeMillis() }   // con el ajuste que eligió la prueba de cámara (o automático)
     }
     private var act: Actions? = null   // sobre el BLE o el clásico, según cuál se activó
     private fun inp() = act ?: Actions(ble).also { act = it }
@@ -473,12 +490,20 @@ class MainActivity : Activity() {
                 if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
             }
             if (System.currentTimeMillis() / 1000 % 15 == 0L) {
-                startJac(); jac.ensure()
-                // La cámara abierta siempre (4-dic: tras actualizarse con la pantalla apagada quedaba cerrada horas)
-                if (!cam.isOpen && !backReleased && (resumed || screenOffMode) && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) {
+                val parked = ::ahorro.isInitialized && ahorro.parked
+                // Un error del ahorro nunca debe botar la app (4-dic: sin permiso de Wi-Fi la cerraba y quedaba sin órdenes)
+                if (::ahorro.isInitialized) runCatching { ahorro.tick(rec.lastMotionAt, battery().second, jac.connected || guard.live?.connected == true, rec.active, guard.robbery) }
+                    .onFailure { log("ahorro: $it") }
+                // Estacionado: sin Bluetooth (jac.ensure lo prendería)
+                if (!parked) startJac().also { jac.ensure() }
+                // Cámara solo cuando hace falta (4-dic, pedido del usuario): en viaje, en pruebas/calibración o al pedir
+                // una foto (takePhoto la abre); quieta 2 min sin fotos, se cierra
+                val now = System.currentTimeMillis()
+                val camNeeded = rec.active || prueba.active || barrido.active || verboseUntil > 0 || shownUntil > 0
+                if (cam.isOpen && !camNeeded && now - lastShotAt > 2 * 60_000L) { cam.close(); log("cámara cerrada (sin uso)") }
+                if (camNeeded && !cam.isOpen && !backReleased && (resumed || screenOffMode) && checkSelfPermission(android.Manifest.permission.CAMERA) == 0) {
                     // Android no deja abrir la cámara a una app que partió por detrás (tras actualizarse): se prende la
                     // pantalla 20 s para que quede a la vista; la cámara abre y sigue con la pantalla apagada
-                    val now = System.currentTimeMillis()
                     if (cam.lastError == CameraDevice.StateCallback.ERROR_CAMERA_DISABLED && now - camWokeAt > 5 * 60_000L) {
                         camWokeAt = now; log("cámara bloqueada por estar detrás: prendo la pantalla un momento")
                         wakeScreen(1); screenOnUntil = now + 20_000L
@@ -632,6 +657,12 @@ class MainActivity : Activity() {
         instance = this
         Kiosk.setup(this, ::log)
         updater = Updater(this, ::log)
+        ahorro = Ahorro(this, ::log)
+        updater.cheapNet = { runCatching { ahorro.unmetered() }.getOrDefault(false) }
+        guard.cheapNet = { runCatching { ahorro.unmetered() }.getOrDefault(false) }
+        guard.onWake = { why -> runCatching { ahorro.wake(why) } }
+        guard.onPark = { min -> runCatching { ahorro.forcePark(min) } }
+        Thread { runCatching { ahorro.trimApps() }.onFailure { log("ahorro: apps ($it)") } }.start()
         updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
             pendingUpdate = r
             // Al Moto como "actualizacion": allá sale una notificación con los botones Instalar / Seguir con la actual
@@ -660,7 +691,7 @@ class MainActivity : Activity() {
             android.Manifest.permission.BLUETOOTH_ADVERTISE) else emptyList()
         if (bt.all { checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }) jac.start()
     }
-    override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
+    override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); lastShotAt = System.currentTimeMillis(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     // Con la pantalla apagada la cámara sigue abierta (graba y lee el tablero igual)
     override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); if (!screenOffMode) cam.close() }
     override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }

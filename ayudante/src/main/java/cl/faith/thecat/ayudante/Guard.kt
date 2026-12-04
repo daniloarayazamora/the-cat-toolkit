@@ -55,6 +55,12 @@ class Guard(
     @Volatile var statusSink: ((ByteArray) -> Unit)? = null
     /** Órdenes de la cámara del tablero (verboso, camprueba, ves): las atiende la pantalla; la respuesta vuelve al Moto. */
     @Volatile var extra: ((String) -> String?)? = null
+    /** Despierta el modo estacionado (orden, alarma). */
+    @Volatile var onWake: ((String) -> Unit)? = null
+    /** Prueba del modo estacionado (orden "estacionar <min>"). */
+    @Volatile var onPark: ((Int) -> Unit)? = null
+    /** Hay red sin cobro (Wi-Fi): los informes esperan a tenerla. */
+    @Volatile var cheapNet: () -> Boolean = { true }
     /** Medir luz y foco sobre esta zona (la cámara). */
     @Volatile var meter: ((android.graphics.RectF) -> Unit)? = null
     /** Congelar (true) o soltar (false) el foco; devuelve lo que hizo. */
@@ -69,7 +75,8 @@ class Guard(
         if (robbery) startRobbery()
         Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
         Thread { while (true) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
-        Thread { Thread.sleep(60_000); while (true) { runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
+        // Los informes por Wi-Fi (4-dic: ahorro de datos); con la orden "registro" salen igual por datos
+        Thread { Thread.sleep(60_000); while (true) { if (cheapNet()) runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
         // Estado en vivo al Moto por Bluetooth cada 10 s (y al tiro cuando cambia algo)
         Thread { Thread.sleep(8_000); while (true) { runCatching { live?.ensure(); publishStatus() }; Thread.sleep(10_000) } }.apply { isDaemon = true; name = "vivo" }.start()
     }
@@ -352,6 +359,7 @@ class Guard(
     }.apply { isDaemon = true; name = "mensaje" }.start()
 
     private fun onAlarm() = work.execute {
+        runCatching { onWake?.invoke("alarma") }
         alarmAt = System.currentTimeMillis(); publishStatus()
         if (messageOn) warn()
         // Sin internet: SMS firmado y llamada al dueño (si el teléfono tiene chip)
@@ -402,6 +410,7 @@ class Guard(
 
     fun onCommand(j: JSONObject, via: String = "internet") {
         val now = System.currentTimeMillis()
+        runCatching { onWake?.invoke("orden ${j.optString("t")}") }   // modo estacionado: todo despierto para atenderla
         synchronized(seenOrders) {
             seenOrders.entries.removeAll { now - it.value > 20 * 60_000L }
             if (seenOrders.put(j.optString("t") + "@" + j.optLong("ts"), now) != null) { log("orden repetida (${j.optString("t")}, por $via): ya la hice"); return }
@@ -434,6 +443,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
+            "estacionar" -> runCatching { onPark?.invoke(j.optString("arg").toIntOrNull() ?: 5) }
             "autohold" -> log(AutoHold.setCal(ctx, j.optString("arg")))
             "zona" -> { videoZone(j.optString("arg")); log("zona del tablero: " + (Tablero.pinned(ctx)?.toString() ?: "automática")) }
             "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 60).coerceIn(5, 90)) }

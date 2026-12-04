@@ -89,6 +89,8 @@ class Recorder(
     fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto() }
 
     @Volatile private var lastMotion = 0L
+    /** Última vez que el teléfono sintió movimiento (para el modo estacionado). */
+    val lastMotionAt get() = lastMotion
     private var gAvg = -1.0
     private var samples = 0
 
