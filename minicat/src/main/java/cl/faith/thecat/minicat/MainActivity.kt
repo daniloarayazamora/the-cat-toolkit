@@ -112,8 +112,10 @@ class MainActivity : Activity() {
             blink = soc != null && soc >= 99.5 && Mini.shared?.fullUnverified != false
             exact = soc != null && Mini.exact()
             link = if (st != null) BatteryView.Link.WIFI else BatteryView.Link.NONE
+            Mini.decorate(this@MainActivity, this)
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * d).toInt() })
-        Mini.eta(this)?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; text = e }) }
+        // La hora de llenado va en la pila; aquí nada más
+        if (Mini.fullAt(this) == null) Mini.eta(this)?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = Gravity.CENTER; text = e }) }
         if (soc == null) list.addView(TextView(this).apply {
             textSize = 14f; gravity = Gravity.CENTER
             text = if (Mini.sharedId(this@MainActivity) == null) "Falta el enlace del % (⚙)"

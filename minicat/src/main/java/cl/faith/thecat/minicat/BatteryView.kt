@@ -19,11 +19,25 @@ class BatteryView(context: Context) : View(context) {
     var charging = false; set(v) { field = v; invalidate() }
     var target = 0; set(v) { field = v; invalidate() }
     var blink = false; set(v) { field = v; invalidate() }
-    /** El % es un dato (no una estimación): sin "≈". */
+    /** El % es un dato (lleno validado, leído o indicado), no una estimación: sin "≈". */
     var exact = false; set(v) { field = v; invalidate() }
     /** Cómo se ve el cargador: Wi-Fi local (manda), nube de Tuya, o ninguna (nube con ✕ roja); null = sin ícono. */
     enum class Link { WIFI, CLOUD, NONE }
     var link: Link? = null; set(v) { field = v; invalidate() }
+    /**
+     * % que tenía antes de cargar (3-dic, pedido del usuario): de 0 a [base] la pila va en tono apagado y lo que agregó
+     * el cargador en tono vivo, con una raya entre los dos y abajo "B %" a la izquierda y "+N %" a la derecha. null = un solo tono.
+     */
+    var base: Double? = null; set(v) { field = v; invalidate() }
+    /** kWh de batería por cada 1 % (31,4 / 100): bajo cada % van sus kWh equivalentes. null = sin kWh. */
+    var kwhPerPct: Double? = null; set(v) { field = v; invalidate() }
+    /** Hora a la que estará llena (o en la meta), "07:10": va arriba a la derecha dentro de una pilita. */
+    var fullAt: String? = null; set(v) { field = v; invalidate() }
+    /** Hasta dónde llegará a esa hora (100 = llena; la meta si es menor): la pilita va rellena de verde hasta ahí. */
+    var fullAtPct = 100
+    private fun kwh(pct: Double) = kwhPerPct?.let { String.format(java.util.Locale("es", "CL"), "%.1f kWh", pct * it) }
+    private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
+    private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
     /**
      * Versión chica para el ícono de la notificación (Android la muestra ~80×43 dp y recorta al centro lo que sobra):
      * proporción 1,8:1, número grande sin sombra ni "≈", rayo y conexión arriba en pequeño.
@@ -62,6 +76,9 @@ class BatteryView(context: Context) : View(context) {
             val t = (android.os.SystemClock.uptimeMillis() % 1200) / 1200.0
             (40 + 215 * (0.5 + 0.5 * kotlin.math.cos(t * 2 * Math.PI))).toInt()
         } else 255
+        // Interior oscuro: en la notificación (fondo claro) el texto blanco se lee igual
+        fill.color = Color.rgb(30, 32, 36)
+        c.drawRoundRect(body, r, r, fill)
         if (v != null) {
             fill.color = when { v <= 20 -> Color.rgb(230, 80, 70); v <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
             val inner = RectF(body.left + 6 * d, body.top + 6 * d, body.right - 6 * d, body.bottom - 6 * d)
@@ -69,8 +86,23 @@ class BatteryView(context: Context) : View(context) {
             c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
             fill.alpha = alpha
             c.drawRoundRect(inner, r - 6 * d, r - 6 * d, fill)
+            val b0 = baseOf(v)
+            if (b0 != null) {
+                // Lo que ya tenía: mismo color, apagado; raya donde empezó la carga
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                c.clipRect(inner.left, inner.top, bx, inner.bottom)
+                val col = fill.color; fill.color = shade(col); fill.alpha = alpha
+                c.drawRoundRect(inner, r - 6 * d, r - 6 * d, fill)
+                fill.color = col
+            }
             fill.alpha = 255
             c.restore()
+            if (b0 != null) {
+                val bx = inner.left + inner.width() * (b0 / 100).toFloat()
+                outline.color = Color.WHITE; outline.strokeWidth = 2 * d
+                c.drawLine(bx, inner.top, bx, inner.bottom, outline)
+                outline.color = Color.LTGRAY; outline.strokeWidth = 3 * d
+            }
             if (target in 1..99) {
                 val x = inner.left + inner.width() * target / 100f
                 c.drawLine(x, inner.top - 2 * d, x, inner.bottom + 2 * d, goal)
@@ -82,9 +114,52 @@ class BatteryView(context: Context) : View(context) {
         c.drawRoundRect(RectF(body.right + 2 * d, h * 0.32f, body.right + capW, h * 0.68f), 4 * d, 4 * d, fill)
         // Número (y rayo si carga)
         text.textSize = body.height() * 0.42f
-        val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".fmt(it) } ?: "? %")
+        val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".format(it) } ?: "? %")
         text.alpha = maxOf(alpha, 90)
-        c.drawText(label, body.centerX(), body.centerY() + text.textSize * 0.35f, text)
+        val b0 = v?.let { baseOf(it) }
+        val withKwh = v != null && kwhPerPct != null
+        val H = body.height()
+        val y = body.centerY() + text.textSize * 0.35f - (if (b0 != null || withKwh) H * 0.12f else 0f)
+        c.drawText(label, body.centerX(), y, text)
+        val t0 = text.textSize
+        val yk = body.bottom - 8 * d                       // fila de los kWh
+        val yp = if (withKwh) yk - H * 0.17f else yk        // fila de los % de abajo
+        if (v != null) kwh(v)?.let { k ->
+            text.textSize = H * 0.15f
+            c.drawText(k, body.centerX(), yk, text)
+        }
+        if (b0 != null && v != null) {
+            // Abajo: lo que tenía a la izquierda, lo que agregó el cargador a la derecha; bajo cada uno sus kWh
+            val xl = body.left + 14 * d; val xr = body.right - 14 * d
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = H * 0.18f; c.drawText("%.0f %%".format(b0), xl, yp, text)
+            kwh(b0)?.let { text.textSize = H * 0.15f; c.drawText(it, xl, yk, text) }
+            text.textAlign = Paint.Align.RIGHT
+            text.textSize = H * 0.18f; c.drawText("+%.0f %%".format(v - b0), xr, yp, text)
+            kwh(v - b0)?.let { text.textSize = H * 0.15f; c.drawText("+$it", xr, yk, text) }
+            text.textAlign = Paint.Align.CENTER
+        }
+        fullAt?.let { hhmm ->
+            // Pilita arriba a la derecha con la hora a la que estará llena
+            val ph = H * 0.26f; val pw = ph * 2.6f
+            val top = body.top + 9 * d; val right = body.right - 16 * d
+            val pb = RectF(right - pw, top, right, top + ph)
+            // Rellena de verde (hasta la meta): se lee "llena a esta hora"
+            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.rgb(80, 200, 110) }
+            c.save()
+            c.clipRect(pb.left, pb.top, pb.left + pb.width() * fullAtPct.coerceIn(1, 100) / 100f, pb.bottom)
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
+            c.restore()
+            small.style = Paint.Style.STROKE; small.strokeWidth = 1.5f * d; small.color = Color.WHITE
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
+            small.style = Paint.Style.FILL; if (fullAtPct >= 100) small.color = Color.rgb(80, 200, 110)
+            c.drawRect(pb.right, top + ph * 0.3f, pb.right + ph * 0.14f, top + ph * 0.7f, small)
+            text.textSize = ph * 0.68f
+            if (fullAtPct >= 100) { text.color = Color.rgb(20, 40, 25); text.clearShadowLayer() }
+            c.drawText(hhmm, pb.centerX(), pb.centerY() + text.textSize * 0.36f, text)
+            text.color = Color.WHITE; text.setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
+        }
+        text.textSize = t0
         text.alpha = 255
         link?.let { lk ->
             val t = text.textSize
@@ -122,6 +197,10 @@ class BatteryView(context: Context) : View(context) {
             c.save()
             c.clipRect(inner.left, inner.top, inner.left + inner.width() * (v / 100).toFloat().coerceIn(0f, 1f), inner.bottom)
             c.drawRoundRect(inner, r - 6 * u, r - 6 * u, fill)
+            baseOf(v)?.let { b0 ->
+                c.clipRect(inner.left, inner.top, inner.left + inner.width() * (b0 / 100).toFloat(), inner.bottom)
+                val col = fill.color; fill.color = shade(col); c.drawRoundRect(inner, r - 6 * u, r - 6 * u, fill); fill.color = col
+            }
             c.restore()
         }
         val edge = Paint(outline).apply { strokeWidth = 5 * u; color = Color.GRAY }
@@ -133,7 +212,7 @@ class BatteryView(context: Context) : View(context) {
             textAlign = Paint.Align.CENTER; isFakeBoldText = true; textSize = 44 * u
             color = if (v != null) Color.rgb(25, 25, 25) else Color.GRAY
         }
-        c.drawText(v?.let { "%.0f%%".fmt(it) } ?: "?", body.centerX(), body.bottom - 14 * u, t)
+        c.drawText(v?.let { "%.0f%%".format(it) } ?: "?", body.centerX(), body.bottom - 14 * u, t)
         // Arriba: conexión a la izquierda y rayo a la derecha, en pequeño
         val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 26 * u }
         val top = body.top + 8 * u + 26 * u

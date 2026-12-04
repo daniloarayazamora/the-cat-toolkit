@@ -368,33 +368,7 @@ class ReceiverService : Service() {
     }
 
     /** Pila de [BatteryView] como imagen (sin parpadeo: en la notificación no hay animación). */
-    private fun batteryBitmap(compact: Boolean = false): android.graphics.Bitmap? = runCatching {
-        val hasCharger = Charger.configured(this)
-        if (!hasCharger && !Charger.socKnown(this)) return null
-        val st = Charger.last
-        val now = System.currentTimeMillis()
-        val ext = Charger.external(this)?.takeIf { it.showing(now) }
-        val v = BatteryView(this).apply {
-            soc = Charger.estimatedSoc ?: ext?.socAt(now) ?: (if (hasCharger) null else Charger.lastConfirmed(this@ReceiverService)?.toDouble())
-            charging = (st != null && st.fresh(now) && st.charging) || ext != null
-            target = Charger.target(this@ReceiverService)
-            exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(this@ReceiverService)
-            this.compact = compact
-            base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(this@ReceiverService) else null
-            if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; ChargeSummary.from(this@ReceiverService).let { fullAt = it.fullAtText(); fullAtPct = it.goal } }
-            link = if (!hasCharger) null else when {
-                st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
-                st != null && st.fresh(now) -> BatteryView.Link.CLOUD
-                else -> BatteryView.Link.NONE
-            }
-        }
-        val d = resources.displayMetrics.density
-        // Compacta: más o menos al tamaño real del ícono de la notificación (así no se achica ni se recorta)
-        val h = if (compact) (48 * d).toInt() else (80 * d).toInt()
-        val w = if (compact) (h * 1.8f).toInt() else (h / 0.24f).toInt()
-        v.layout(0, 0, w, h)
-        android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
-    }.getOrNull()
+    private fun batteryBitmap(compact: Boolean = false) = PilaImagen.bitmap(this, compact)
 
     /** Sin datos frescos del cargador: por qué (p. ej. el Moto no está en el Wi-Fi de la casa). */
     private fun noDataReason(): String? {

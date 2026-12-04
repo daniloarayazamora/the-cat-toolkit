@@ -35,6 +35,15 @@ class ChargeWidget : AppWidgetProvider() {
             v.setViewVisibility(R.id.w_bar, if (s.soc != null) View.VISIBLE else View.INVISIBLE)
             v.setTextViewText(R.id.w_detail, s.detail)
             v.setTextViewText(R.id.w_eta, s.eta ?: if (s.goal < 100) "meta ${s.goal} %" else "")
+            // Con la pila: solo la pila (y el estado si no está cargando), como en la notificación
+            PilaImagen.bitmap(c)?.let { pila ->
+                v.setImageViewBitmap(R.id.w_pila, pila)
+                v.setViewVisibility(R.id.w_pila, View.VISIBLE)
+                for (id in intArrayOf(R.id.w_soc, R.id.w_bar, R.id.w_detail, R.id.w_eta)) v.setViewVisibility(id, View.GONE)
+                val rest = s.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
+                v.setTextViewText(R.id.w_title, rest)
+                v.setViewVisibility(R.id.w_title, if (rest.isEmpty() || s.active) View.GONE else View.VISIBLE)
+            }
             v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             m.updateAppWidget(ids, v)

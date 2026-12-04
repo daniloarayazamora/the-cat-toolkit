@@ -39,12 +39,13 @@ data class Status(val state: String, val switchOn: Boolean, val amps: Int, val p
 
 /** Lo que publica The Cat Toolkit (Moto del papá) en Drive: % estimado, si carga, eficiencia… */
 data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long,
-                  val exact: Boolean = false) {
+                  val exact: Boolean = false, val arrival: Int? = null) {
     companion object {
         fun parse(json: String): Shared {
             val j = JSONObject(json)
             return Shared(if (j.isNull("soc")) null else j.optDouble("soc"), j.optBoolean("cargando"),
-                j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"), j.optBoolean("exacto"))
+                j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"), j.optBoolean("exacto"),
+                if (j.isNull("llegada") || !j.has("llegada")) null else j.optInt("llegada"))
         }
     }
 }
@@ -373,13 +374,36 @@ object Mini {
         putLong("base_ms", estimator.baseMs).putFloat("kwh", estimator.kwh.toFloat()).putFloat("eff", estimator.efficiency.toFloat())
     }.apply()
 
-    /** Tiempo para llegar a la meta (o 100 %) con la potencia actual; null si no carga. */
-    fun eta(c: Context): String? {
+    /** Minutos para llegar a la meta (o 100 %) con la potencia actual; null si no carga. */
+    private fun etaMin(c: Context): Int? {
         val st = last?.takeIf { it.fresh() && it.charging } ?: return null
         val s = soc() ?: return null
-        val goal = target(c).takeIf { it in 1..99 } ?: 100
+        val goal = goal(c)
         if (s >= goal || st.powerKw <= 0.3) return null
-        val min = ((goal - s) / 100 * SocEstimator.BATTERY_KWH / estimator.efficiency / st.powerKw * 60).toInt()
-        return "faltan ≈ " + (if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min") + " para $goal %"
+        return ((goal - s) / 100 * SocEstimator.BATTERY_KWH / estimator.efficiency / st.powerKw * 60).toInt()
+    }
+
+    fun goal(c: Context) = target(c).takeIf { it in 1..99 } ?: 100
+
+    /** Tiempo para llegar a la meta (o 100 %): "8:35 → 🔋" (o "→ 80 %"); null si no carga. */
+    fun eta(c: Context): String? = etaMin(c)?.let { min -> "%d:%02d → ".format(min / 60, min % 60) + (if (goal(c) >= 100) "🔋" else "${goal(c)} %") }
+
+    /** Hora a la que estará llena (o en la meta), "07:10", para la pilita de la pila. */
+    fun fullAt(c: Context): String? = etaMin(c)?.let {
+        java.text.SimpleDateFormat("HH:mm", java.util.Locale("es", "CL")).format(java.util.Date(System.currentTimeMillis() + it * 60_000L))
+    }
+
+    /** El % con que llegó el auto (lo publica el Moto), si desde entonces se cargó algo: la pila va en dos tonos. */
+    fun chargeBase(): Double? {
+        val a = shared?.arrival ?: return null
+        val s = soc() ?: return null
+        return a.toDouble().takeIf { s >= a + 1 }
+    }
+
+    /** Pone en la pila lo de la carga: lo que tenía, kWh y hora de llenado (3-dic, igual que en el Toolkit). */
+    fun decorate(c: Context, v: BatteryView) {
+        v.base = chargeBase()
+        v.kwhPerPct = SocEstimator.BATTERY_KWH / 100
+        v.fullAt = fullAt(c); v.fullAtPct = goal(c)
     }
 }

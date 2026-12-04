@@ -109,34 +109,33 @@ class MiniService : Service() {
             .setOnlyAlertOnce(true).setShowWhen(false).setOngoing(true)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setLargeIcon(battery(soc, st))
-        val p = soc?.toInt()
-        if (Build.VERSION.SDK_INT >= 36) {
-            val color = when { p == null -> Color.GRAY; p <= 20 -> Color.rgb(230, 80, 70); p <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
-            val ps = Notification.ProgressStyle().setStyledByProgress(true)
-                .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100).setColor(color)))
-                .setProgress(p ?: 0)
-            val goal = Mini.target(this)
-            if (goal in 1..99) ps.setProgressPoints(listOf(Notification.ProgressStyle.Point(goal).setColor(Color.WHITE)))
-            if (p == null) ps.setProgressIndeterminate(true)
-            b.setStyle(ps).setShortCriticalText(p?.let { "$it %" } ?: "? %")
-                .addExtras(android.os.Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
-        } else {
-            b.setStyle(Notification.BigTextStyle().bigText(text))
-            if (p != null) b.setProgress(100, p, false)
+        // La pila grande (la misma de la app: lo cargado, kWh y hora de llenado); texto solo si no está cargando
+        val pila = battery(soc, st, compact = false)
+        val info = if (st != null && st.charging) "" else text
+        fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
+            setImageViewBitmap(R.id.n_pila, pila)
+            setViewVisibility(R.id.n_title, android.view.View.GONE)
+            setTextViewText(R.id.n_text, info)
+            setViewVisibility(R.id.n_text, if (info.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
         }
+        b.setStyle(Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(views(R.layout.notif_carga))
+            .setCustomBigContentView(views(R.layout.notif_carga_grande))
         return b.build()
     }
 
     /** La pila (con 🛜 si se ve el cargador, ☁️✕ si no) como imagen para la notificación. */
-    private fun battery(soc: Double?, st: Status?): Bitmap {
+    private fun battery(soc: Double?, st: Status?, compact: Boolean = true): Bitmap {
         val v = BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true
             target = Mini.target(this@MiniService)
             link = if (st != null) BatteryView.Link.WIFI else BatteryView.Link.NONE
-            compact = true   // versión chica: nítida al tamaño del ícono de la notificación
+            this.compact = compact   // chica: nítida al tamaño del ícono de la notificación
+            if (!compact) Mini.decorate(this@MiniService, this)
         }
-        val h = (48 * resources.displayMetrics.density).toInt(); val w = (h * 1.8f).toInt()
+        val d = resources.displayMetrics.density
+        val h = if (compact) (48 * d).toInt() else (80 * d).toInt(); val w = if (compact) (h * 1.8f).toInt() else (h / 0.24f).toInt()
         v.layout(0, 0, w, h)
         return Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { v.draw(Canvas(it)) }
     }
