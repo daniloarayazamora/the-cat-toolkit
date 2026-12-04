@@ -1,6 +1,6 @@
 {
-  "versionCode": 10,
-  "versionName": "1.10",
-  "novedades": "Se actualiza sola: avisa cuando hay versión nueva y con «Sí, actualizar» la baja e instala.",
-  "apk": "{\"v\": 2, \"iv\": \"XGe969MN4Wm9KDdB\", \"datos\": \"pFZlFi231IX/EvIxr6O8r/lw2sYJDx2ZsEpS3+tHW7dhy/RhZSpYLYAVcGSYNEd+NQ==\"}"
+  "versionCode": 11,
+  "versionName": "1.11",
+  "novedades": "La pila muestra lo que tenía el auto y lo que cargó, los kWh y la hora a la que estará llena.",
+  "apk": "{\"v\": 2, \"iv\": \"JDSK9g3OotM+DWRZ\", \"datos\": \"qgCUVZewFjXhrZReaVMuvvifQOkYr1QobUF58SH13+aBf15hC+zpx2pJkg4gh1rXQQ==\"}"
 }
