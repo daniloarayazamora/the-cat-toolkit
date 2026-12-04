@@ -430,7 +430,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
-            "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 30).coerceIn(5, 60)) }
+            "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 60).coerceIn(5, 90)) }
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
             // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
@@ -510,28 +510,31 @@ class Guard(
      */
     private fun video(sec: Int) {
         val stamp = fmt.format(Date())
-        // Primero que la cámara se ajuste (luz y foco) y recién ahí avisar "listo" para encender el auto (pedido 4-dic).
-        // Si sigue viendo negro, está tapada o fuera del soporte: no graba.
-        notifyMoto("info", JSONObject().put("texto", "Preparando la cámara para el video… espera el aviso de listo"))
-        val prep = System.currentTimeMillis(); var prev = -1; var mean = -1
-        while (System.currentTimeMillis() - prep < 10_000L) {
-            val m = backPhoto()?.let { brightness(it) } ?: break
-            if (prev >= 0 && kotlin.math.abs(m - prev) < 4 && System.currentTimeMillis() - prep > 3_000L) { mean = m; break }
-            prev = m; mean = m
+        // Con el auto encendido primero (pedido 4-dic): busca el tablero por su texto (velocidad, ODO, %), así no lo
+        // confunde con la multimedia y la luz y el foco quedan ajustados al tablero. Recién ahí avisa "listo": el usuario
+        // lo apaga, lo enciende (testigos de la autoprueba) y lo apaga otra vez (animación de apagado).
+        notifyMoto("info", JSONObject().put("texto", "Video del tablero: con el auto encendido, espera que te diga que lo veo bien…"))
+        val prep = System.currentTimeMillis(); var mean = -1; var found: android.graphics.RectF? = null
+        while (System.currentTimeMillis() - prep < 90_000L && found == null) {
+            val jpg = backPhoto() ?: break
+            mean = brightness(jpg)
+            found = runCatching { Tablero.byText(jpg)?.r }.getOrNull()
         }
-        log("video: cámara ajustada, brillo $mean")
-        if (mean < 10) {
-            notifyMoto("info", JSONObject().put("texto", "No grabé el video: la cámara ve todo negro (brillo $mean). ¿Está tapada o fuera del soporte?"))
+        log("video: tablero ${found ?: "no encontrado"}, brillo $mean")
+        if (found == null) {
+            notifyMoto("info", JSONObject().put("texto", if (mean < 10) "No grabé el video: la cámara ve todo negro. ¿Está tapada o fuera del soporte?"
+                else "No grabé el video: no logré ver el tablero en 90 s. ¿Está encendido y la cámara en el soporte?"))
             return
         }
-        notifyMoto("info", JSONObject().put("texto", "✅ Listo para video: enciende el auto ahora (grabo $sec s)"))
+        Tablero.remember(ctx, found)
+        notifyMoto("info", JSONObject().put("texto", "✅ Veo bien el tablero. Grabando $sec s: apaga el auto, préndelo y apágalo otra vez"))
         val bos = java.io.ByteArrayOutputStream()
         val zip = java.util.zip.ZipOutputStream(bos)
         val t0 = System.currentTimeMillis(); var n = 0
         // Zona donde se leyó el tablero (guardada); sin ella, el cuadro completo: con el auto apagado buscarla
         // eligió la multimedia (4-dic)
         val zone = Tablero.saved(ctx)
-        while (System.currentTimeMillis() - t0 < sec * 1000L && bos.size() < 6_000_000) {
+        while (System.currentTimeMillis() - t0 < sec * 1000L && bos.size() < 15_000_000) {
             val jpg = backPhoto() ?: break
             val t = System.currentTimeMillis() - t0
             val out = runCatching { videoFrame(jpg, zone) }.getOrNull() ?: continue
