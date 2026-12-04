@@ -318,7 +318,8 @@ class ReceiverService : Service() {
         val sum = ChargeSummary.from(this)
         val text = listOfNotNull(sum.detail.ifEmpty { null }, sum.eta, noDataReason()).joinToString(" · ")
         // Con la pila a la vista: solo la pila (3-dic, pedido del usuario); texto solo si hay un problema
-        val pilaText = noDataReason() ?: ""
+        // 4-dic (pedido del usuario): solo la pila en toda circunstancia; los problemas ya los muestra su ícono (☁✕)
+        val pilaText = ""
         val b = Notification.Builder(this, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(sum.title)

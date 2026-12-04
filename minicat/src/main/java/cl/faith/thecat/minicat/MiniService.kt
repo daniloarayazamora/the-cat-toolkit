@@ -110,10 +110,9 @@ class MiniService : Service() {
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setLargeIcon(battery(soc, st))
         // Solo la pila (4-dic, pedido del usuario: sin texto extra): cerrada la delgada de una línea, abierta la grande.
-        // Texto solo si hay un problema (no se ve el cargador)
         val pila = battery(soc, st, compact = false)
         val slim = battery(soc, st, compact = false, slim = true)
-        val info = if (st == null) text else ""
+        val info = ""   // solo la pila en toda circunstancia (4-dic, pedido del usuario): sin cargador, su ícono ☁✕ lo dice
         fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
             setImageViewBitmap(R.id.n_pila, pila)
             setViewVisibility(R.id.n_title, android.view.View.GONE)
