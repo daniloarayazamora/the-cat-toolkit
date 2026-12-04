@@ -55,6 +55,10 @@ class Guard(
     @Volatile var statusSink: ((ByteArray) -> Unit)? = null
     /** Órdenes de la cámara del tablero (verboso, camprueba, ves): las atiende la pantalla; la respuesta vuelve al Moto. */
     @Volatile var extra: ((String) -> String?)? = null
+    /** Medir luz y foco sobre esta zona (la cámara). */
+    @Volatile var meter: ((android.graphics.RectF) -> Unit)? = null
+    /** Congelar (true) o soltar (false) el foco; devuelve lo que hizo. */
+    @Volatile var focus: ((Boolean) -> String)? = null
     @Volatile private var alarmAt = 0L
     private val fmt = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
 
@@ -505,52 +509,41 @@ class Guard(
     }
 
     /**
-     * "Video" del tablero (4-dic, pedido del usuario: para los testigos de la autoprueba al encender): fotos seguidas
-     * por [sec] s, cada una recortada al tablero con margen amplio (los testigos están arriba de la pantalla), en un
-     * zip a Drive. Llega al Moto el enlace.
+     * Video del tablero (4-dic, como lo pidió el usuario): fotos completas seguidas, sin recortar, guardadas en el
+     * Sidekick ($X/videos/<hora>/) para bajarlas por USB o Wi-Fi y procesarlas una vez en el PC. Antes de avisar
+     * "listo" la luz y el foco se ajustan sobre la zona del tablero (la fija), con el auto encendido; después el usuario
+     * lo apaga, lo prende (testigos de la autoprueba) y lo apaga otra vez (animación de apagado).
      */
     private fun video(sec: Int) {
         val stamp = fmt.format(Date())
-        // Con el auto encendido primero (pedido 4-dic): busca el tablero por su texto (velocidad, ODO, %), así no lo
-        // confunde con la multimedia y la luz y el foco quedan ajustados al tablero. Recién ahí avisa "listo": el usuario
-        // lo apaga, lo enciende (testigos de la autoprueba) y lo apaga otra vez (animación de apagado).
-        notifyMoto("info", JSONObject().put("texto", "Video del tablero: con el auto encendido, espera que te diga que lo veo bien…"))
-        val prep = System.currentTimeMillis(); var mean = -1; var found: android.graphics.RectF? = null
-        while (System.currentTimeMillis() - prep < 90_000L && found == null) {
+        val dir = File(ctx.getExternalFilesDir(null), "videos/$stamp").apply { mkdirs() }
+        notifyMoto("info", JSONObject().put("texto", "Video del tablero: ajustando luz y foco con el auto encendido…"))
+        val zone = Tablero.saved(ctx)
+        zone?.let { z -> runCatching { meter?.invoke(z) } }
+        val prep = System.currentTimeMillis(); var prev = -1; var mean = -1
+        while (System.currentTimeMillis() - prep < 15_000L) {
             val jpg = backPhoto() ?: break
-            mean = brightness(jpg)
-            Tablero.pinned(ctx)?.let { if (mean >= 10 && System.currentTimeMillis() - prep > 3_000L) found = it }
-            if (found != null) break
-            // Lo que vio el grabador con el auto encendido (los últimos 5 min) vale más que una lectura suelta
-            if (System.currentTimeMillis() - Tablero.lastGoodAt < 5 * 60_000L) { found = Tablero.lastGood; break }
-            found = runCatching { Tablero.byText(jpg)?.r }.getOrNull()?.takeIf { Tablero.plausible(it) }
+            mean = brightness(jpg, zone)
+            if (prev >= 0 && kotlin.math.abs(mean - prev) < 4 && System.currentTimeMillis() - prep > 3_000L) break
+            prev = mean
         }
-        log("video: tablero ${found ?: "no encontrado"}, brillo $mean")
-        if (found == null) {
-            notifyMoto("info", JSONObject().put("texto", if (mean < 10) "No grabé el video: la cámara ve todo negro. ¿Está tapada o fuera del soporte?"
-                else "No grabé el video: no logré ver el tablero en 90 s. ¿Está encendido y la cámara en el soporte?"))
+        val foco = runCatching { focus?.invoke(true) }.getOrNull() ?: "foco automático"
+        log("video: luz $mean en el tablero, $foco")
+        if (mean < 10) {
+            runCatching { focus?.invoke(false) }
+            notifyMoto("info", JSONObject().put("texto", "No grabé el video: la cámara ve todo negro. ¿Está tapada o fuera del soporte?"))
             return
         }
-        Tablero.remember(ctx, found)
-        notifyMoto("info", JSONObject().put("texto", "✅ Veo bien el tablero. Grabando $sec s: apaga el auto, préndelo y apágalo otra vez"))
-        val bos = java.io.ByteArrayOutputStream()
-        val zip = java.util.zip.ZipOutputStream(bos)
-        val t0 = System.currentTimeMillis(); var n = 0
-        // Zona donde se leyó el tablero (guardada); sin ella, el cuadro completo: con el auto apagado buscarla
-        // eligió la multimedia (4-dic)
-        val zone = Tablero.saved(ctx)
-        while (System.currentTimeMillis() - t0 < sec * 1000L && bos.size() < 15_000_000) {
+        notifyMoto("info", JSONObject().put("texto", "✅ Listo, grabando $sec s: apaga el auto, préndelo y apágalo otra vez"))
+        val t0 = System.currentTimeMillis(); var n = 0; var bytes = 0L
+        while (System.currentTimeMillis() - t0 < sec * 1000L && dir.usableSpace > 1_000_000_000L) {
             val jpg = backPhoto() ?: break
-            val t = System.currentTimeMillis() - t0
-            val out = runCatching { videoFrame(jpg, zone) }.getOrNull() ?: continue
-            zip.putNextEntry(java.util.zip.ZipEntry("cuadro_%05d.jpg".format(t))); zip.write(out); zip.closeEntry(); n++
+            File(dir, "f_%05d.jpg".format(System.currentTimeMillis() - t0)).writeBytes(jpg); n++; bytes += jpg.size
         }
-        zip.close()
+        runCatching { focus?.invoke(false) }
         val secs = (System.currentTimeMillis() - t0) / 1000
-        log("video: $n cuadros en $secs s (${bos.size() / 1024} KB)")
-        val url = if (n > 0) upload("video_tablero_$stamp.zip", "application/zip", bos.toByteArray()) else null
-        notifyMoto("info", JSONObject().put("texto", "Video del tablero: $n cuadros en $secs s" + (url?.let { "\nVideo: $it" } ?: " (no se pudo subir)"))
-            .apply { url?.let { put("url", it) } })
+        log("video: $n fotos completas en $secs s (${bytes / 1_000_000} MB) en videos/$stamp")
+        notifyMoto("info", JSONObject().put("texto", "Video del tablero listo: $n fotos en $secs s, guardadas en el Sidekick (videos/$stamp)"))
     }
 
     /**
@@ -579,12 +572,14 @@ class Guard(
         if (url == null) notifyMoto("consola", JSONObject().put("id", id).put("texto", if (live?.connected == true) text.take(60_000) else text.take(3_000)))
     }.start()
 
-    /** Brillo promedio (0..255) de una foto, en miniatura. */
-    private fun brightness(jpg: ByteArray): Int {
-        val bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = 32 }) ?: return -1
+    /** Brillo promedio (0..255) de una foto (o de la [zone] si se da), en miniatura. */
+    private fun brightness(jpg: ByteArray, zone: android.graphics.RectF? = null): Int {
+        val full = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = 16 }) ?: return -1
+        val bmp = zone?.let { z -> runCatching { android.graphics.Bitmap.createBitmap(full, (z.left * full.width).toInt(), (z.top * full.height).toInt(),
+            (z.width() * full.width).toInt().coerceAtLeast(1), (z.height() * full.height).toInt().coerceAtLeast(1)) }.getOrNull() } ?: full
         var sum = 0L; val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
         for (c in px) sum += ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
-        bmp.recycle(); return (sum / px.size.coerceAtLeast(1)).toInt()
+        if (bmp !== full) bmp.recycle(); full.recycle(); return (sum / px.size.coerceAtLeast(1)).toInt()
     }
 
     /** zona=l,t,r,b (fracciones del cuadro) fija la zona del tablero desde el PC; zona=no la borra (video completo). */
@@ -592,20 +587,6 @@ class Guard(
         val v = z.split(',').mapNotNull { it.toFloatOrNull() }
         if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) Tablero.pin(ctx, android.graphics.RectF(v[0], v[1], v[2], v[3]))
         else if (z == "no") { Tablero.pin(ctx, null); Tablero.lastGood = null; ctx.getSharedPreferences("camara", 0).edit().remove("zona_tablero").apply() }
-    }
-
-    /** Un cuadro del video: el tablero con margen (o el cuadro completo), a lo más 1600 px de ancho. */
-    private fun videoFrame(jpg: ByteArray, zone: android.graphics.RectF?): ByteArray? {
-        val opts = android.graphics.BitmapFactory.Options()
-        val bmp = if (zone != null) {
-            val z = Tablero.margin(zone, 0.35f)
-            val dec = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)
-            val r = android.graphics.Rect((z.left * dec.width).toInt(), (z.top * dec.height).toInt(), (z.right * dec.width).toInt(), (z.bottom * dec.height).toInt())
-            dec.decodeRegion(r, opts).also { dec.recycle() }
-        } else android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, opts.apply { inSampleSize = 2 })
-        bmp ?: return null
-        val out = if (bmp.width > 1600) android.graphics.Bitmap.createScaledBitmap(bmp, 1600, bmp.height * 1600 / bmp.width, true).also { bmp.recycle() } else bmp
-        return java.io.ByteArrayOutputStream().also { out.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, it); out.recycle() }.toByteArray()
     }
 
     private fun locFields(l: Location) = JSONObject().put("lat", l.latitude).put("lon", l.longitude).put("precision_m", l.accuracy.toInt())

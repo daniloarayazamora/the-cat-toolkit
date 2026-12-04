@@ -591,6 +591,8 @@ class MainActivity : Activity() {
         // Cámara del tablero por Bluetooth, con el protocolo de la XIAO JAC-Cam (el Moto la usa tal cual)
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
         guard = Guard(this, ::log, { takePhoto() }, { release -> backReleased = release; runOnUiThread { if (release) cam.close() else cam.open() } })
+        guard.meter = { z -> cam.setZone(android.graphics.RectF(z)) }
+        guard.focus = { on -> if (on) cam.freezeFocus() else { cam.releaseFocus(); "foco suelto" } }
         prueba = Prueba(this, cam, ::log) { takePhoto() }
         barrido = Barrido(this, cam, ::log)
         jac.blob = { pack(it) }
