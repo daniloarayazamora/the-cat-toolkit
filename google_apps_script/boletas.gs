@@ -121,7 +121,7 @@ function doPost(e) {
       const a = d.archivo;
       // Con id: se actualiza ese archivo donde esté (y con su nombre nuevo), sin tocar carpetas
       if (a.id) {
-        Drive.Files.update({ name: a.nombre }, a.id, Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre));
+        Drive.Files.update(a.nombre ? { name: a.nombre } : {}, a.id, Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre));
         const g = DriveApp.getFileById(a.id);
         if (g.isTrashed()) g.setTrashed(false);
         r = { id: g.getId(), url: g.getUrl(), nombre: g.getName(), bytes: g.getSize() };
@@ -137,6 +137,9 @@ function doPost(e) {
         if (a.id) { const otros = carpeta.getFilesByName(a.nombre); while (otros.hasNext()) { const o = otros.next(); if (o.getId() !== f.getId()) o.setTrashed(true); } }
         f = DriveApp.getFileById(f.getId());
       } else f = carpeta.createFile(blob);
+      // publico (3-dic, autorizado por el usuario): cualquiera con el enlace puede bajarlo. Solo para archivos cifrados
+      // (la APK de Mini Cat cifrada con su clave), para que Mini Cat se actualice sin iniciar sesión
+      if (a.publico) f.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
       r = { id: f.getId(), url: f.getUrl(), carpeta: carpeta.getUrl(), bytes: f.getSize() };
     } else if (d.precios || d.historia) {        // historia de bencina equivalente (tools/bencina_historia.py)
       r = cargarHistoriaBencina(d);

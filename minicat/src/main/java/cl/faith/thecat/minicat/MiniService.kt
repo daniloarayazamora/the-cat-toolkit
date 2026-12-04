@@ -59,6 +59,14 @@ class MiniService : Service() {
                 .addAction(Notification.Action.Builder(null, "No", no).build())
                 .setAutoCancel(true).build())
         }
+        // ¿Se acaba de actualizar? Avisa una vez con la versión nueva
+        val vp = getSharedPreferences("version", MODE_PRIVATE)
+        val seen = vp.getInt("instalada", 0)
+        if (seen in 1 until BuildConfig.VERSION_CODE) nm.notify(ID_UPDATE + 1, Notification.Builder(this, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle("Mini Cat se actualizó a la ${BuildConfig.VERSION_NAME}")
+            .setContentText(vp.getString("novedades", null)?.ifEmpty { null } ?: "Ya tienes la versión nueva")
+            .setAutoCancel(true).build())
+        if (seen != BuildConfig.VERSION_CODE) vp.edit().putInt("instalada", BuildConfig.VERSION_CODE).apply()
         Mini.start(this)
     }
 

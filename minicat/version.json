@@ -1,5 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "1.9",
-  "novedades": "El % va sin ≈ cuando es un dato (leído del tablero o lleno validado) y la app avisa sola cuando hay versión nueva."
+  "versionCode": 10,
+  "versionName": "1.10",
+  "novedades": "Se actualiza sola: avisa cuando hay versión nueva y con «Sí, actualizar» la baja e instala.",
+  "apk": "{\"v\": 2, \"iv\": \"XGe969MN4Wm9KDdB\", \"datos\": \"pFZlFi231IX/EvIxr6O8r/lw2sYJDx2ZsEpS3+tHW7dhy/RhZSpYLYAVcGSYNEd+NQ==\"}"
 }

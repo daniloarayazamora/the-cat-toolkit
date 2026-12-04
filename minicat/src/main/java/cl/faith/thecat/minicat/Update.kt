@@ -8,13 +8,13 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * ¿Hay una versión nueva? Cada 6 h lee minicat/version.json del repositorio público (se actualiza recién cuando la APK
+ * ¿Hay una versión nueva? Cada 1 h lee minicat/version.json del repositorio público (se actualiza recién cuando la APK
  * nueva ya está en Drive). Si es más nueva que esta, avisa una vez por versión; el aviso abre la APK en Drive (privada:
  * solo la ven las cuentas con las que se compartió).
  */
 object Update {
     private const val URL_VERSION = "https://raw.githubusercontent.com/daniloarayazamora/the-cat-toolkit/main/minicat/version.json"
-    private const val EVERY_MS = 6 * 3600_000L
+    private const val EVERY_MS = 3600_000L   // cada 1 h (3-dic): el aviso llega pronto tras publicar
 
     /** [apkId]: archivo de Drive de la APK cifrada (viene cifrado en version.json: el repositorio es público). */
     class Info(val code: Int, val name: String, val notes: String, val apkId: String? = null)
@@ -39,6 +39,7 @@ object Update {
         if (info.code <= BuildConfig.VERSION_CODE || (BuildConfig.APK_URL.isEmpty() && apkId == null)) { available = null; return }
         available = info
         val p = prefs(c)
+        p.edit().putString("novedades", info.notes).apply()   // para el aviso de "se actualizó"
         if (p.getInt("avisada", 0) < info.code) {
             p.edit().putInt("avisada", info.code).apply()
             onNew?.invoke(info)
