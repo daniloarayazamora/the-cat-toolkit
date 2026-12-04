@@ -266,7 +266,7 @@ object Vigilancia {
         if (text.isBlank() && links.isEmpty()) return
         val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
-            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; else -> "Auto" })
+            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; "autohold" -> "⚠ Auto Hold"; else -> "Auto" })
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true)
         // Los enlaces como botones de la notificación (fotos, audio, mapa), no como texto largo

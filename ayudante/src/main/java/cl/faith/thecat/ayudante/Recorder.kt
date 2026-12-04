@@ -194,7 +194,17 @@ class Recorder(
         } else BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
         bmp ?: return
         Exposicion.update(cam, bmp, sure && z != null)?.let { log("grabador: $it") }
-        val (o, flipped) = Vision.ocrEitherWay(bmp); bmp.recycle()
+        val (o, flipped) = Vision.ocrEitherWay(bmp)
+        // Auto Hold: el ícono junto a READY, en la misma imagen enderezada que leyó el OCR
+        o.words.firstOrNull { Regex("""^R[EF]A[DO0]Y$""", RegexOption.IGNORE_CASE).matches(it.t) }?.let { rw ->
+            runCatching {
+                val src = if (flipped) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(180f) }, true) else bmp
+                val up = Giro.upright(src)
+                AutoHold.sample(ctx, up, rw.r)
+                if (up !== src) up.recycle(); if (src !== bmp) src.recycle()
+            }
+        }
+        bmp.recycle()
         val words = o.lines
         // Mensajes del tablero ("Turn power switch off before leaving the vehicle"…): aunque no se lea lo demás.
         // Dos veces seguidas el mismo, y cada uno a lo más una vez cada 10 min
@@ -211,7 +221,10 @@ class Recorder(
             val d = Vision.parse(o.words)
             rememberMount()
             d.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
-            if ((d.speed ?: 0) >= 5) { Vision.anda(); movingAt = lastPhotoAt }
+            if ((d.speed ?: 0) >= 5) {
+                Vision.anda(); movingAt = lastPhotoAt
+                AutoHold.departing(ctx)?.let { t -> log("Auto Hold: no se vio activado al partir"); runCatching { onAutoHold?.invoke(t) } }
+            }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
             if (d.bat != null && d.odo != null && mountedNow()) {
@@ -256,7 +269,7 @@ class Recorder(
         if (active) return
         makeRoom()
         val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
-        dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0
+        dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0; AutoHold.reset()
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
         active = true
         log("grabando en ${d.name}")
@@ -310,6 +323,8 @@ class Recorder(
     @Volatile var onLiveBattery: ((Int?, Boolean) -> Unit)? = null
     /** Mensaje del tablero que importa (clave de [Vision.MESSAGES]). */
     @Volatile var onDashMessage: ((String) -> Unit)? = null
+    /** Auto Hold no activado al partir: el aviso al Moto. */
+    @Volatile var onAutoHold: ((String) -> Unit)? = null
     private var liveSent: Int? = null; private var liveSentAt = 0L; private var lowSeen = 0
     private val msgSentAt = HashMap<String, Long>()
     private var lastMsg: String? = null
@@ -320,7 +335,7 @@ class Recorder(
         active = false
         val b = lastBat
         if (b != null && lastBatAt > startedAt) runCatching { onTripBattery?.invoke(b, lastBatAt, lastOdo) }
-        lastBat = null; batCandidate = null; sentDeparture = false; liveSent = null; lowSeen = 0
+        lastBat = null; batCandidate = null; sentDeparture = false; liveSent = null; lowSeen = 0; AutoHold.reset()
         runCatching { acc?.close() }; acc = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
         cam.setZone(null)

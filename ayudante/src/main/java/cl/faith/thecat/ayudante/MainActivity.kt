@@ -622,6 +622,7 @@ class MainActivity : Activity() {
         rec.onUnmounted = { guard.noteEnd(System.currentTimeMillis()); guard.sendTripEnd() }
         rec.onLiveBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
+        rec.onAutoHold = { t -> guard.tellMoto(t, "autohold") }
         rec.onSpeed = { v -> guard.noteSpeed(v) }
         rec.onDepartureBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo, departure = true) }
         // Por Bluetooth sin firma solo lo inofensivo; táctil, kiosco y actualizar llegan como "orden {…}" firmada

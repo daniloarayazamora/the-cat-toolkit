@@ -434,6 +434,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
+            "autohold" -> log(AutoHold.setCal(ctx, j.optString("arg")))
             "zona" -> { videoZone(j.optString("arg")); log("zona del tablero: " + (Tablero.pinned(ctx)?.toString() ?: "automática")) }
             "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 60).coerceIn(5, 90)) }
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
