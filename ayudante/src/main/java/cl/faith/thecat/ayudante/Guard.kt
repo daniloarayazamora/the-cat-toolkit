@@ -530,7 +530,7 @@ class Guard(
         val foco = runCatching { focus?.invoke(true) }.getOrNull() ?: "foco automático"
         log("video: luz $mean en el tablero, $foco")
         if (mean < 10) {
-            runCatching { focus?.invoke(false) }
+            runCatching { focus?.invoke(false) }; dir.delete()
             notifyMoto("info", JSONObject().put("texto", "No grabé el video: la cámara ve todo negro. ¿Está tapada o fuera del soporte?"))
             return
         }
