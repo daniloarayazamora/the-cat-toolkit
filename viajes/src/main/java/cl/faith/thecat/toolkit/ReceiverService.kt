@@ -348,7 +348,10 @@ class ReceiverService : Service() {
         } else if (pila != null) {
             fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
                 setImageViewBitmap(R.id.n_pila, pila)
-                setTextViewText(R.id.n_title, sum.title)
+                // Sin "Auto ≈ 53 %": eso ya está en la pila (3-dic, pedido del usuario); queda solo el estado si lo hay
+                val rest = sum.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
+                setTextViewText(R.id.n_title, rest)
+                setViewVisibility(R.id.n_title, if (rest.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
                 setTextViewText(R.id.n_text, text)
             }
             b.setStyle(Notification.DecoratedCustomViewStyle())

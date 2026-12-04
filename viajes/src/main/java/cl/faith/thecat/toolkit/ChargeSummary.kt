@@ -55,10 +55,10 @@ data class ChargeSummary(
                 else -> state.replaceFirstChar { it.uppercase() }
             }
             val sessKwh = Charger.sessionKwh(c)
-            val added = if (sessKwh >= 0.05) String.format(Locale("es", "CL"), "+%.0f %% cargado (%.1f kWh)", Charger.sessionPct(c), sessKwh) else null
+            val added = if (sessKwh >= 0.05) String.format(Locale("es", "CL"), "+%.0f %% - %.1f kWh", Charger.sessionPct(c), sessKwh) else null
             val detail = buildList {
                 added?.let { add(it) }
-                if (active) add(String.format(Locale("es", "CL"), "%.1f kW", kw))
+                // Sin los kW (3-dic, pedido del usuario): solo los amperes
                 if (fresh) st?.let { add("${it.amps} A") } else if (st != null && soc != null) add("no está cargando (sin conexión con el cargador)")
             }.joinToString(" · ")
             val eta = if (active && soc != null && kw > 0.3 && soc < goal) {
