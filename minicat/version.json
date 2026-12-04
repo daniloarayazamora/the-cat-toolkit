@@ -1,6 +1,6 @@
 {
-  "versionCode": 11,
-  "versionName": "1.11",
-  "novedades": "La pila muestra lo que tenía el auto y lo que cargó, los kWh y la hora a la que estará llena.",
-  "apk": "{\"v\": 2, \"iv\": \"JDSK9g3OotM+DWRZ\", \"datos\": \"qgCUVZewFjXhrZReaVMuvvifQOkYr1QobUF58SH13+aBf15hC+zpx2pJkg4gh1rXQQ==\"}"
+  "versionCode": 12,
+  "versionName": "1.12",
+  "novedades": "Gato con bigotes; la pila llena mantiene lo que tenía y lo cargado; notificación solo con la pila",
+  "apk": "{\"v\": 2, \"iv\": \"C/hZSB2Li2V+hOI8\", \"datos\": \"6KA+3ELXnFuGtEOXlxyI5cT4ilTcf8mlr8XAC610lwukWkpgXOTZdXV0EL7HNsWxEg==\"}"
 }
