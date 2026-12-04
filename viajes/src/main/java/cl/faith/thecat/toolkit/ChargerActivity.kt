@@ -54,7 +54,7 @@ class ChargerActivity : Activity() {
             exact = soc != null && Charger.socExact(this@ChargerActivity)
             base = if (soc != null) Charger.chargeBase(this@ChargerActivity) else null
             kwhPerPct = Charger.BATTERY_KWH / 100
-            fullAt = ChargeSummary.from(this@ChargerActivity).fullAtText()
+            ChargeSummary.from(this@ChargerActivity).let { fullAt = it.fullAtText(); fullAtPct = it.goal }
             isClickable = true
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })

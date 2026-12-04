@@ -381,7 +381,7 @@ class ReceiverService : Service() {
             exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(this@ReceiverService)
             this.compact = compact
             base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(this@ReceiverService) else null
-            if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; fullAt = ChargeSummary.from(this@ReceiverService).fullAtText() }
+            if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; ChargeSummary.from(this@ReceiverService).let { fullAt = it.fullAtText(); fullAtPct = it.goal } }
             link = if (!hasCharger) null else when {
                 st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
                 st != null && st.fresh(now) -> BatteryView.Link.CLOUD

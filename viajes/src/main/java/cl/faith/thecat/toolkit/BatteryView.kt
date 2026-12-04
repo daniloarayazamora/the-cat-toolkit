@@ -33,6 +33,8 @@ class BatteryView(context: Context) : View(context) {
     var kwhPerPct: Double? = null; set(v) { field = v; invalidate() }
     /** Hora a la que estará llena (o en la meta), "07:10": va arriba a la derecha dentro de una pilita. */
     var fullAt: String? = null; set(v) { field = v; invalidate() }
+    /** Hasta dónde llegará a esa hora (100 = llena; la meta si es menor): la pilita va rellena de verde hasta ahí. */
+    var fullAtPct = 100
     private fun kwh(pct: Double) = kwhPerPct?.let { String.format(java.util.Locale("es", "CL"), "%.1f kWh", pct * it) }
     private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
     private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
@@ -142,12 +144,20 @@ class BatteryView(context: Context) : View(context) {
             val ph = H * 0.26f; val pw = ph * 2.6f
             val top = body.top + 9 * d; val right = body.right - 16 * d
             val pb = RectF(right - pw, top, right, top + ph)
-            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.WHITE }
+            // Rellena de verde (hasta la meta): se lee "llena a esta hora"
+            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.rgb(80, 200, 110) }
+            c.save()
+            c.clipRect(pb.left, pb.top, pb.left + pb.width() * fullAtPct.coerceIn(1, 100) / 100f, pb.bottom)
             c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
-            small.style = Paint.Style.FILL
+            c.restore()
+            small.style = Paint.Style.STROKE; small.strokeWidth = 1.5f * d; small.color = Color.WHITE
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
+            small.style = Paint.Style.FILL; if (fullAtPct >= 100) small.color = Color.rgb(80, 200, 110)
             c.drawRect(pb.right, top + ph * 0.3f, pb.right + ph * 0.14f, top + ph * 0.7f, small)
             text.textSize = ph * 0.68f
+            if (fullAtPct >= 100) { text.color = Color.rgb(20, 40, 25); text.clearShadowLayer() }
             c.drawText(hhmm, pb.centerX(), pb.centerY() + text.textSize * 0.36f, text)
+            text.color = Color.WHITE; text.setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
         }
         text.textSize = t0
         text.alpha = 255
