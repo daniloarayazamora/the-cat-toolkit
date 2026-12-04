@@ -22,6 +22,15 @@ object Tablero {
     private const val GAP = 0.06f
     /** Zona donde se leyó el tablero la última vez (la prefiere al elegir). */
     @Volatile var lastGood: RectF? = null
+
+    /** La zona buena queda guardada (4-dic): tras actualizarse o reiniciar, el video del tablero no se va a la multimedia. */
+    fun remember(c: android.content.Context, r: RectF) {
+        lastGood = RectF(r)
+        c.getSharedPreferences("camara", 0).edit().putString("zona_tablero", "${r.left},${r.top},${r.right},${r.bottom}").apply()
+    }
+    fun saved(c: android.content.Context): RectF? = lastGood ?: c.getSharedPreferences("camara", 0).getString("zona_tablero", null)
+        ?.split(',')?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 4 }?.let { RectF(it[0], it[1], it[2], it[3]) }
+        ?.also { lastGood = it }
     /** El teléfono va de cabeza (la última lectura necesitó girar la imagen): la izquierda del auto queda a la derecha. */
     @Volatile var upsideDown = false
 

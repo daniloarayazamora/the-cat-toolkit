@@ -6,6 +6,7 @@ y publicación en el tema de órdenes con la cuenta de servicio. Lee las claves 
 
 Uso: tools/orden_sidekick.py <orden> [arg]
   ej.: tools/orden_sidekick.py video 30        (fotos seguidas del tablero por 30 s, a Drive)
+       tools/orden_sidekick.py video 30 zona=l,t,r,b   (fija la zona del tablero; zona=no: cuadro completo)
        tools/orden_sidekick.py camactualizar   (busca versión nueva en Drive)
        tools/orden_sidekick.py estado
 La respuesta del Sidekick llega al Moto como aviso. Para comandos con respuesta: tools/consola_g100.py.
@@ -71,5 +72,6 @@ def send(kind, m, s):
 if __name__ == "__main__":
     if len(sys.argv) < 2: sys.exit(__doc__)
     fields = {"arg": sys.argv[2]} if len(sys.argv) > 2 else {}
+    fields.update(a.split("=", 1) for a in sys.argv[3:] if "=" in a)   # p. ej. zona=0.1,0.2,0.5,0.4
     send("ordenes", *pack(sys.argv[1], fields))
     print(f"orden '{sys.argv[1]}' enviada al Sidekick por Firebase" + (f" (arg {fields['arg']})" if fields else ""))

@@ -204,7 +204,7 @@ class Recorder(
         lastMsg = msg
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
-        if (ok) cam.zone?.let { Tablero.lastGood = android.graphics.RectF(it) }
+        if (ok) cam.zone?.let { Tablero.remember(ctx, it) }
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()

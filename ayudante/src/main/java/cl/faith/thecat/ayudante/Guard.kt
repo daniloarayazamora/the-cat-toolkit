@@ -430,7 +430,7 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
-            "video" -> video((j.optString("arg").toIntOrNull() ?: 30).coerceIn(5, 60))
+            "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 30).coerceIn(5, 60)) }
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
             // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
@@ -514,11 +514,12 @@ class Guard(
         val bos = java.io.ByteArrayOutputStream()
         val zip = java.util.zip.ZipOutputStream(bos)
         val t0 = System.currentTimeMillis(); var n = 0
-        var zone = Tablero.lastGood
+        // Zona donde se leyó el tablero (guardada); sin ella, el cuadro completo: con el auto apagado buscarla
+        // eligió la multimedia (4-dic)
+        val zone = Tablero.saved(ctx)
         while (System.currentTimeMillis() - t0 < sec * 1000L && bos.size() < 6_000_000) {
             val jpg = backPhoto() ?: break
             val t = System.currentTimeMillis() - t0
-            if (zone == null && n == 0) zone = runCatching { Tablero.findOrRead(jpg)?.r }.getOrNull()
             val out = runCatching { videoFrame(jpg, zone) }.getOrNull() ?: continue
             zip.putNextEntry(java.util.zip.ZipEntry("cuadro_%05d.jpg".format(t))); zip.write(out); zip.closeEntry(); n++
         }
@@ -555,6 +556,13 @@ class Guard(
         val url = upload("consola_$id.txt", "text/plain", text.toByteArray(), "Sidekick consola")
         if (url == null) notifyMoto("consola", JSONObject().put("id", id).put("texto", if (live?.connected == true) text.take(60_000) else text.take(3_000)))
     }.start()
+
+    /** zona=l,t,r,b (fracciones del cuadro) fija la zona del tablero desde el PC; zona=no la borra (video completo). */
+    private fun videoZone(z: String) {
+        val v = z.split(',').mapNotNull { it.toFloatOrNull() }
+        if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) Tablero.remember(ctx, android.graphics.RectF(v[0], v[1], v[2], v[3]))
+        else if (z == "no") { Tablero.lastGood = null; ctx.getSharedPreferences("camara", 0).edit().remove("zona_tablero").apply() }
+    }
 
     /** Un cuadro del video: el tablero con margen (o el cuadro completo), a lo más 1600 px de ancho. */
     private fun videoFrame(jpg: ByteArray, zone: android.graphics.RectF?): ByteArray? {
