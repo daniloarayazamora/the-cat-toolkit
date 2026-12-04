@@ -3,7 +3,7 @@
     android:layout_width="match_parent" android:layout_height="wrap_content"
     android:orientation="vertical">
     <ImageView android:id="@+id/n_pila" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:maxHeight="80dp" android:adjustViewBounds="true" android:scaleType="fitCenter" />
+        android:maxHeight="110dp" android:adjustViewBounds="true" android:scaleType="fitCenter" />
     <TextView android:id="@+id/n_title" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:textAppearance="@android:style/TextAppearance.Material.Notification.Title" />

@@ -23,7 +23,7 @@ data class ChargeSummary(
                 val soc = ext.socAtInt(now)
                 val hhmm = java.text.SimpleDateFormat("HH:mm", Locale("es", "CL")).format(java.util.Date(ext.fullMs))
                 val min = ((ext.fullMs - now) / 60_000).toInt()
-                val eta = if (min > 0) "faltan ≈ " + (if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min") + " (lleno a las $hhmm)"
+                val eta = if (min > 0) "%d:%02d → 🔋 (a las $hhmm)".format(min / 60, min % 60)
                     else "debería estar lleno ($hhmm)"
                 val how = when (ext.source) {
                     ExternalCharge.Source.MEDIDA -> String.format(Locale("es", "CL"), "≈ %.1f kW medidos (%d lecturas)", ext.batteryKw, ext.points.size)
@@ -64,7 +64,8 @@ data class ChargeSummary(
             val eta = if (active && soc != null && kw > 0.3 && soc < goal) {
                 val hours = (goal - soc) / 100.0 * Charger.BATTERY_KWH / Charger.efficiency(c) / kw
                 val min = (hours * 60).toInt()
-                "faltan ≈ " + (if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min") + " para $goal %"
+                // 3-dic, pedido del usuario: "8:35 → 🔋" (o "→ 80 %" si la meta no es llenarla)
+                "%d:%02d → ".format(min / 60, min % 60) + (if (goal >= 100) "🔋" else "$goal %")
             } else if (active && soc != null && soc >= goal) "meta alcanzada" else null
             return ChargeSummary(active, soc, goal, title, detail, eta)
         }

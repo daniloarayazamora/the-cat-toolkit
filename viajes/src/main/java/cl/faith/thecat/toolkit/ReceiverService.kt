@@ -345,15 +345,6 @@ class ReceiverService : Service() {
             b.setStyle(Notification.DecoratedCustomViewStyle())
                 .setCustomContentView(views(R.layout.notif_solo_pila))
                 .setCustomBigContentView(views(R.layout.notif_solo_pila_grande))
-        } else if (pila != null && Build.VERSION.SDK_INT >= 36) {
-            // "Actualización en vivo" de Android 16: queda abierta en la pantalla de bloqueo (como Spotify) y con
-            // el % en un chip de la barra de estado. Exige estilo estándar (no vista propia): texto + pila.
-            // Sin barra de progreso (3-dic, pedido del usuario: ya está la pila); estilo de texto, que también sirve
-            val soc = sum.soc
-            b.setStyle(Notification.BigTextStyle().bigText(text))
-                .setLargeIcon(android.graphics.drawable.Icon.createWithBitmap(batteryBitmap(compact = true) ?: pila))
-                .setShortCriticalText(soc?.let { "$it %" } ?: "? %")
-                .addExtras(android.os.Bundle().apply { putBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING, true) })
         } else if (pila != null) {
             fun views(layout: Int) = android.widget.RemoteViews(packageName, layout).apply {
                 setImageViewBitmap(R.id.n_pila, pila)

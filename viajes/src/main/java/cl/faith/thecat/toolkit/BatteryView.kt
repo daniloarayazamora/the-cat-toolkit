@@ -69,6 +69,9 @@ class BatteryView(context: Context) : View(context) {
             val t = (android.os.SystemClock.uptimeMillis() % 1200) / 1200.0
             (40 + 215 * (0.5 + 0.5 * kotlin.math.cos(t * 2 * Math.PI))).toInt()
         } else 255
+        // Interior oscuro: en la notificación (fondo claro) el texto blanco se lee igual
+        fill.color = Color.rgb(30, 32, 36)
+        c.drawRoundRect(body, r, r, fill)
         if (v != null) {
             fill.color = when { v <= 20 -> Color.rgb(230, 80, 70); v <= 40 -> Color.rgb(240, 190, 60); else -> Color.rgb(80, 200, 110) }
             val inner = RectF(body.left + 6 * d, body.top + 6 * d, body.right - 6 * d, body.bottom - 6 * d)
