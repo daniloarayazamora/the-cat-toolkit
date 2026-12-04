@@ -19,7 +19,13 @@ class KeepAlive : Service() {
         nm.createNotificationChannel(NotificationChannel("ay", "The Cat Sidekick", NotificationManager.IMPORTANCE_LOW))
         val n = Notification.Builder(this, "ay").setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
             .setContentTitle("The Cat Sidekick activo").setOngoing(true).build()
-        startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        // Cámara y micrófono también: así siguen funcionando con la pantalla apagada (3-dic)
+        runCatching { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
+            .onFailure { startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE) }
+        // Con la pantalla apagada el procesador no se duerme (graba, escucha la alarma, anuncia por Bluetooth)
+        if (wake == null) wake = getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "sidekick:pantalla-apagada").apply { acquire() }
         if (watch == null) watch = Thread {
             while (true) {
                 runCatching { Thread.sleep(10_000) }
@@ -36,4 +42,5 @@ class KeepAlive : Service() {
     }
 
     private var watch: Thread? = null
+    private var wake: android.os.PowerManager.WakeLock? = null
 }

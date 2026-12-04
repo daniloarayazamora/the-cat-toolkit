@@ -66,6 +66,39 @@ class MainActivity : Activity() {
     private lateinit var pauseBtn: android.widget.Button
     private val prefs by lazy { getSharedPreferences("pantalla", MODE_PRIVATE) }
     private lateinit var updater: Updater
+    /** Pantalla apagada (3-dic): todo se ve en el Moto; se prende solo con "pantalla ver" o en las pruebas en pantalla. */
+    private val screenOffMode get() = prefs.getBoolean("pantalla_apagada", true)
+    @Volatile private var screenOnUntil = 0L
+    private var interactiveSince = 0L
+    /** Táctil: apagado salvo con la orden "tactil on" (los toques fantasma no hacen nada). */
+    private val touchOn get() = prefs.getBoolean("tactil", false)
+
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean = if (touchOn) super.dispatchTouchEvent(e) else true
+
+    private fun applyScreenMode() {
+        val off = screenOffMode && System.currentTimeMillis() > screenOnUntil
+        if (off) window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setTurnScreenOn(!off)
+    }
+
+    /** Prende la pantalla [min] minutos (para mirar la cámara a mano). */
+    private fun wakeScreen(min: Int) {
+        screenOnUntil = System.currentTimeMillis() + min * 60_000L
+        applyScreenMode()
+        @Suppress("DEPRECATION") getSystemService(android.os.PowerManager::class.java).newWakeLock(
+            android.os.PowerManager.SCREEN_BRIGHT_WAKE_LOCK or android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "sidekick:ver").acquire(3_000)
+    }
+
+    /** Cada segundo: con la pantalla apagada pedida y nada que mostrar, si alguien (o el cargador) la prendió, se apaga a los 15 s. */
+    private fun keepScreenOff() {
+        val now = System.currentTimeMillis()
+        if (!screenOffMode || now < screenOnUntil || shownUntil > 0) { interactiveSince = 0; return }
+        if (screenOnUntil > 0) { screenOnUntil = 0; applyScreenMode() }
+        val on = getSystemService(android.os.PowerManager::class.java).isInteractive
+        if (!on) { interactiveSince = 0; return }
+        if (interactiveSince == 0L) interactiveSince = now
+        else if (now - interactiveSince > 15_000) { interactiveSince = 0; if (!Kiosk.screenOff(this)) applyScreenMode() }
+    }
     /** Versión nueva bajada de Drive, esperando que el dueño elija (3-dic). Mientras se ve el aviso, no graba. */
     @Volatile private var pendingUpdate: Updater.Ready? = null
     /** Se pidió instalar desde el Moto estando en movimiento: se instala apenas el auto se detenga. */
@@ -358,6 +391,29 @@ class MainActivity : Activity() {
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
+            "pantalla" -> when (a.getOrNull(1)) {
+                "on" -> { prefs.edit().putBoolean("pantalla_apagada", false).apply(); runOnUiThread { wakeScreen(1) }; "Pantalla del Sidekick siempre encendida (como antes)." }
+                "off" -> { prefs.edit().putBoolean("pantalla_apagada", true).apply(); screenOnUntil = 0
+                    runOnUiThread { applyScreenMode(); Kiosk.screenOff(this) }; "Pantalla del Sidekick apagada (sigue grabando y escuchando)." }
+                "ver" -> { val m = (a.getOrNull(2)?.toIntOrNull() ?: 5).coerceIn(1, 30); runOnUiThread { wakeScreen(m); show() }; "Pantalla del Sidekick encendida $m min, con la cámara." }
+                else -> "Pantalla: " + (if (screenOffMode) "apagada" else "siempre encendida") + ", táctil " + (if (touchOn) "activo" else "desactivado") +
+                    ", kiosco " + (if (Kiosk.isOwner(this)) "sí" else "no") + "."
+            }
+            // Calibrar la alarma sin tocar la pantalla: avisa por voz, escucha 10 s y la respuesta llega al Moto
+            "calibrar" -> {
+                Thread {
+                    tts?.speak("Haz sonar la alarma del auto ahora, durante diez segundos.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "c")
+                    Thread.sleep(4_000)
+                    val r = guard.detector.calibrate()
+                    tts?.speak(r, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "c"); log(r)
+                    guard.tellMoto("Calibración de la alarma: $r")
+                }.start()
+                "Calibrando: haz sonar la alarma del auto ahora (10 s). El resultado llega como aviso."
+            }
+            "tactil" -> { val on = a.getOrNull(1) == "on"; prefs.edit().putBoolean("tactil", on).apply()
+                if (on) "Táctil del Sidekick activo (vuelve a desactivarse con \"tactil off\")." else "Táctil del Sidekick desactivado: los toques no hacen nada." }
+            "kiosco" -> if (a.getOrNull(1) == "off") { runOnUiThread { Kiosk.release(this) }; "Modo kiosco quitado: el G100 vuelve a lo normal (para volver: adb dpm set-device-owner)." }
+                else "Kiosco: " + if (Kiosk.isOwner(this)) "activo (dueño del dispositivo)." else "no (falta dpm set-device-owner por adb)."
             "viaje" -> when (a.getOrNull(1)) {
                 "inicio" -> if (paused) "En pausa: no grabo (usa Reanudar)." else { rec.manual(true); "Viaje empezado a mano: grabo y leo el tablero." }
                 "fin" -> { rec.manual(false); "Viaje terminado a mano." }
@@ -408,6 +464,7 @@ class MainActivity : Activity() {
             else if (++tick % 60 == 0) moveButton()
             if (tick % 60 == 0 && !paused && prefs.getLong("pausa_hasta", 0) > 0) resume()   // pasaron las 12 h
             checkBattery()
+            keepScreenOff()
             pendingUpdate?.let {
                 if (updatePanel == null && !rec.active) showUpdate(it)
                 if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
@@ -503,9 +560,9 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        applyScreenMode()
         // Se muestra sobre la pantalla de bloqueo y la enciende: es un teléfono dedicado a cámara
-        setShowWhenLocked(true); setTurnScreenOn(true)
+        setShowWhenLocked(true); applyScreenMode()
         getSystemService(android.app.KeyguardManager::class.java)?.requestDismissKeyguard(this, null)
         val tv = TextureView(this)
         logView = TextView(this).apply { visibility = android.view.View.GONE }   // registro: solo logcat
@@ -544,10 +601,12 @@ class MainActivity : Activity() {
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
         rec.onSpeed = { v -> guard.noteSpeed(v) }
         rec.onDepartureBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo, departure = true) }
-        jac.extra = { remote(it) }
+        // Por Bluetooth sin firma solo lo inofensivo; táctil, kiosco y actualizar llegan como "orden {…}" firmada
+        jac.extra = { c -> if (Regex("^(tactil|kiosco|actualizar)\\b").containsMatchIn(c.trim())) "Esa orden debe venir firmada desde el Moto." else remote(c) }
         Vision.onChange = { guard.publishStatus() }
         guard.extra = { remote(it) }   // estado también por Bluetooth (respaldo sin internet)
         instance = this
+        Kiosk.setup(this, ::log)
         updater = Updater(this, ::log)
         updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
             pendingUpdate = r
@@ -571,8 +630,9 @@ class MainActivity : Activity() {
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) { cam.open(); jac.start() }
-    override fun onResume() { super.onResume(); resumed = true; if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
-    override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); cam.close() }
+    override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
+    // Con la pantalla apagada la cámara sigue abierta (graba y lee el tablero igual)
+    override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); if (!screenOffMode) cam.close() }
     override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
@@ -678,7 +738,7 @@ class MainActivity : Activity() {
             "abajo" -> inp().key(0x51)
             "atras" -> inp().key(0x29)                 // Esc = atrás en Android
             "inicio" -> inp().key(0x28, 0x08)           // Meta+Enter = inicio en Android
-            else -> log("comando desconocido: ${a[0]}")
+            else -> log(remote(line) ?: "comando desconocido: ${a[0]}")
         }
         log("ok: $line")
     }

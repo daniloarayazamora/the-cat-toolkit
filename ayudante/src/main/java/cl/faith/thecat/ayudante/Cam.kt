@@ -111,7 +111,8 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
             view.surfaceTextureListener = object : TextureView.SurfaceTextureListener {
                 override fun onSurfaceTextureAvailable(s: SurfaceTexture, w: Int, hh: Int) = open()
                 override fun onSurfaceTextureSizeChanged(s: SurfaceTexture, w: Int, hh: Int) = fitPreview()
-                override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = true
+                // No se suelta: con la pantalla apagada la cámara sigue mandando imágenes ahí (3-dic)
+                override fun onSurfaceTextureDestroyed(s: SurfaceTexture) = false
                 override fun onSurfaceTextureUpdated(s: SurfaceTexture) {}
             }
             return

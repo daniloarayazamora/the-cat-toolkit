@@ -193,7 +193,12 @@ class VigilanciaActivity : Activity() {
         btn("📤 Traer fotos del modo prueba y subirlas a Drive") { camFetch("prueba") }
         btn("⏸ Pausa (en la casa: no graba ni habla, 12 h)") { camCommand("pausa", "campausa") }
         btn("▶ Reanudar") { camCommand("reanudar", "camreanudar") }
-        btn("⬇ Buscar versión nueva del Sidekick en Drive") { camCommand("actualizar", "camactualizar") }
+        btn("⬇ Buscar versión nueva del Sidekick en Drive") { send("camactualizar", done = "Pedido: el resultado llega como aviso") }
+        // Pantalla apagada y táctil desactivado (3-dic): lo que haga falta, desde aquí
+        btn("💡 Ver la pantalla del Sidekick 5 min (cámara)") { send("campantalla", JSONObject().put("arg", "ver 5"), "Pantalla del Sidekick encendida 5 min") }
+        btn("🎚 Calibrar la alarma (hazla sonar 10 s)") { send("camcalibrar", done = "Calibrando: haz sonar la alarma; el resultado llega como aviso") }
+        btn("👆 Activar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "on"), "Táctil activo") }
+        btn("🚫 Desactivar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "off"), "Táctil desactivado") }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
 
         list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "\nVigilancia del auto" })
