@@ -84,6 +84,14 @@ function doGet(e) {
     const out = v.hasNext() ? { texto: v.next().getBlob().getDataAsString() } : { pendiente: true };
     return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
   }
+  if (accion === 'sidekickArchivo') {
+    // Lo que subió el Sidekick (videos del tablero, fotos, informes): solo de sus carpetas, para revisarlo desde el PC
+    const f = DriveApp.getFileById(e.parameter.id), p = f.getParents();
+    const carpetas = ['Auto vigilancia', 'Sidekick consola', 'Sidekick informes'];
+    if (!p.hasNext() || !carpetas.includes(p.next().getName())) return ContentService.createTextOutput('{"error":"no es del Sidekick"}');
+    return ContentService.createTextOutput(JSON.stringify({ nombre: f.getName(), base64: Utilities.base64Encode(f.getBlob().getBytes()) }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
   if (accion === 'cartolas') {
     // Lista de cartolas guardadas (el computador baja las que le faltan y las abre con su clave)
     const out = [], it = carpeta('Cartolas', 'Banco').getFiles();
