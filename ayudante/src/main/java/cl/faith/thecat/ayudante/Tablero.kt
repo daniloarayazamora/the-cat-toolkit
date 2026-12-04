@@ -24,13 +24,17 @@ object Tablero {
     @Volatile var lastGood: RectF? = null
 
     /** La zona buena queda guardada (4-dic): tras actualizarse o reiniciar, el video del tablero no se va a la multimedia. */
+    @Volatile var lastGoodAt = 0L
+    /** Tamaño razonable para el tablero (4-dic: la lectura por texto a veces devuelve una sola palabra, ~1 % del cuadro). */
+    fun plausible(r: RectF?) = r != null && r.width() >= 0.06f && r.height() >= 0.025f
     fun remember(c: android.content.Context, r: RectF) {
-        lastGood = RectF(r)
+        if (!plausible(r)) return
+        lastGood = RectF(r); lastGoodAt = System.currentTimeMillis()
         c.getSharedPreferences("camara", 0).edit().putString("zona_tablero", "${r.left},${r.top},${r.right},${r.bottom}").apply()
     }
     fun saved(c: android.content.Context): RectF? = lastGood ?: c.getSharedPreferences("camara", 0).getString("zona_tablero", null)
         ?.split(',')?.mapNotNull { it.toFloatOrNull() }?.takeIf { it.size == 4 }?.let { RectF(it[0], it[1], it[2], it[3]) }
-        ?.also { lastGood = it }
+        ?.takeIf { plausible(it) }?.also { lastGood = it }
     /** El teléfono va de cabeza (la última lectura necesitó girar la imagen): la izquierda del auto queda a la derecha. */
     @Volatile var upsideDown = false
 

@@ -518,7 +518,9 @@ class Guard(
         while (System.currentTimeMillis() - prep < 90_000L && found == null) {
             val jpg = backPhoto() ?: break
             mean = brightness(jpg)
-            found = runCatching { Tablero.byText(jpg)?.r }.getOrNull()
+            // Lo que vio el grabador con el auto encendido (los últimos 5 min) vale más que una lectura suelta
+            if (System.currentTimeMillis() - Tablero.lastGoodAt < 5 * 60_000L) { found = Tablero.lastGood; break }
+            found = runCatching { Tablero.byText(jpg)?.r }.getOrNull()?.takeIf { Tablero.plausible(it) }
         }
         log("video: tablero ${found ?: "no encontrado"}, brillo $mean")
         if (found == null) {
