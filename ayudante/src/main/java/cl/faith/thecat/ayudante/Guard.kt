@@ -510,7 +510,21 @@ class Guard(
      */
     private fun video(sec: Int) {
         val stamp = fmt.format(Date())
-        notifyMoto("info", JSONObject().put("texto", "Grabando video del tablero por $sec s…"))
+        // Primero que la cámara se ajuste (luz y foco) y recién ahí avisar "listo" para encender el auto (pedido 4-dic).
+        // Si sigue viendo negro, está tapada o fuera del soporte: no graba.
+        notifyMoto("info", JSONObject().put("texto", "Preparando la cámara para el video… espera el aviso de listo"))
+        val prep = System.currentTimeMillis(); var prev = -1; var mean = -1
+        while (System.currentTimeMillis() - prep < 10_000L) {
+            val m = backPhoto()?.let { brightness(it) } ?: break
+            if (prev >= 0 && kotlin.math.abs(m - prev) < 4 && System.currentTimeMillis() - prep > 3_000L) { mean = m; break }
+            prev = m; mean = m
+        }
+        log("video: cámara ajustada, brillo $mean")
+        if (mean < 10) {
+            notifyMoto("info", JSONObject().put("texto", "No grabé el video: la cámara ve todo negro (brillo $mean). ¿Está tapada o fuera del soporte?"))
+            return
+        }
+        notifyMoto("info", JSONObject().put("texto", "✅ Listo para video: enciende el auto ahora (grabo $sec s)"))
         val bos = java.io.ByteArrayOutputStream()
         val zip = java.util.zip.ZipOutputStream(bos)
         val t0 = System.currentTimeMillis(); var n = 0
@@ -556,6 +570,14 @@ class Guard(
         val url = upload("consola_$id.txt", "text/plain", text.toByteArray(), "Sidekick consola")
         if (url == null) notifyMoto("consola", JSONObject().put("id", id).put("texto", if (live?.connected == true) text.take(60_000) else text.take(3_000)))
     }.start()
+
+    /** Brillo promedio (0..255) de una foto, en miniatura. */
+    private fun brightness(jpg: ByteArray): Int {
+        val bmp = android.graphics.BitmapFactory.decodeByteArray(jpg, 0, jpg.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = 32 }) ?: return -1
+        var sum = 0L; val px = IntArray(bmp.width * bmp.height); bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        for (c in px) sum += ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10
+        bmp.recycle(); return (sum / px.size.coerceAtLeast(1)).toInt()
+    }
 
     /** zona=l,t,r,b (fracciones del cuadro) fija la zona del tablero desde el PC; zona=no la borra (video completo). */
     private fun videoZone(z: String) {

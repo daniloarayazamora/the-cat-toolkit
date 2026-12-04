@@ -262,6 +262,8 @@ object Vigilancia {
     private fun info(c: Context, j: JSONObject) {
         channels(c)
         val (text, links) = split(j)
+        // Sin texto no hay nada que decir (4-dic: órdenes internas llegaban como "Auto" vacío)
+        if (text.isBlank() && links.isEmpty()) return
         val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; else -> "Auto" })
