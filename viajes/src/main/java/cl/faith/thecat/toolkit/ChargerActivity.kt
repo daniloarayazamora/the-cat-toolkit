@@ -53,10 +53,12 @@ class ChargerActivity : Activity() {
             blink = soc != null && Charger.fullUnverified(this@ChargerActivity)
             exact = soc != null && Charger.socExact(this@ChargerActivity)
             base = if (soc != null) Charger.chargeBase(this@ChargerActivity) else null
+            kwhPerPct = Charger.BATTERY_KWH / 100
+            fullAt = ChargeSummary.from(this@ChargerActivity).fullAtText()
             isClickable = true
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
-        ChargeSummary.from(this).eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
+        ChargeSummary.from(this).takeIf { it.fullAtMs == null }?.eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
         list.addView(TextView(this).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); text = "Cargador"; setPadding(0, 16, 0, 0) })
         list.addView(TextView(this).apply {
             textSize = 15f

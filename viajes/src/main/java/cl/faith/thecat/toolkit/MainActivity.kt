@@ -83,11 +83,13 @@ class MainActivity : Activity() {
             blink = soc != null && Charger.fullUnverified(this@MainActivity)
             exact = soc != null && Charger.socExact(this@MainActivity)
             base = if (soc != null) Charger.chargeBase(this@MainActivity) else null
+            kwhPerPct = Charger.BATTERY_KWH / 100
+            fullAt = ChargeSummary.from(this@MainActivity).fullAtText()
             setPadding(0, 16, 0, 0)
             // Tocar la pila abre la pantalla completa del cargador (si hay)
             if (hasCharger) { isClickable = true; setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
-        ChargeSummary.from(this).eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
+        ChargeSummary.from(this).takeIf { it.fullAtMs == null }?.eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
         Charger.external(this)?.let { e -> list.addView(Button(this).apply {
             isAllCaps = false; textSize = 18f
             text = "⏹ Terminé de cargar aquí"

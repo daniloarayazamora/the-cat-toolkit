@@ -11,7 +11,11 @@ data class ChargeSummary(
     val title: String,
     val detail: String,
     val eta: String?,
+    val fullAtMs: Long? = null, // cuándo estará llena (o en la meta), para la pilita de la pila
 ) {
+    /** "07:10" */
+    fun fullAtText() = fullAtMs?.let { java.text.SimpleDateFormat("HH:mm", Locale("es", "CL")).format(java.util.Date(it)) }
+
     companion object {
         fun from(c: Context): ChargeSummary {
             val st = Charger.last
@@ -31,7 +35,7 @@ data class ChargeSummary(
                     ExternalCharge.Source.AUTO -> String.format(Locale("es", "CL"), "≈ %.1f kW según el auto", ext.batteryKw)
                     ExternalCharge.Source.NINGUNA -> "lee el tablero otra vez para medir"
                 }
-                return ChargeSummary(true, soc, 100, "Auto ≈ $soc % · cargando fuera", how, eta)
+                return ChargeSummary(true, soc, 100, "Auto ≈ $soc % · cargando fuera", how, eta, ext.fullMs.takeIf { it > now })
             }
             val fresh = st != null && st.fresh()
             val active = fresh && (st!!.charging || st.state == "charger_pause")
@@ -61,13 +65,15 @@ data class ChargeSummary(
                 // Sin los kW (3-dic, pedido del usuario): solo los amperes
                 if (fresh) st?.let { add("${it.amps} A") } else if (st != null && soc != null) add("no está cargando (sin conexión con el cargador)")
             }.joinToString(" · ")
+            var fullAt: Long? = null
             val eta = if (active && soc != null && kw > 0.3 && soc < goal) {
                 val hours = (goal - soc) / 100.0 * Charger.BATTERY_KWH / Charger.efficiency(c) / kw
                 val min = (hours * 60).toInt()
+                fullAt = now + min * 60_000L
                 // 3-dic, pedido del usuario: "8:35 → 🔋" (o "→ 80 %" si la meta no es llenarla)
                 "%d:%02d → ".format(min / 60, min % 60) + (if (goal >= 100) "🔋" else "$goal %")
             } else if (active && soc != null && soc >= goal) "meta alcanzada" else null
-            return ChargeSummary(active, soc, goal, title, detail, eta)
+            return ChargeSummary(active, soc, goal, title, detail, eta, fullAt)
         }
     }
 }

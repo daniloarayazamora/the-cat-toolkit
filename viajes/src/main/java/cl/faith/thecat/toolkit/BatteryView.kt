@@ -29,6 +29,11 @@ class BatteryView(context: Context) : View(context) {
      * el cargador en tono vivo, con una raya entre los dos y abajo "B %" a la izquierda y "+N %" a la derecha. null = un solo tono.
      */
     var base: Double? = null; set(v) { field = v; invalidate() }
+    /** kWh de batería por cada 1 % (31,4 / 100): bajo cada % van sus kWh equivalentes. null = sin kWh. */
+    var kwhPerPct: Double? = null; set(v) { field = v; invalidate() }
+    /** Hora a la que estará llena (o en la meta), "07:10": va arriba a la derecha dentro de una pilita. */
+    var fullAt: String? = null; set(v) { field = v; invalidate() }
+    private fun kwh(pct: Double) = kwhPerPct?.let { String.format(java.util.Locale("es", "CL"), "%.1f kWh", pct * it) }
     private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
     private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
     /**
@@ -110,19 +115,41 @@ class BatteryView(context: Context) : View(context) {
         val label = (if (charging) "⚡ " else "") + (v?.let { (if (exact) "" else "≈ ") + "%.0f %%".format(it) } ?: "? %")
         text.alpha = maxOf(alpha, 90)
         val b0 = v?.let { baseOf(it) }
-        val y = body.centerY() + text.textSize * 0.35f - (if (b0 != null) body.height() * 0.08f else 0f)
+        val withKwh = v != null && kwhPerPct != null
+        val H = body.height()
+        val y = body.centerY() + text.textSize * 0.35f - (if (b0 != null || withKwh) H * 0.12f else 0f)
         c.drawText(label, body.centerX(), y, text)
-        if (b0 != null && v != null) {
-            // Abajo: lo que tenía a la izquierda, lo que agregó el cargador a la derecha
-            val t0 = text.textSize; text.textSize = body.height() * 0.2f
-            val yb = body.bottom - 10 * d
-            text.textAlign = Paint.Align.LEFT
-            c.drawText("%.0f %%".format(b0), body.left + 14 * d, yb, text)
-            text.textAlign = Paint.Align.RIGHT
-            c.drawText("+%.0f %%".format(v - b0), body.right - 14 * d, yb, text)
-            text.textAlign = Paint.Align.CENTER
-            text.textSize = t0
+        val t0 = text.textSize
+        val yk = body.bottom - 8 * d                       // fila de los kWh
+        val yp = if (withKwh) yk - H * 0.17f else yk        // fila de los % de abajo
+        if (v != null) kwh(v)?.let { k ->
+            text.textSize = H * 0.15f
+            c.drawText(k, body.centerX(), yk, text)
         }
+        if (b0 != null && v != null) {
+            // Abajo: lo que tenía a la izquierda, lo que agregó el cargador a la derecha; bajo cada uno sus kWh
+            val xl = body.left + 14 * d; val xr = body.right - 14 * d
+            text.textAlign = Paint.Align.LEFT
+            text.textSize = H * 0.18f; c.drawText("%.0f %%".format(b0), xl, yp, text)
+            kwh(b0)?.let { text.textSize = H * 0.15f; c.drawText(it, xl, yk, text) }
+            text.textAlign = Paint.Align.RIGHT
+            text.textSize = H * 0.18f; c.drawText("+%.0f %%".format(v - b0), xr, yp, text)
+            kwh(v - b0)?.let { text.textSize = H * 0.15f; c.drawText("+$it", xr, yk, text) }
+            text.textAlign = Paint.Align.CENTER
+        }
+        fullAt?.let { hhmm ->
+            // Pilita arriba a la derecha con la hora a la que estará llena
+            val ph = H * 0.26f; val pw = ph * 2.6f
+            val top = body.top + 9 * d; val right = body.right - 16 * d
+            val pb = RectF(right - pw, top, right, top + ph)
+            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.5f * d; color = Color.WHITE }
+            c.drawRoundRect(pb, ph * 0.25f, ph * 0.25f, small)
+            small.style = Paint.Style.FILL
+            c.drawRect(pb.right, top + ph * 0.3f, pb.right + ph * 0.14f, top + ph * 0.7f, small)
+            text.textSize = ph * 0.68f
+            c.drawText(hhmm, pb.centerX(), pb.centerY() + text.textSize * 0.36f, text)
+        }
+        text.textSize = t0
         text.alpha = 255
         link?.let { lk ->
             val t = text.textSize

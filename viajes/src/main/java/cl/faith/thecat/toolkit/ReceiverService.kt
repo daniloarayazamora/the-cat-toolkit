@@ -328,6 +328,8 @@ class ReceiverService : Service() {
         if (Edition.amigos) return amigosNotification()
         val sum = ChargeSummary.from(this)
         val text = listOfNotNull(sum.detail.ifEmpty { null }, sum.eta, noDataReason()).joinToString(" · ")
+        // Con la pila a la vista: solo la pila (3-dic, pedido del usuario); texto solo si hay un problema
+        val pilaText = noDataReason() ?: ""
         val b = Notification.Builder(this, CH_SERVICE)
             .setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(sum.title)
@@ -352,7 +354,8 @@ class ReceiverService : Service() {
                 val rest = sum.title.replace(Regex("^Auto (≈ )?\\d+ %( → \\d+ %)?( · )?"), "")
                 setTextViewText(R.id.n_title, rest)
                 setViewVisibility(R.id.n_title, if (rest.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
-                setTextViewText(R.id.n_text, text)
+                setTextViewText(R.id.n_text, pilaText)
+                setViewVisibility(R.id.n_text, if (pilaText.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
             }
             b.setStyle(Notification.DecoratedCustomViewStyle())
                 .setCustomContentView(views(R.layout.notif_carga))
@@ -378,6 +381,7 @@ class ReceiverService : Service() {
             exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(this@ReceiverService)
             this.compact = compact
             base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(this@ReceiverService) else null
+            if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; fullAt = ChargeSummary.from(this@ReceiverService).fullAtText() }
             link = if (!hasCharger) null else when {
                 st != null && st.fresh(now) && !st.cloud -> BatteryView.Link.WIFI
                 st != null && st.fresh(now) -> BatteryView.Link.CLOUD
