@@ -491,6 +491,7 @@ object CloudSync {
             .put("exacto", soc != null && Charger.socExact(c))
             .put("llegada", Charger.chargeBase(c)?.toInt() ?: Charger.arrivalSoc(c) ?: JSONObject.NULL)
             .put("lleno_a", Charger.doneAtMs(c) ?: JSONObject.NULL)
+            .put("pausa_hasta", ChargePause.until(c) ?: JSONObject.NULL)
             .put("sidekick", sidekickReading(c))
     }
 

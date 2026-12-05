@@ -38,6 +38,18 @@ object ChargePause {
         runCatching { c.getSystemService(AlarmManager::class.java).cancel(pending(c)) }
     }
 
+    /**
+     * Pausa puesta (o quitada, [at] = 0) desde Mini Cat, que ya apagó el cargador: aquí solo se guarda, para mostrar la
+     * hora de llenado y reanudar también desde el Moto (si el teléfono de Mini Cat se va de la casa).
+     */
+    fun adopt(c: Context, at: Long) {
+        if (at <= 0L) { cancel(c); Events.add("Mini Cat quitó la pausa de carga"); return }
+        prefs(c).edit().putLong("pausa_hasta", at).apply()
+        schedule(c, at)
+        Charger.onMiniCatStop()
+        Events.add("Mini Cat pausó la carga hasta " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(at)))
+    }
+
     /** Desde la lectura del cargador (cada 30 s) y desde la alarma: si ya es hora, reanuda. */
     fun check(c: Context) {
         val at = until(c) ?: return

@@ -139,6 +139,7 @@ class MainActivity : Activity() {
             isEnabled = st != null && s == null
             onTouching = { t -> touching = t; if (!t && pending) { pending = false; post { render() } } }
             onToggle = { on ->
+                Mini.cancelPause(this@MainActivity)
                 sent = on to System.currentTimeMillis()
                 Mini.command(this@MainActivity, on) { err ->
                     runOnUiThread {
@@ -151,6 +152,9 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(resources.displayMetrics.widthPixels / 3, (56 * d).toInt()).apply {
             gravity = Gravity.CENTER_HORIZONTAL; topMargin = (8 * d).toInt(); bottomMargin = (16 * d).toInt()
         })
+
+        ampsRow(st)
+        pauseControls()
 
         // Viajes en el auto: para estimar con cuánto llega aunque nadie lea el tablero
         val tripsOn = Trips.enabled(this) && Trips.hasPermissions(this)
@@ -189,12 +193,85 @@ class MainActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 13f; alpha = 0.7f; setPadding(0, (12 * d).toInt(), 0, 0)
             text = buildString {
-                append("La corriente queda fija (se elige en el teléfono principal).")
                 Mini.shared?.let { sh ->
                     val min = (now - sh.atMs) / 60_000
-                    append("\n% del teléfono principal: hace ${if (min < 1) "menos de 1" else min} min")
+                    append("% del teléfono principal: hace ${if (min < 1) "menos de 1" else min} min")
                 }
             }
+        })
+    }
+
+    private fun toast(err: String?, ok: String) = runOnUiThread {
+        Toast.makeText(this, err?.let { "No se pudo: $it" } ?: ok, Toast.LENGTH_SHORT).show(); render()
+    }
+
+    /** Corriente en botones, la activa resaltada (4-dic, como en el Toolkit); sobre 10 A pide confirmar. */
+    private fun ampsRow(st: Status?) {
+        val cur = st?.amps
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply { textSize = 15f; text = "Corriente: " })
+            for (a in Mini.AMP_STEPS) addView(Button(context).apply {
+                isAllCaps = false; text = "$a A"
+                alpha = if (a == cur) 1f else 0.5f
+                if (a == cur) setTypeface(typeface, Typeface.BOLD)
+                isEnabled = st != null
+                setOnClickListener {
+                    when {
+                        a == cur -> {}
+                        a <= Mini.SAFE_AMPS -> Mini.setAmps(context, a) { toast(it, "Corriente: $a A") }
+                        else -> AlertDialog.Builder(this@MainActivity)
+                            .setTitle("¿Subir a $a A?")
+                            .setMessage("En la casa el automático corta cargando sobre 10 A y el enchufe se calienta. " +
+                                "Usa $a A solo en un circuito preparado para eso.")
+                            .setPositiveButton("Subir a $a A") { _, _ -> Mini.setAmps(context, a) { toast(it, "Corriente: $a A") } }
+                            .setNegativeButton("Cancelar", null).show()
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+    }
+
+    /** Pausas: detener ya y reanudar sola en 15 min … 3 h o los minutos que escribas (4-dic, como en el Toolkit). */
+    private fun pauseControls() {
+        val until = Mini.pauseUntil(this)
+        if (until != null) {
+            list.addView(TextView(this).apply {
+                textSize = 16f; setTypeface(typeface, Typeface.BOLD); gravity = Gravity.CENTER; setPadding(0, 12, 0, 4)
+                text = "⏸ En pausa hasta las " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(until)) + " (se reanuda sola)"
+            })
+            list.addView(Button(this).apply {
+                isAllCaps = false; text = "▶ Reanudar ahora"
+                setOnClickListener { Mini.cancelPause(context); Mini.command(context, true) { toast(it, "Carga reanudada") } }
+            })
+        }
+        fun label(m: Int) = if (m < 60) "$m min" else if (m % 60 == 0) "${m / 60} h" else "${m / 60} h ${m % 60} min"
+        fun pause(m: Int) {
+            if (m !in 1..24 * 60) { Toast.makeText(this, "Entre 1 y 1440 minutos", Toast.LENGTH_SHORT).show(); return }
+            Mini.pause(this, m) { toast(it, "Pausa de ${label(m)}") }
+        }
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply { textSize = 15f; text = if (until != null) "Otra: " else "Pausa: " })
+            for (m in listOf(15, 30, 60, 120, 180)) addView(Button(context).apply {
+                isAllCaps = false; text = label(m); setOnClickListener { pause(m) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        list.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val field = EditText(context).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "minutos"; textSize = 15f
+                setOnFocusChangeListener { _, f -> touching = f; if (!f && pending) { pending = false; post { render() } } }
+            }
+            addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(context).apply {
+                isAllCaps = false; text = "⏸ Pausar"
+                setOnClickListener {
+                    val m = field.text.toString().toIntOrNull()
+                    touching = false
+                    if (m == null) Toast.makeText(context, "Escribe los minutos", Toast.LENGTH_SHORT).show() else pause(m)
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         })
     }
 

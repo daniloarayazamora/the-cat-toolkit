@@ -76,12 +76,14 @@ class ChargerActivity : Activity() {
             val field = android.widget.EditText(context).apply {
                 inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "minutos"; textSize = 15f
                 imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+                setOnFocusChangeListener { _, f -> typing = f }
             }
             addView(field, LinearLayout.LayoutParams(0, -2, 1f))
             addView(Button(context).apply {
                 isAllCaps = false; text = "⏸ Pausar"
                 setOnClickListener {
                     val m = field.text.toString().toIntOrNull()
+                    typing = false
                     if (m == null) Toast.makeText(context, "Escribe los minutos", Toast.LENGTH_SHORT).show() else pause(m)
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -90,7 +92,11 @@ class ChargerActivity : Activity() {
 
     private fun label(min: Int) = if (min < 60) "$min min" else if (min % 60 == 0) "${min / 60} h" else "${min / 60} h ${min % 60} min"
 
+    /** Escribiendo los minutos de una pausa: la lectura de cada 30 s no rehace la pantalla (se perdería lo escrito). */
+    private var typing = false
+
     private fun render() {
+        if (typing) return
         list.removeAllViews()
         if (!Charger.configured(this)) { list.addView(TextView(this).apply { textSize = 16f; text = "Cargador no configurado" }); return }
         val st = Charger.last
@@ -146,29 +152,31 @@ class ChargerActivity : Activity() {
                 LinearLayout.LayoutParams(0, -2, 1f))
         })
         pauseControls()
+        // Corriente en botones (4-dic, pedido del usuario): la activa resaltada. El equipo acepta 6, 8, 10, 13 y 16 A
+        // (probado: los valores intermedios los baja al escalón anterior)
         val safe = Charger.safeAmps(this)
+        val curAmps = st?.takeIf { it.fresh() }?.amps
         list.addView(LinearLayout(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL
-            addView(TextView(context).apply { textSize = 15f; text = "Corriente: ${st?.amps ?: "—"} A  " })
-            // El equipo acepta 6, 8, 10, 13 y 16 A (probado: los valores intermedios los baja al escalón anterior)
-            val steps = Charger.AMP_STEPS
-            addView(Button(context).apply { text = "−"; setOnClickListener {
-                val a = steps.lastOrNull { it < (st?.amps ?: 10) }
-                if (a != null) cmd(4, "$a", "Corriente: $a A")
-                else Toast.makeText(context, "Mínimo ${steps.first()} A", Toast.LENGTH_SHORT).show() } })
-            addView(Button(context).apply { text = "+"; setOnClickListener {
-                val a = steps.firstOrNull { it > (st?.amps ?: 10) }
-                when {
-                    a == null -> Toast.makeText(context, "Máximo ${steps.last()} A (límite del cargador)", Toast.LENGTH_SHORT).show()
-                    a <= safe -> cmd(4, "$a", "Corriente: $a A")
-                    else -> AlertDialog.Builder(this@ChargerActivity)
-                        .setTitle("¿Subir a $a A?")
-                        .setMessage("En esta casa el automático corta cargando a 10 A y el enchufe se calienta. " +
-                            "Usa $a A solo en un circuito preparado para eso.")
-                        .setPositiveButton("Subir a $a A") { _, _ -> cmd(4, "$a", "Corriente: $a A") }
-                        .setNegativeButton("Cancelar", null)
-                        .show()
-                } } })
+            addView(TextView(context).apply { textSize = 15f; text = "Corriente: " })
+            for (a in Charger.AMP_STEPS) addView(Button(context).apply {
+                isAllCaps = false; text = "$a A"
+                alpha = if (a == curAmps) 1f else 0.5f
+                if (a == curAmps) setTypeface(typeface, Typeface.BOLD)
+                setOnClickListener {
+                    when {
+                        a == curAmps -> {}
+                        a <= safe -> cmd(4, "$a", "Corriente: $a A")
+                        else -> AlertDialog.Builder(this@ChargerActivity)
+                            .setTitle("¿Subir a $a A?")
+                            .setMessage("En esta casa el automático corta cargando a 10 A y el enchufe se calienta. " +
+                                "Usa $a A solo en un circuito preparado para eso.")
+                            .setPositiveButton("Subir a $a A") { _, _ -> cmd(4, "$a", "Corriente: $a A") }
+                            .setNegativeButton("Cancelar", null)
+                            .show()
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
         })
         val targets = listOf(0, 60, 70, 80, 90)
         val cur = Charger.target(this)

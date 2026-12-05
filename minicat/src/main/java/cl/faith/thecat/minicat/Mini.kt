@@ -39,14 +39,16 @@ data class Status(val state: String, val switchOn: Boolean, val amps: Int, val p
 
 /** Lo que publica The Cat Toolkit (Moto del papá) en Drive: % estimado, si carga, eficiencia… */
 data class Shared(val soc: Double?, val charging: Boolean, val efficiency: Double, val fullUnverified: Boolean, val atMs: Long,
-                  val exact: Boolean = false, val arrival: Int? = null, val doneMs: Long? = null) {
+                  val exact: Boolean = false, val arrival: Int? = null, val doneMs: Long? = null,
+                  /** Pausa de carga programada (en el Moto o desde aquí): hasta cuándo. */
+                  val pauseUntil: Long? = null) {
     companion object {
         fun parse(json: String): Shared {
             val j = JSONObject(json)
             return Shared(if (j.isNull("soc")) null else j.optDouble("soc"), j.optBoolean("cargando"),
                 j.optDouble("eficiencia", 0.9), j.optBoolean("lleno_sin_validar"), j.optLong("hora"), j.optBoolean("exacto"),
                 if (j.isNull("llegada") || !j.has("llegada")) null else j.optInt("llegada"),
-                j.optLong("lleno_a", 0L).takeIf { it > 0 })
+                j.optLong("lleno_a", 0L).takeIf { it > 0 }, j.optLong("pausa_hasta", 0L).takeIf { it > 0 })
         }
     }
 }
@@ -168,6 +170,7 @@ object Mini {
                 "no se pudo descifrar el % (¿app de otra versión?)" else "no se pudo leer el % del teléfono principal"
         }
         runCatching { poll(c) }.onFailure { Log.w(TAG, "cargador", it) }
+        runCatching { checkPause(c) }.onFailure { Log.w(TAG, "pausa", it) }
         runCatching { Update.check(c) }.onFailure { Log.w(TAG, "versión", it) }
         saveEstimator(c)
         listener?.invoke(); serviceListener?.invoke()
@@ -263,6 +266,61 @@ object Mini {
         runCatching { poll(app) }
         done(err)
         listener?.invoke(); serviceListener?.invoke()
+    }
+
+    // ------------------------------------------------------------ corriente y pausas (4-dic, como en el Toolkit)
+
+    /** Escalones que acepta el cargador; sobre [SAFE_AMPS] se pide confirmar (el automático de la casa corta). */
+    val AMP_STEPS = listOf(6, 8, 10, 13, 16)
+    const val SAFE_AMPS = 10
+
+    /** Corriente del cargador (DP 4). */
+    fun setAmps(c: Context, amps: Int, done: (String?) -> Unit) = exec.execute {
+        val app = c.applicationContext
+        val err = runCatching { TuyaLocal(ip(app), chargerKey(app)).use { it.connect().set(4, "$amps") }; null }.getOrElse { it.message ?: "error" }
+        runCatching { poll(app) }
+        done(err)
+        listener?.invoke(); serviceListener?.invoke()
+    }
+
+    /** Hasta cuándo está en pausa la carga: la de este teléfono o la que publica el Moto. */
+    fun pauseUntil(c: Context): Long? {
+        val now = System.currentTimeMillis()
+        return prefs(c).getLong("pausa_hasta", 0L).takeIf { it > now } ?: shared?.pauseUntil?.takeIf { it > now }
+    }
+
+    /** Detiene ahora y reanuda sola en [minutes]; se avisa al Moto ("minicat-pausa <hasta> <hora> <firma>"). */
+    fun pause(c: Context, minutes: Int, done: (String?) -> Unit) {
+        val app = c.applicationContext
+        command(app, false) { err ->
+            if (err == null) {
+                val until = System.currentTimeMillis() + minutes * 60_000L
+                prefs(app).edit().putLong("pausa_hasta", until).apply()
+                announcePause(app, until)
+            }
+            done(err)
+        }
+    }
+
+    /** Sin pausa (al encender o apagar a mano, o con "Reanudar ahora"). */
+    fun cancelPause(c: Context) {
+        val app = c.applicationContext
+        val mine = prefs(app).getLong("pausa_hasta", 0L) > 0
+        prefs(app).edit().remove("pausa_hasta").apply()
+        if (mine || pauseUntil(app) != null) announcePause(app, 0L)
+    }
+
+    private fun announcePause(c: Context, until: Long) {
+        val body = "minicat-pausa $until ${System.currentTimeMillis()}"
+        broadcast(c, body + " " + ShareCrypto.sign(body))
+    }
+
+    /** Se acabó la pausa puesta aquí: encender (el Moto también lo hace, por si este teléfono no está). */
+    private fun checkPause(c: Context) {
+        val until = prefs(c).getLong("pausa_hasta", 0L)
+        if (until <= 0 || System.currentTimeMillis() < until || !onWifi(c)) return
+        val err = runCatching { TuyaLocal(ip(c), chargerKey(c)).use { it.connect().set(18, "true") }; null }.getOrElse { it.message ?: "error" }
+        if (err == null) { prefs(c).edit().remove("pausa_hasta").apply(); runCatching { poll(c) } }
     }
 
     /**
@@ -375,22 +433,30 @@ object Mini {
         putLong("base_ms", estimator.baseMs).putFloat("kwh", estimator.kwh.toFloat()).putFloat("eff", estimator.efficiency.toFloat())
     }.apply()
 
-    /** Minutos para llegar a la meta (o 100 %) con la potencia actual; null si no carga. */
+    /** Minutos para llegar a la meta (o 100 %) con la potencia actual; null si no carga. En pausa: a la corriente fijada. */
     private fun etaMin(c: Context): Int? {
-        val st = last?.takeIf { it.fresh() && it.charging } ?: return null
         val s = soc() ?: return null
         val goal = goal(c)
-        if (s >= goal || st.powerKw <= 0.3) return null
-        return ((goal - s) / 100 * SocEstimator.BATTERY_KWH / estimator.efficiency / st.powerKw * 60).toInt()
+        if (s >= goal) return null
+        val kw = if (pauseUntil(c) != null) (last?.amps?.takeIf { it > 0 } ?: SAFE_AMPS) * SocEstimator.VOLTS / 1000
+            else last?.takeIf { it.fresh() && it.charging }?.powerKw ?: return null
+        if (kw <= 0.3) return null
+        return ((goal - s) / 100 * SocEstimator.BATTERY_KWH / estimator.efficiency / kw * 60).toInt()
     }
+
+    /** Cuándo estará llena (o en la meta): en pausa, desde que se reanuda. */
+    private fun fullAtMs(c: Context): Long? = etaMin(c)?.let { (pauseUntil(c) ?: System.currentTimeMillis()) + it * 60_000L }
 
     fun goal(c: Context) = target(c).takeIf { it in 1..99 } ?: 100
 
     /** Tiempo para llegar a la meta (o 100 %): "8:35 → 🔋" (o "→ 80 %"); null si no carga. */
-    fun eta(c: Context): String? = etaMin(c)?.let { min -> "%d:%02d → ".format(min / 60, min % 60) + (if (goal(c) >= 100) "🔋" else "${goal(c)} %") }
+    fun eta(c: Context): String? = etaMin(c)?.let { min ->
+        val p = pauseUntil(c)?.let { "⏸ hasta las " + java.text.SimpleDateFormat("HH:mm", java.util.Locale("es", "CL")).format(java.util.Date(it)) + " · luego " } ?: ""
+        p + "%d:%02d → ".format(min / 60, min % 60) + (if (goal(c) >= 100) "🔋" else "${goal(c)} %")
+    }
 
     /** Hora a la que estará llena (o en la meta), "07:10", para la pilita de la pila. */
-    fun fullAt(c: Context): String? = (etaMin(c)?.let { System.currentTimeMillis() + it * 60_000L } ?: doneAt())?.let {
+    fun fullAt(c: Context): String? = (fullAtMs(c) ?: doneAt())?.let {
         java.text.SimpleDateFormat("HH:mm", java.util.Locale("es", "CL")).format(java.util.Date(it))
     }
 

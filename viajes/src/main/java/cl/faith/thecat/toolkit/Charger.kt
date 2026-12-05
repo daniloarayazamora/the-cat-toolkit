@@ -53,7 +53,7 @@ object Charger {
     @Volatile var BATTERY_KWH = 31.4
     /** Una lectura del % de hace menos de esto vale como % de llegada del viaje que termina. */
     const val RECENT_READING_MS = 20 * 60_000L
-    private const val VOLTS_UNDER_LOAD = 205.0
+    const val VOLTS_UNDER_LOAD = 205.0
     private const val TAG = "Viajes"
     private val exec = Executors.newSingleThreadScheduledExecutor()
 

@@ -66,7 +66,16 @@ data class ChargeSummary(
                 if (fresh) st?.let { add("${it.amps} A") } else if (st != null && soc != null) add("no está cargando (sin conexión con el cargador)")
             }.joinToString(" · ")
             var fullAt: Long? = null
-            val eta = if (active && soc != null && kw > 0.3 && soc < goal) {
+            // En pausa (4-dic): la hora de llenado corre desde que se reanuda, a la corriente fijada
+            val pauseUntil = ChargePause.until(c)?.takeIf { it > now }
+            val eta = if (pauseUntil != null && soc != null && soc < goal) {
+                val amps = st?.amps?.takeIf { it > 0 } ?: Charger.safeAmps(c)
+                val hours = (goal - soc) / 100.0 * Charger.BATTERY_KWH / Charger.efficiency(c) / (amps * Charger.VOLTS_UNDER_LOAD / 1000)
+                val min = (hours * 60).toInt()
+                fullAt = pauseUntil + min * 60_000L
+                "⏸ hasta las " + java.text.SimpleDateFormat("HH:mm", Locale("es", "CL")).format(java.util.Date(pauseUntil)) +
+                    " · luego %d:%02d → ".format(min / 60, min % 60) + (if (goal >= 100) "🔋" else "$goal %")
+            } else if (active && soc != null && kw > 0.3 && soc < goal) {
                 val hours = (goal - soc) / 100.0 * Charger.BATTERY_KWH / Charger.efficiency(c) / kw
                 val min = (hours * 60).toInt()
                 fullAt = now + min * 60_000L

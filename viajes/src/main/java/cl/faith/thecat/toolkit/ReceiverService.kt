@@ -136,6 +136,17 @@ class ReceiverService : Service() {
                         }
                         continue
                     }
+                    // "minicat-pausa <hasta> <hora> <firma>": pausa programada desde Mini Cat (hasta = 0: la quitó)
+                    if (msg.startsWith("minicat-pausa ")) {
+                        val p = msg.split(" ")
+                        val until = p.getOrNull(1)?.toLongOrNull(); val at = p.getOrNull(2)?.toLongOrNull()
+                        if (until != null && at != null && at != lastMs && p.getOrNull(3) == ShareCrypto.sign("minicat-pausa $until $at") &&
+                            kotlin.math.abs(System.currentTimeMillis() - at) < 10 * 60_000L) {
+                            lastMs = at
+                            ChargePause.adopt(this, until)
+                        }
+                        continue
+                    }
                     val t = msg.removePrefix("minicat-stop ").toLongOrNull() ?: continue
                     if (!msg.startsWith("minicat-stop") || t == lastMs) continue   // se envía repetido
                     lastMs = t

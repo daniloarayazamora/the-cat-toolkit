@@ -109,12 +109,15 @@ class CamLink(private val context: Context) : Closeable {
         val ok = if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, bytes, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
             else @Suppress("DEPRECATION") run { c.value = bytes; c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; g.writeCharacteristic(c) }
         if (!ok) throw IOException("no se pudo enviar '$command'")
-        val deadline = System.currentTimeMillis() + if (command.startsWith("paquete")) 600_000L else if (command.startsWith("snap") || command.startsWith("crop")) 30_000L else 8_000L
+        val deadline = System.currentTimeMillis() + if (command.startsWith("paquete")) 60_000L else if (command.startsWith("snap") || command.startsWith("crop")) 30_000L else 8_000L
         val head = take(5, deadline, command)
         val len = (head[1].toInt() and 255) or ((head[2].toInt() and 255) shl 8) or ((head[3].toInt() and 255) shl 16) or ((head[4].toInt() and 255) shl 24)
         if (len < 0 || len > 8_000_000) throw IOException("respuesta inválida ($len)")
         return Reply(head[0].toInt().toChar(), take(len, deadline, command))
     }
+
+    /** Descarta lo que quedó en camino de una respuesta anterior (tras un error). */
+    fun drain() { Thread.sleep(400); incoming.clear(); leftover = ByteArray(0) }
 
     /** Junta [n] bytes de las notificaciones que van llegando. */
     private fun take(n: Int, deadline: Long, command: String): ByteArray {
