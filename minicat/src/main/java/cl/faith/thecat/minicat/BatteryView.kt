@@ -184,13 +184,18 @@ class BatteryView(context: Context) : View(context) {
             c.drawRoundRect(ob, ph / 2, ph / 2, small)
             val s = (left + 999) / 1000
             val label = when {
-                s >= 3600 -> "⏸ %d h %02d".format(s / 3600, s % 3600 / 60)
-                liveCountdown -> "⏸ %d:%02d".format(s / 60, s % 60)
-                else -> "⏸ %d min".format((s + 59) / 60)
+                s >= 3600 -> "%d h %02d".format(s / 3600, s % 3600 / 60)
+                liveCountdown -> "%d:%02d".format(s / 60, s % 60)
+                else -> "%d min".format((s + 59) / 60)
             }
+            // Signo de pausa dibujado (dos barras blancas): el emoji ⏸ se veía igual que el ícono 🛜 de la conexión
+            val bh = ph * 0.46f; val bw = ph * 0.11f; val bx = ob.left + ph * 0.42f; val by = ob.centerY() - bh / 2
+            small.style = Paint.Style.FILL
+            c.drawRect(bx, by, bx + bw, by + bh, small)
+            c.drawRect(bx + bw * 2.2f, by, bx + bw * 3.2f, by + bh, small)
             val t = text.textSize
             text.textSize = ph * 0.6f
-            c.drawText(label, ob.centerX(), ob.centerY() + text.textSize * 0.36f, text)
+            c.drawText(label, (bx + bw * 3.2f + ob.right) / 2, ob.centerY() + text.textSize * 0.36f, text)
             text.textSize = t
             if (liveCountdown) postInvalidateDelayed(1000)
         }
