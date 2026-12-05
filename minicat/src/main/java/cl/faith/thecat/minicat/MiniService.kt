@@ -136,6 +136,7 @@ class MiniService : Service() {
             this.compact = compact   // chica: nítida al tamaño del ícono de la notificación
             this.slim = slim
             if (!compact) Mini.decorate(this@MiniService, this)
+            liveCountdown = false   // imagen quieta: la pausa en minutos
         }
         val d = resources.displayMetrics.density
         val h = when { compact -> (48 * d).toInt(); slim -> (44 * d).toInt(); else -> (80 * d).toInt() }

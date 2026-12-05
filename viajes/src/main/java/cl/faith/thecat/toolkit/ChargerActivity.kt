@@ -102,17 +102,8 @@ class ChargerActivity : Activity() {
         val st = Charger.last
         val soc = Charger.estimatedSoc
         // La misma pila de la pantalla principal; tocarla vuelve a la principal
-        val ext = Charger.external(this)?.takeIf { it.showing(System.currentTimeMillis()) }
         list.addView(BatteryView(this).apply {
-            this.soc = soc ?: ext?.socAt(System.currentTimeMillis())
-            charging = (st != null && st.fresh() && st.charging) || ext != null
-            target = Charger.target(this@ChargerActivity)
-            blink = soc != null && Charger.fullUnverified(this@ChargerActivity)
-            exact = soc != null && Charger.socExact(this@ChargerActivity)
-            base = if (soc != null) Charger.chargeBase(this@ChargerActivity) else null
-            kwhPerPct = Charger.BATTERY_KWH / 100
-            ChargeSummary.from(this@ChargerActivity).let { fullAt = it.fullAtText(); fullAtPct = it.goal }
-            pauseUntil = ChargePause.until(this@ChargerActivity)
+            PilaImagen.configure(this@ChargerActivity, this, live = true)
             isClickable = true
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })

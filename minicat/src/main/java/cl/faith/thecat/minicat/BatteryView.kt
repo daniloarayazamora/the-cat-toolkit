@@ -40,6 +40,8 @@ class BatteryView(context: Context) : View(context) {
      * regresiva (4-dic, pedido del usuario). Al terminar desaparece solo. null = sin pausa.
      */
     var pauseUntil: Long? = null; set(v) { field = v; invalidate() }
+    /** En pantalla la cuenta corre con segundos; en imagen (notificación) va en minutos. */
+    var liveCountdown = true
     private fun kwh(pct: Double) = kwhPerPct?.let { String.format(java.util.Locale("es", "CL"), "%.1f kWh", pct * it) }
     private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
     private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
@@ -181,12 +183,16 @@ class BatteryView(context: Context) : View(context) {
             small.style = Paint.Style.STROKE; small.strokeWidth = 1.5f * d; small.color = Color.WHITE
             c.drawRoundRect(ob, ph / 2, ph / 2, small)
             val s = (left + 999) / 1000
-            val label = if (s < 3600) "⏸ %d:%02d".format(s / 60, s % 60) else "⏸ %d h %02d".format(s / 3600, s % 3600 / 60)
+            val label = when {
+                s >= 3600 -> "⏸ %d h %02d".format(s / 3600, s % 3600 / 60)
+                liveCountdown -> "⏸ %d:%02d".format(s / 60, s % 60)
+                else -> "⏸ %d min".format((s + 59) / 60)
+            }
             val t = text.textSize
             text.textSize = ph * 0.6f
             c.drawText(label, ob.centerX(), ob.centerY() + text.textSize * 0.36f, text)
             text.textSize = t
-            postInvalidateDelayed(1000)
+            if (liveCountdown) postInvalidateDelayed(1000)
         }
         link?.let { lk ->
             val t = text.textSize
