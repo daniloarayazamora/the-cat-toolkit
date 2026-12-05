@@ -185,6 +185,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = "Detener al: " })
             for (t in listOf(0, 60, 70, 80, 90)) addView(Button(context).apply {
+                oneLine()
                 text = if (t == 0) "no" else "$t%"
                 alpha = if (t == cur) 1f else 0.5f
                 setOnClickListener { Mini.setTarget(context, t); render() }
@@ -205,6 +206,16 @@ class MainActivity : Activity() {
         Toast.makeText(this, err?.let { "No se pudo: $it" } ?: ok, Toast.LENGTH_SHORT).show(); render()
     }
 
+    /**
+     * Botón de una fila de opciones en una sola línea (4-dic: "10 A" en negrita, "15 min" y "60 %" se partían en dos):
+     * letra de 14 sp, que cabe en los 5 botones de la fila.
+     */
+    private fun Button.oneLine() {
+        isAllCaps = false; maxLines = 1; minWidth = 0; minimumWidth = 0
+        val p = (4 * resources.displayMetrics.density).toInt(); setPadding(p, paddingTop, p, paddingBottom)
+        textSize = 14f
+    }
+
     /** Corriente en botones, la activa resaltada (4-dic, como en el Toolkit); sobre 10 A pide confirmar. */
     private fun ampsRow(st: Status?) {
         val cur = st?.amps
@@ -212,6 +223,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = "Corriente: " })
             for (a in Mini.AMP_STEPS) addView(Button(context).apply {
+                oneLine()
                 isAllCaps = false; text = "$a A"
                 alpha = if (a == cur) 1f else 0.5f
                 if (a == cur) setTypeface(typeface, Typeface.BOLD)
@@ -254,6 +266,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = if (until != null) "Otra: " else "Pausa: " })
             for (m in listOf(15, 30, 60, 120, 180)) addView(Button(context).apply {
+                oneLine()
                 isAllCaps = false; text = label(m); setOnClickListener { pause(m) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })

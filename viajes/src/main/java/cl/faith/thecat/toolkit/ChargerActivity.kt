@@ -68,6 +68,7 @@ class ChargerActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = if (until != null) "Otra: " else "Pausa: " })
             for (m in listOf(15, 30, 60, 120, 180)) addView(Button(context).apply {
+                oneLine()
                 isAllCaps = false; text = label(m); setOnClickListener { pause(m) }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
@@ -88,6 +89,16 @@ class ChargerActivity : Activity() {
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
         })
+    }
+
+    /**
+     * Botón de una fila de opciones en una sola línea (4-dic: "10 A" en negrita, "15 min" y "60 %" se partían en dos):
+     * letra de 14 sp, que cabe en los 5 botones de la fila.
+     */
+    private fun Button.oneLine() {
+        isAllCaps = false; maxLines = 1; minWidth = 0; minimumWidth = 0
+        val p = (4 * resources.displayMetrics.density).toInt(); setPadding(p, paddingTop, p, paddingBottom)
+        textSize = 14f
     }
 
     private fun label(min: Int) = if (min < 60) "$min min" else if (min % 60 == 0) "${min / 60} h" else "${min / 60} h ${min % 60} min"
@@ -152,6 +163,7 @@ class ChargerActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = "Corriente: " })
             for (a in Charger.AMP_STEPS) addView(Button(context).apply {
+                oneLine()
                 isAllCaps = false; text = "$a A"
                 alpha = if (a == curAmps) 1f else 0.5f
                 if (a == curAmps) setTypeface(typeface, Typeface.BOLD)
@@ -176,6 +188,7 @@ class ChargerActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             addView(TextView(context).apply { textSize = 15f; text = "Detener al: " })
             for (t in targets) addView(Button(context).apply {
+                oneLine()
                 text = if (t == 0) "no" else "$t%"
                 alpha = if (t == cur) 1f else 0.5f
                 setOnClickListener { Charger.setTarget(context, t); render() }
