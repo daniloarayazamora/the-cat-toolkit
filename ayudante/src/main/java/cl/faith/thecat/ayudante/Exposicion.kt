@@ -19,7 +19,7 @@ object Exposicion {
     @Synchronized fun update(cam: Cam, crop: Bitmap, sure: Boolean): String? {
         val now = System.currentTimeMillis()
         if (!sure) {
-            if (active && now - lastSeen > 120_000) { active = false; cam.profile = null; return "exposición automática (no veo el tablero hace 2 min)" }
+            if (active && now - lastSeen > 120_000) { reset(cam); return "exposición automática (no veo el tablero hace 2 min)" }
             return null
         }
         lastSeen = now
@@ -28,18 +28,42 @@ object Exposicion {
         val l = px.map { c -> ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 }.sorted()
         val p99 = l[(l.size * 0.99).toInt().coerceAtMost(l.size - 1)].toDouble()
         val burnt = l.count { it >= 250 }.toDouble() / l.size
+        // Quemado (las letras topan en 255): no se sabe cuánto sobra, se baja harto de una vez
         var f = (TARGET / maxOf(p99, 5.0)).coerceIn(0.5, 2.0)
-        if (burnt > 0.03) f = minOf(f, 0.6)
-        if (active && kotlin.math.abs(f - 1) < 0.12) return null          // ya está bien
-        var e = (if (active) expMs else 8.0) * (if (active) f else 1.0)
-        var i = if (active) iso else 400
-        if (e > 30) { i = (i * e / 30).toInt().coerceAtMost(1600); e = 30.0 }
-        if (e < 1 && i > 100) { i = maxOf(100, (i * e).toInt()); e = 1.0 }
-        expMs = e.coerceIn(0.1, 30.0); iso = i
+        if (burnt > 0.03 || p99 >= 252) f = minOf(f, 0.4)
+        if (active && kotlin.math.abs(f - 1) < 0.12) { lastP99 = p99; return null }          // ya está bien
+        // Luz total en "ms a ISO 400"; se reparte después
+        val light = if (active) expMs * iso / 400.0 else 8.0
+        // 5-dic: si ya se subió harto y las letras no se aclaran (fuera de foco o el recorte no es el tablero),
+        // seguir subiendo solo termina en 30 ms ISO 1600 y luego quemado al volver a enfocar: se deja de subir
+        if (active && f > 1 && lastP99 > 0 && light >= 2 * lightAtLastRaise && p99 < lastP99AtRaise * 1.1) {
+            lastP99 = p99; return null
+        }
+        if (f < 1) { lastP99AtRaise = 0.0; lightAtLastRaise = 0.0 }
+        if (f > 1 && (lastP99AtRaise == 0.0 || p99 >= lastP99AtRaise * 1.1)) { lightAtLastRaise = light; lastP99AtRaise = p99 }
+        lastP99 = p99
+        val (e, i) = split((light * f).coerceIn(0.025, 120.0))
+        expMs = e; iso = i
         active = true
         cam.profile = Cam.Ajuste("tablero", expMs = expMs, iso = iso)
         return String.format(java.util.Locale.US, "exposición sobre el tablero: %.1f ms ISO %d (letras %d)", expMs, iso, p99.toInt())
     }
 
-    fun reset(cam: Cam) { active = false; cam.profile = null }
+    private var lastP99 = 0.0
+    private var lastP99AtRaise = 0.0
+    private var lightAtLastRaise = 0.0
+
+    /**
+     * Reparte la luz (ms a ISO 400) entre tiempo e ISO: ISO 400 mientras el tiempo quepa en 20 ms (no sale movido);
+     * después sube el ISO hasta 1600 y solo al final el tiempo hasta 30 ms. Con mucha luz, bajo 1 ms baja el ISO.
+     * 5-dic: antes, al bajar la luz desde 30 ms ISO 1600 bajaba solo el tiempo y quedaba en ISO 1600 (ruido).
+     */
+    private fun split(light: Double): Pair<Double, Int> = when {
+        light <= 1.0 -> if (light >= 0.25) 1.0 to (light * 400).toInt() else maxOf(0.1, light * 4) to 100
+        light <= 20.0 -> light to 400
+        light <= 80.0 -> 20.0 to (400 * light / 20).toInt()
+        else -> minOf(30.0, light / 4) to 1600
+    }
+
+    fun reset(cam: Cam) { active = false; cam.profile = null; lastP99 = 0.0; lastP99AtRaise = 0.0; lightAtLastRaise = 0.0 }
 }
