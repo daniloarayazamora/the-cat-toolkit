@@ -189,7 +189,7 @@ class Prueba(
     /**
      * Lo leído en modo prueba o verboso también va al Moto (5-dic: el verboso decía la batería y la velocidad, pero la
      * barrita del Moto mostraba "--" y no llegaba a ABRP, porque solo el grabador las mandaba). Mismas reglas que el
-     * grabador: velocidad tal cual; batería solo de la fila del ODO, cuando cambia y a lo más cada 30 s; "--" = bajo 10 %.
+     * grabador: velocidad tal cual; batería solo de la fila del ODO (con el ODO o la autonomía), cuando cambia y a lo más cada 30 s; "--" = bajo 10 %.
      */
     @Volatile var onSpeed: ((Int) -> Unit)? = null
     @Volatile var onBattery: ((Int?, Boolean) -> Unit)? = null
@@ -198,7 +198,7 @@ class Prueba(
 
     private fun share(raw: Vision.Dash, d: Vision.Dash, t: Long) {
         raw.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
-        val bat = d.bat?.takeIf { raw.bat != null && d.odo != null }
+        val bat = d.bat?.takeIf { raw.bat != null && (raw.odo != null || raw.rangeKm != null) }
         if (bat != null && bat != batSent && t - batSentAt > 30_000) {
             batSent = bat; batSentAt = t; runCatching { onBattery?.invoke(bat, false) }
         } else if (bat == null && raw.lowBat && batSent != -1 && t - batSentAt > 30_000) {

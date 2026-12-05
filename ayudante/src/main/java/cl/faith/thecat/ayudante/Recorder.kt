@@ -229,11 +229,12 @@ class Recorder(
             }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
             // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
-            if (d.bat != null && d.odo != null && mountedNow()) {
+            // 5-dic: también con la autonomía (misma fila): el ODO se lee pocas veces y en todo un viaje no salió ningún %
+            if (d.bat != null && (d.odo != null || d.rangeKm != null) && mountedNow()) {
                 if (d.bat == batCandidate) {
                     // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
                     if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(d.bat, lastPhotoAt, d.odo) } }
-                    lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo
+                    lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo ?: lastOdo
                 }
                 batCandidate = d.bat
                 // Al Moto cuando cambia (su batería en vivo); a lo más cada 30 s
