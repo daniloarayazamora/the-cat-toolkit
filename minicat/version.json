@@ -1,6 +1,6 @@
 {
-  "versionCode": 15,
-  "versionName": "1.15",
-  "novedades": "Corriente en botones; pausas de carga (15 min a 3 h o a mano) con cuenta regresiva en la pila; la hora de llenado cuenta la pausa",
-  "apk": "{\"v\": 2, \"iv\": \"rQXnAuOs+DF3fIem\", \"datos\": \"0/O8SVS82Z58WcWdmx7do2X0QzXojRTkjNaH9i7gxND+2jEn/z4za+nvg5DDh+gkKg==\"}"
+  "versionCode": 16,
+  "versionName": "1.16",
+  "novedades": "La pausa también en la notificación (en minutos)",
+  "apk": "{\"v\": 2, \"iv\": \"Gsg3fA2lFfCxCbRT\", \"datos\": \"tuwrtqYdo8KgUzGvSbKyLVIcfzv2n1+q3hwaCt1YWPV9TMvnyp4OwQ0HAWAT2tL1YA==\"}"
 }
