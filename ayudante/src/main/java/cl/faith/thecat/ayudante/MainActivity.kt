@@ -121,7 +121,7 @@ class MainActivity : Activity() {
     }
     /** Versión nueva bajada de Drive, esperando que el dueño elija (3-dic). Mientras se ve el aviso, no graba. */
     @Volatile private var pendingUpdate: Updater.Ready? = null
-    /** Se pidió instalar desde el Moto estando en movimiento: se instala apenas el auto se detenga. */
+    /** Quedó pedida una instalación de antes (versiones viejas esperaban a que el auto se detuviera): se instala al tiro. */
     @Volatile private var installWhenIdle = false
     private var updatePanel: android.widget.LinearLayout? = null
     private lateinit var root: FrameLayout
@@ -492,7 +492,7 @@ class MainActivity : Activity() {
                     r == null -> "No hay una versión nueva esperando (estoy en la ${BuildConfig.VERSION_NAME})."
                     a[1] == "seguir" -> { updater.skip(r); pendingUpdate = null; installWhenIdle = false; closeUpdate()
                         "Sigo con la versión ${BuildConfig.VERSION_NAME} (no se instala la ${r.name})." }
-                    rec.active -> { installWhenIdle = true; "El auto se mueve (estoy grabando): instalo la ${r.name} apenas se detenga." }
+                    // Siempre al tiro, aunque esté grabando (5-dic, pedido del usuario): el hueco de ~1 min en el viaje no importa
                     else -> { runOnUiThread { installUpdate(r) }; "Instalando la ${r.name}: me reinicio en un momento." }
                 }
             } else {
@@ -528,7 +528,7 @@ class MainActivity : Activity() {
             keepScreenOff()
             pendingUpdate?.let {
                 if (updatePanel == null && !rec.active) showUpdate(it)
-                if (installWhenIdle && !rec.active) { installWhenIdle = false; installUpdate(it) }
+                if (installWhenIdle) { installWhenIdle = false; installUpdate(it) }
             }
             if (System.currentTimeMillis() / 1000 % 15 == 0L) {
                 val parked = ::ahorro.isInitialized && ahorro.parked
@@ -713,7 +713,7 @@ class MainActivity : Activity() {
             // Al Moto como "actualizacion": allá sale una notificación con los botones Instalar / Seguir con la actual
             guard.tellMoto("Versión nueva del Sidekick lista: ${r.name} (tienes la ${BuildConfig.VERSION_NAME})." +
                 (if (r.notes.isNotBlank()) "\n${r.notes}" else "") +
-                (if (rec.active) "\nSi eliges Instalar ahora, se instala al detenerte." else "\nMientras no elijas, no graba."),
+                (if (rec.active) "" else "\nMientras no elijas, no graba."),
                 "actualizacion", org.json.JSONObject().put("version", r.code).put("nombre", r.name))
         } }
         updater.start()
