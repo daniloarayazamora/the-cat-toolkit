@@ -92,6 +92,7 @@ class MainActivity : Activity() {
             base = if (soc != null) Charger.chargeBase(this@MainActivity) else null
             kwhPerPct = Charger.BATTERY_KWH / 100
             ChargeSummary.from(this@MainActivity).let { fullAt = it.fullAtText(); fullAtPct = it.goal }
+            pauseUntil = ChargePause.until(this@MainActivity)
             setPadding(0, 16, 0, 0)
             // Tocar la pila abre la pantalla completa del cargador (si hay)
             if (hasCharger) { isClickable = true; setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) } }

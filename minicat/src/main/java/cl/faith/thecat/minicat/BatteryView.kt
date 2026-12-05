@@ -35,6 +35,11 @@ class BatteryView(context: Context) : View(context) {
     var fullAt: String? = null; set(v) { field = v; invalidate() }
     /** Hasta dónde llegará a esa hora (100 = llena; la meta si es menor): la pilita va rellena de verde hasta ahí. */
     var fullAtPct = 100
+    /**
+     * Pausa de carga hasta esta hora (ms): arriba a la izquierda, un óvalo del tamaño de la pilita con la cuenta
+     * regresiva (4-dic, pedido del usuario). Al terminar desaparece solo. null = sin pausa.
+     */
+    var pauseUntil: Long? = null; set(v) { field = v; invalidate() }
     private fun kwh(pct: Double) = kwhPerPct?.let { String.format(java.util.Locale("es", "CL"), "%.1f kWh", pct * it) }
     private fun shade(col: Int) = Color.rgb(Color.red(col) * 45 / 100, Color.green(col) * 45 / 100, Color.blue(col) * 45 / 100)
     private fun baseOf(v: Double) = base?.takeIf { it in 0.0..(v - 1) }
@@ -160,8 +165,29 @@ class BatteryView(context: Context) : View(context) {
             c.drawText(hhmm, pb.centerX(), pb.centerY() + text.textSize * 0.36f, text)
             text.color = Color.WHITE; text.setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
         }
+        var pauseLeft = body.left + 16 * d
         text.textSize = t0
         text.alpha = 255
+        link?.let { pauseLeft = body.left + 12 * d + body.height() * 0.26f * 1.6f }
+        pauseUntil?.let { until ->
+            val left = until - System.currentTimeMillis()
+            if (left <= 0) return@let
+            // Óvalo del mismo alto que la pilita de la derecha, con la cuenta regresiva (m:ss bajo 1 h, "1 h 23" sobre)
+            val ph = H * 0.26f; val pw = ph * 3.0f
+            val top = body.top + 9 * d
+            val ob = RectF(pauseLeft, top, pauseLeft + pw, top + ph)
+            val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = Color.rgb(70, 110, 200) }
+            c.drawRoundRect(ob, ph / 2, ph / 2, small)
+            small.style = Paint.Style.STROKE; small.strokeWidth = 1.5f * d; small.color = Color.WHITE
+            c.drawRoundRect(ob, ph / 2, ph / 2, small)
+            val s = (left + 999) / 1000
+            val label = if (s < 3600) "⏸ %d:%02d".format(s / 60, s % 60) else "⏸ %d h %02d".format(s / 3600, s % 3600 / 60)
+            val t = text.textSize
+            text.textSize = ph * 0.6f
+            c.drawText(label, ob.centerX(), ob.centerY() + text.textSize * 0.36f, text)
+            text.textSize = t
+            postInvalidateDelayed(1000)
+        }
         link?.let { lk ->
             val t = text.textSize
             val sz = body.height() * 0.26f

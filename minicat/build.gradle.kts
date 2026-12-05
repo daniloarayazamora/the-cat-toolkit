@@ -19,8 +19,8 @@ android {
         minSdk = 26
         // 36: en Android 17 las apps que apuntan a 37 necesitan un permiso extra para la red local (el cargador)
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.14"
+        versionCode = 15
+        versionName = "1.15"
         buildConfigField("String", "SHARE_KEY", localProp("minicat.shareKey"))   // cifrado del % compartido
         buildConfigField("String", "CHARGER_IP", localProp("charger.ip"))
         buildConfigField("String", "CHARGER_KEY", localProp("charger.key"))

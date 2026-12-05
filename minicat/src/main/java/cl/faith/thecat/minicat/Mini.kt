@@ -475,5 +475,6 @@ object Mini {
         v.base = chargeBase()
         v.kwhPerPct = SocEstimator.BATTERY_KWH / 100
         v.fullAt = fullAt(c); v.fullAtPct = goal(c)
+        v.pauseUntil = pauseUntil(c)
     }
 }
