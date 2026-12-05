@@ -17,7 +17,8 @@ import org.json.JSONObject
 
 /**
  * Barrita flotante bajo la ventanita de Manejo, para el Sidekick (el teléfono del techo), rehecha el 3-dic:
- *  📶 antena: verde si se vio por Bluetooth hace menos de 1 min, amarillo < 5 min, rojo más (o nunca).
+ *  Ícono de Bluetooth: azul si se vio el Sidekick por Bluetooth hace menos de 2 min, gris si no (4-dic, pedido del usuario:
+ *  la antena 📶 no se entendía).
  *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería y 🚗 velocidad leídas en el tablero (llegan en el anuncio Bluetooth); "--" si no está leyendo.
  *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
@@ -32,8 +33,10 @@ class CamBar(private val c: Context) {
         textSize = size; typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false
         setTextColor(Color.WHITE); maxLines = 1
     }
-    private val antenna = TextView(c).apply { text = "📶"; textSize = 18f; gravity = Gravity.CENTER }
-    private val antennaBg = GradientDrawable().apply { cornerRadius = 10 * d }
+    private val antenna = android.widget.ImageView(c).apply {
+        setImageResource(R.drawable.ic_bluetooth); scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE
+        val p = (9 * d).toInt(); setPadding(p, p, p, p)
+    }
     // La letra se achica sola si no cabe (4-dic: en el Moto se cortaba "km/h"), en la ventanita y en la pantalla principal
     private val dash = label(16f).apply { setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP) }
     private fun button(t: String, f: () -> Unit) = TextView(c).apply {
@@ -49,7 +52,6 @@ class CamBar(private val c: Context) {
         orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
         background = GradientDrawable().apply { cornerRadius = 20 * d; setColor(Color.argb(225, 20, 20, 20)) }
         val p = (8 * d).toInt(); setPadding(p / 2, p / 2, p / 2, p / 2)
-        antenna.background = antennaBg
         val bw = (44 * d).toInt(); val m = (4 * d).toInt()
         addView(antenna, LinearLayout.LayoutParams(bw, -1))
         addView(dash, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (12 * d).toInt() })
@@ -87,7 +89,7 @@ class CamBar(private val c: Context) {
 
     private fun refresh() {
         val st = status(c)
-        antennaBg.setColor(st.color)
+        antenna.setColorFilter(st.color)
         tripBtn.text = if (Drive.active) "⏹" else "▶"
         if (note != null && System.currentTimeMillis() < noteUntil) { dash.text = note; dash.setTextColor(Color.LTGRAY); return }
         note = null
@@ -97,16 +99,17 @@ class CamBar(private val c: Context) {
 
     companion object {
         class Status(val color: Int, val dash: String, val reading: Boolean)
+        val BT_BLUE = Color.rgb(41, 121, 255)
+
+        /** Ícono de Bluetooth del color del estado, para poner junto a un texto. */
+        fun btIcon(c: Context, color: Int, sizePx: Int): android.graphics.drawable.Drawable =
+            c.getDrawable(R.drawable.ic_bluetooth)!!.mutate().apply { setTint(color); setBounds(0, 0, sizePx, sizePx) }
 
         /** Antena (color), batería y velocidad leídas en el tablero ("--" si no está leyendo), del último anuncio Bluetooth. */
         fun status(c: Context): Status {
             val s = CarPhoneWatch.lastSeen(c)
             val age = s?.let { System.currentTimeMillis() - it.optLong("ts") } ?: Long.MAX_VALUE
-            val color = when {
-                age < 60_000 -> Color.rgb(40, 150, 80)
-                age < 300_000 -> Color.rgb(190, 150, 30)
-                else -> Color.rgb(180, 50, 45)
-            }
+            val color = if (age < 120_000) BT_BLUE else Color.GRAY
             // Solo vale lo de un anuncio reciente en que el Sidekick está leyendo los números del tablero
             val reading = s != null && age < 120_000 && s.optBoolean("lee")
             val soc = if (reading && s!!.has("tablero_soc")) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"

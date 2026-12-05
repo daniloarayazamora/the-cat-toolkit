@@ -189,8 +189,9 @@ class VigilanciaActivity : Activity() {
         list.addView(TextView(this).apply {
             val st = CamBar.status(this@VigilanciaActivity)
             textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 8, 0, 8)
-            text = "📶 " + st.dash
-            setTextColor(st.color)
+            text = st.dash
+            setCompoundDrawables(CamBar.btIcon(this@VigilanciaActivity, st.color, (24 * resources.displayMetrics.density).toInt()), null, null, null)
+            compoundDrawablePadding = (8 * resources.displayMetrics.density).toInt()
         })
         // 4-dic (pedido del usuario): primero lo que más usamos; la alarma aparte; el mantenimiento plegado bajo "Más…".
         // Se quitaron las pruebas que nunca se usaron (foco y exposición, traer fotos de pruebas, pausa, estado, aviso de ida y vuelta)
