@@ -649,6 +649,9 @@ class MainActivity : Activity() {
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
         rec.onAutoHold = { t -> guard.tellMoto(t, "autohold") }
         rec.onSpeed = { v -> guard.noteSpeed(v) }
+        // Lo que lee el modo prueba o verboso, igual (5-dic)
+        prueba.onSpeed = { v -> guard.noteSpeed(v) }
+        prueba.onBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
         rec.onDepartureBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo, departure = true) }
         // Por Bluetooth sin firma solo lo inofensivo; táctil, kiosco y actualizar llegan como "orden {…}" firmada
         jac.extra = { c -> if (Regex("^(tactil|kiosco|actualizar)\\b").containsMatchIn(c.trim())) "Esa orden debe venir firmada desde el Moto." else remote(c) }

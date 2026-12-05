@@ -61,7 +61,7 @@ class Prueba(
         }.apply { isDaemon = true; name = "prueba" }.start()
     }
 
-    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); log("prueba: terminada") }
+    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); batSent = null; batSentAt = 0L; log("prueba: terminada") }
 
     override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
@@ -153,9 +153,11 @@ class Prueba(
             }
             Vision.saw(true, Vision.isDashboard(words))
             val all = words.joinToString(" ")
-            val d = steady(Vision.parse(o.words))
+            val raw = Vision.parse(o.words)
+            val d = steady(raw)
             if (Vision.isDashboard(words) && Vision.lastFlipped) Tablero.upsideDown = !flipped   // leído de cabeza sin girar la imagen
             lastDash = d
+            if (Vision.isDashboard(words)) share(raw, d, t)
             d.bat?.let { read += "Batería $it %" }
             d.rangeKm?.let { read += "Autonomía $it km" }
             d.speed?.let { read += "$it km/h" }
@@ -182,6 +184,26 @@ class Prueba(
         lines += "Teléfono ${Giro.label}   ·   Ángulo: " + (if (ang.isNaN()) "?" else "${ang.toInt()}° hacia abajo") + "   ·   Exposición " + (if (Exposicion.active) String.format(java.util.Locale.US, "%.1f ms ISO %d", Exposicion.expMs, Exposicion.iso) else "auto EV ${cam.ev}") + "   ·   " +
             (if (cam.frozen) "foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " %.2f m", 1 / it) } ?: "") else "autofoco") + "   ·   foto ${n + 1}"
         text = lines.joinToString("\n")
+    }
+
+    /**
+     * Lo leído en modo prueba o verboso también va al Moto (5-dic: el verboso decía la batería y la velocidad, pero la
+     * barrita del Moto mostraba "--" y no llegaba a ABRP, porque solo el grabador las mandaba). Mismas reglas que el
+     * grabador: velocidad tal cual; batería solo de la fila del ODO, cuando cambia y a lo más cada 30 s; "--" = bajo 10 %.
+     */
+    @Volatile var onSpeed: ((Int) -> Unit)? = null
+    @Volatile var onBattery: ((Int?, Boolean) -> Unit)? = null
+    private var batSent: Int? = null
+    private var batSentAt = 0L
+
+    private fun share(raw: Vision.Dash, d: Vision.Dash, t: Long) {
+        raw.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
+        val bat = d.bat?.takeIf { raw.bat != null && d.odo != null }
+        if (bat != null && bat != batSent && t - batSentAt > 30_000) {
+            batSent = bat; batSentAt = t; runCatching { onBattery?.invoke(bat, false) }
+        } else if (bat == null && raw.lowBat && batSent != -1 && t - batSentAt > 30_000) {
+            batSent = -1; batSentAt = t; runCatching { onBattery?.invoke(null, true) }
+        }
     }
 
     /** Última lectura del tablero (estabilizada). */
