@@ -289,6 +289,7 @@ class MainActivity : Activity() {
         testBtn.text = "Terminar prueba"
         cropView.visibility = android.view.View.VISIBLE
         lastFixSaid = null
+        refocus()
         prueba.start()
     }
 
@@ -333,21 +334,61 @@ class MainActivity : Activity() {
     }
 
     @Volatile private var focusBusy = false
+    /** Lecturas del tablero desde que se congeló el foco (para aprender qué distancia sirve). */
+    private var focusReads = 0
+    private var focusLastLee = 0L
+    private var focusLearned = false
+    /** El foco actual vino de lo aprendido (si no lee nada con él, se olvida). */
+    private var focusFromMemory = false
+
+    /** Distancias (dioptrías) con que el foco congelado leyó bien varias veces; las últimas 5. */
+    private fun goodFocus(): List<Float> = prefs.getString("focos_buenos", "").orEmpty().split(",").mapNotNull { it.toFloatOrNull() }
+    private fun learnedFocus(): Float? = goodFocus().sorted().let { if (it.isEmpty()) null else it[it.size / 2] }
+
     /**
      * Foco congelado automático: apenas lee el tablero, enfoca ahí y deja el lente quieto (el volante ya no lo
-     * distrae); si pasan 3 min viendo el tablero sin poder leerlo, suelta el foco para que vuelva a buscarlo.
+     * distrae); si pasan 3 min sin poder leerlo, suelta el foco para que vuelva a buscarlo.
+     * 5-dic: antes solo lo soltaba si además "veía" el tablero, y con el foco mal congelado ni eso: quedó 14 min pegado
+     * en 1,25 m sin leer, también durante el verboso. Ahora lo suelta igual, el modo prueba/verboso parte con foco
+     * libre, y recuerda las distancias que leyeron bien (5 lecturas) para usarlas si el autofoco se va lejos.
      */
     private fun keepFocus() {
         if (focusBusy || (paused && !prueba.active) || barrido.active || !prefs.getBoolean("foco_auto", true)) return
         val now = System.currentTimeMillis()
+        if (cam.frozen && Vision.leeAt != focusLastLee && Vision.leeAt > 0) {
+            focusLastLee = Vision.leeAt; focusReads++
+            val d = cam.frozenD
+            if (focusReads >= 5 && !focusLearned && d != null) {
+                focusLearned = true
+                prefs.edit().putString("focos_buenos", (goodFocus() + d).takeLast(5).joinToString(",")).apply()
+                log(String.format(java.util.Locale.US, "foco: %.2f m lee bien, queda aprendido", 1 / d))
+            }
+        }
         val freeze = !cam.frozen && cam.zone != null && now - Vision.leeAt < 15_000
-        val release = cam.frozen && now - Vision.leeAt > 180_000 && now - Vision.tableroAt < 30_000
+        val release = cam.frozen && now - Vision.leeAt > 180_000 && (rec.active || prueba.active)
         if (!freeze && !release) return
         focusBusy = true
         Thread {
-            try { if (freeze) log(cam.freezeFocus()) else { cam.releaseFocus(); log("foco suelto: no leo hace 3 min, vuelve a enfocar solo") } }
-            finally { focusBusy = false }
+            try {
+                if (freeze) {
+                    focusReads = 0; focusLearned = false; focusLastLee = Vision.leeAt
+                    val (msg, fromMemory) = cam.freezeFocus(learnedFocus())
+                    focusFromMemory = fromMemory
+                    log(msg)
+                } else {
+                    // Con lo aprendido no leyó nada: esa memoria no sirve (se movió el soporte)
+                    if (focusFromMemory && focusReads == 0) { prefs.edit().remove("focos_buenos").apply(); log("foco: lo aprendido no sirvió, lo olvido") }
+                    cam.releaseFocus(); log("foco suelto: no leo hace 3 min, vuelve a enfocar solo")
+                }
+            } finally { focusBusy = false }
         }.start()
+    }
+
+    /** Modo prueba o verboso: parte con el foco libre para que enfoque de nuevo (5-dic). */
+    private fun refocus() {
+        if (!cam.frozen || focusBusy) return
+        focusBusy = true
+        Thread { try { cam.releaseFocus(); log("foco suelto para la prueba: vuelve a enfocar") } finally { focusBusy = false } }.start()
     }
 
     /** Prueba amplia de la cámara (foco y exposición); el mejor ajuste queda para todas las fotos. */
@@ -407,7 +448,7 @@ class MainActivity : Activity() {
             "foco" -> when (a.getOrNull(1)) {
                 "soltar", "auto" -> { prefs.edit().putBoolean("foco_auto", a[1] == "auto").apply(); cam.releaseFocus()
                     if (a[1] == "auto") "Foco automático: se congela al leer el tablero." else "Foco suelto y sin congelar (autofoco normal)." }
-                "congelar" -> cam.freezeFocus()
+                "congelar" -> cam.freezeFocus().first
                 else -> if (cam.frozen) "Foco congelado" + (cam.frozenD?.let { String.format(java.util.Locale.US, " en %.2f m", 1 / it) } ?: "") else "Foco: autofoco (se congela al leer el tablero)."
             }
             "ultima" -> lastDashBattery()
@@ -617,7 +658,7 @@ class MainActivity : Activity() {
         jac = JacCamServer(this, ::log, cam) { takePhoto() }
         guard = Guard(this, ::log, { takePhoto() }, { release -> backReleased = release; runOnUiThread { if (release) cam.close() else cam.open() } })
         guard.meter = { z -> cam.setZone(android.graphics.RectF(z)) }
-        guard.focus = { on -> if (on) cam.freezeFocus() else { cam.releaseFocus(); "foco suelto" } }
+        guard.focus = { on -> if (on) cam.freezeFocus().first else { cam.releaseFocus(); "foco suelto" } }
         prueba = Prueba(this, cam, ::log) { takePhoto() }
         barrido = Barrido(this, cam, ::log)
         jac.blob = { pack(it) }

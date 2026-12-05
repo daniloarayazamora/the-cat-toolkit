@@ -215,15 +215,23 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     @Volatile var frozen = false; private set
     @Volatile var frozenD: Float? = null; private set
 
-    /** Enfoca sobre la zona y congela el lente ahí. Devuelve la distancia en metros (si la cámara la informa). */
-    @Synchronized fun freezeFocus(): String {
-        val d = dev ?: return "cámara cerrada"; val s = session ?: return "cámara sin sesión"
+    /**
+     * Enfoca sobre la zona y congela el lente ahí. Si hay una distancia que ya leyó bien ([learned], dioptrías) y el
+     * autofoco cae lejos de ella (más de 0,25 dioptrías, p. ej. 0,8 m contra 1,5 m) o no informa, se usa la aprendida.
+     * Devuelve el mensaje para el registro y si se usó la aprendida.
+     */
+    @Synchronized fun freezeFocus(learned: Float? = null): Pair<String, Boolean> {
+        val d = dev ?: return "cámara cerrada" to false; val s = session ?: return "cámara sin sesión" to false
         val st = runCatching { lockFocus(d, s) }.getOrNull()
         val ok = st == android.hardware.camera2.CaptureResult.CONTROL_AF_STATE_FOCUSED_LOCKED
-        frozenD = lockedD?.takeIf { it > 0f }; frozen = true
+        val af = lockedD?.takeIf { it > 0f }
+        fun m(x: Float?) = x?.let { String.format(java.util.Locale.US, "%.2f m", 1 / it) } ?: "?"
+        val useLearned = learned != null && (af == null || !ok || kotlin.math.abs(af - learned) > 0.25f)
+        frozenD = if (useLearned) learned else af; frozen = true
         runCatching { restartPreview() }
-        val m = frozenD?.let { String.format(java.util.Locale.US, "%.2f m", 1 / it) } ?: "?"
-        return "foco congelado en $m" + if (ok) "" else " (no confirmó el enfoque)"
+        val msg = if (useLearned) "foco congelado en ${m(learned)} (el que ha leído bien; el autofoco decía ${m(af)})"
+                  else "foco congelado en ${m(af)}" + if (ok) "" else " (no confirmó el enfoque)"
+        return msg to useLearned
     }
 
     fun releaseFocus() { if (!frozen) return; frozen = false; frozenD = null; runCatching { restartPreview() } }
