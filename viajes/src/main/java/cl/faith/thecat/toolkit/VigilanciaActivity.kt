@@ -153,6 +153,24 @@ class VigilanciaActivity : Activity() {
 
     private var more = false
 
+    /**
+     * ¿La alarma está calibrada? (4-dic, pedido del usuario: que se vea a simple vista). Sale de la bandera 8 del estado
+     * que el Sidekick anuncia por Bluetooth; se muestra con la antigüedad del dato (estacionado apaga el Bluetooth).
+     */
+    private fun alarmLine() {
+        val b = CarPhoneWatch.lastSeen(this)
+        list.addView(TextView(this).apply {
+            textSize = 16f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 6, 0, 6)
+            if (b == null) { text = "🔔 Alarma: aún no sé si está calibrada (el Sidekick no se ha visto por Bluetooth)"; return@apply }
+            val min = (System.currentTimeMillis() - b.optLong("ts")) / 60_000
+            val age = when { min < 2 -> "ahora"; min < 120 -> "hace $min min"; min < 2880 -> "hace ${min / 60} h"; else -> "hace ${min / 1440} días" }
+            val ok = b.optBoolean("calibrada")
+            text = (if (ok) "🔔 Alarma calibrada ✅" else "⚠ Alarma SIN calibrar: usa \"Calibrar la alarma\"") +
+                (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "  ($age)"
+            setTextColor(if (ok) 0xFF2E7D32.toInt() else 0xFFC62828.toInt())
+        })
+    }
+
     private fun render() {
         list.removeAllViews()
         fun btn(label: String, f: () -> Unit) = list.addView(Button(this).apply { text = label; isAllCaps = false; setOnClickListener { f() } })
@@ -167,6 +185,7 @@ class VigilanciaActivity : Activity() {
                     if (min > 5) "" else if (b.optBoolean("lee")) "\n👁 Veo bien (leo el tablero)" else if (b.optBoolean("tablero")) "\n👁 Veo el tablero, pero no leo" else "\n👁 No veo el tablero"
             } ?: "⚪ Todavía no lo he visto por Bluetooth"
         })
+        alarmLine()
         list.addView(TextView(this).apply {
             val st = CamBar.status(this@VigilanciaActivity)
             textSize = 18f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 8, 0, 8)
@@ -196,13 +215,7 @@ class VigilanciaActivity : Activity() {
                 textSize = 14f; alpha = 0.8f
                 text = "El teléfono del auto avisa si suena la alarma. Con el modo robo manda ubicación, fotos de ambas cámaras y audio cada pocos minutos.\n"
             })
-            CarPhoneWatch.lastSeen(this)?.let { b ->
-                list.addView(TextView(this).apply {
-                    textSize = 14f
-                    text = (if (b.optBoolean("calibrada")) "Alarma calibrada" else "Alarma SIN calibrar") +
-                        (if (b.optBoolean("robo")) " · MODO ROBO" else "") + "\n"
-                })
-            }
+            alarmLine()
             btn("🎚 Calibrar la alarma (hazla sonar 10 s)") { send("camcalibrar", done = "Calibrando: haz sonar la alarma; el resultado llega como aviso") }
             btn("⌚ Probar ciclo de alarma (reloj; a los 2 min SMS y llamadas)") {
                 send("prueba", JSONObject().put("arg", "reloj"), "Enviado. El reloj vibrará cada 20 s; aprieta Detener en la alerta antes de 2 min o vienen SMS y llamadas (contestar también la reconoce).")
