@@ -11,7 +11,8 @@ import android.view.View
  * Montañita de la ventanita: 500 m atrás y 4 km adelante; el auto es el punto blanco con la raya vertical.
  * Cada tramo se pinta naranjo si sube, verde si baja y blanco si es plano; lo ya recorrido va más apagado.
  * Debajo, una franja con las velocidades sugeridas ([SpeedHints]) donde empieza cada tramo: blanco sobre verde
- * oscuro = usar crucero a esa velocidad; gris claro sin recuadro = solo sugerencia, sin crucero.
+ * oscuro = usar crucero a esa velocidad; gris claro sin recuadro = solo sugerencia, sin crucero. Rayas verticales
+ * punteadas marcan dónde empieza y termina cada sugerencia.
  */
 class HorizonView(context: Context) : View(context) {
     var points: List<Pair<Double, Double>>? = null
@@ -34,6 +35,10 @@ class HorizonView(context: Context) : View(context) {
     private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
 
     private val hintText = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = android.graphics.Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER }
+    private val guide = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 1.5f * d
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(6 * d, 4 * d), 0f)
+    }
     private val hintBox = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL; color = CRUISE_BG }
     /** Sin franja (la ventanita se achica cuando no hay números): solo la montañita. */
     var showStrip = true
@@ -71,7 +76,7 @@ class HorizonView(context: Context) : View(context) {
         fun px(x: Double) = ((x - x0) / (x1 - x0) * w).toFloat()
         val p = points
         if (p == null || p.size < 3) { drawReason(c, w, h); return }
-        drawHints(c, w, h, ::px)
+        val shown = drawHints(c, w, h, ::px)
 
         // Escala vertical: al menos 30 m de alto, para que lo plano se vea plano
         val lo = p.minOf { it.second }; val hi = p.maxOf { it.second }
@@ -86,6 +91,15 @@ class HorizonView(context: Context) : View(context) {
         }
         fill.color = Color.argb(45, 255, 255, 255)
         c.drawPath(area, fill)
+
+        // Desde y hasta dónde vale cada sugerencia (4-dic, pedido del usuario): rayas verticales punteadas del color
+        // de su número, desde arriba del gráfico hasta la franja
+        for (hint in shown) {
+            guide.color = if (hint.cruise) GUIDE_CRUISE else Color.GRAY
+            for (m in listOf(hint.startM, hint.endM)) if (m in x0..x1) {
+                val x = px(m); c.drawLine(x, top, x, h - stripH + 2 * d, guide)
+            }
+        }
 
         // Línea por tramos con el color de la pendiente
         val kinds = Horizon.segmentTerrains(p)
@@ -132,8 +146,9 @@ class HorizonView(context: Context) : View(context) {
      * Números de la franja en UNA fila, cada uno donde empieza su sección, con una raya bajo el largo de la sección
      * (máximo 4 en los 4 km). Si dos chocan se omite el segundo (mejor uno legible que encimados).
      */
-    private fun drawHints(c: Canvas, w: Float, h: Float, px: (Double) -> Float) {
-        if (hints.isEmpty()) return
+    private fun drawHints(c: Canvas, w: Float, h: Float, px: (Double) -> Float): List<SpeedHints.Hint> {
+        if (hints.isEmpty()) return emptyList()
+        val shown = mutableListOf<SpeedHints.Hint>()
         hintText.textSize = stripH * 0.62f
         val padX = 6 * d; val gap = 8 * d
         val top = h - stripH + 2 * d
@@ -145,6 +160,7 @@ class HorizonView(context: Context) : View(context) {
             val cx = (px(maxOf(hint.startM, 0.0)) + half).coerceIn(half, w - half)
             if (cx - half < lastRight + gap) continue
             lastRight = cx + half
+            shown += hint
             // Raya: el largo de la sección
             fill.color = if (hint.cruise) CRUISE_BG else Color.DKGRAY
             c.drawRect(px(maxOf(hint.startM, 0.0)), bottom + 2 * d, px(minOf(hint.endM, Horizon.AHEAD_M)), bottom + 5 * d, fill)
@@ -156,11 +172,14 @@ class HorizonView(context: Context) : View(context) {
             val fm = hintText.fontMetrics
             c.drawText(label, cx, box.centerY() - (fm.ascent + fm.descent) / 2, hintText)
         }
+        return shown
     }
 
     companion object {
         /** Alto (dp) de la franja de velocidades (1 fila, letra 2/3 de la de antes); quien usa la vista suma esto a su alto. */
         const val STRIP_DP = 38f
         val CRUISE_BG = Color.rgb(16, 100, 45)
+        /** Rayas de inicio y fin de una sugerencia con crucero: el verde del recuadro, más claro para verse sobre negro. */
+        val GUIDE_CRUISE = Color.rgb(60, 190, 100)
     }
 }
