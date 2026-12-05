@@ -39,6 +39,57 @@ class ChargerActivity : Activity() {
 
     override fun onPause() { Charger.listener = null; super.onPause() }
 
+    /** Pausas (4-dic): detener ahora y reanudar sola después de 15 min … 3 h, o los minutos que escribas. */
+    private fun pauseControls() {
+        val until = ChargePause.until(this)
+        if (until != null) {
+            list.addView(TextView(this).apply {
+                textSize = 16f; setTypeface(typeface, Typeface.BOLD); setPadding(0, 12, 0, 4)
+                text = "⏸ En pausa hasta las " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(until)) +
+                    " (se reanuda sola)"
+            })
+            list.addView(Button(this).apply {
+                isAllCaps = false; text = "▶ Reanudar ahora"
+                setOnClickListener {
+                    ChargePause.cancel(context)
+                    Charger.command(context, 18, "true") { err -> runOnUiThread { Toast.makeText(context, err?.let { "No se pudo: $it" } ?: "Carga reanudada", Toast.LENGTH_SHORT).show(); render() } }
+                }
+            })
+        }
+        fun pause(min: Int) {
+            if (min !in 1..24 * 60) { Toast.makeText(this, "Entre 1 y 1440 minutos", Toast.LENGTH_SHORT).show(); return }
+            ChargePause.start(this, min) { err ->
+                runOnUiThread {
+                    Toast.makeText(this, err?.let { "No se pudo: $it" } ?: "Pausa de ${label(min)}", Toast.LENGTH_SHORT).show(); render()
+                }
+            }
+        }
+        list.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            addView(TextView(context).apply { textSize = 15f; text = if (until != null) "Otra: " else "Pausa: " })
+            for (m in listOf(15, 30, 60, 120, 180)) addView(Button(context).apply {
+                isAllCaps = false; text = label(m); setOnClickListener { pause(m) }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        list.addView(LinearLayout(this).apply {
+            gravity = android.view.Gravity.CENTER_VERTICAL
+            val field = android.widget.EditText(context).apply {
+                inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "minutos"; textSize = 15f
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+            }
+            addView(field, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Button(context).apply {
+                isAllCaps = false; text = "⏸ Pausar"
+                setOnClickListener {
+                    val m = field.text.toString().toIntOrNull()
+                    if (m == null) Toast.makeText(context, "Escribe los minutos", Toast.LENGTH_SHORT).show() else pause(m)
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+    }
+
+    private fun label(min: Int) = if (min < 60) "$min min" else if (min % 60 == 0) "${min / 60} h" else "${min / 60} h ${min % 60} min"
+
     private fun render() {
         list.removeAllViews()
         if (!Charger.configured(this)) { list.addView(TextView(this).apply { textSize = 16f; text = "Cargador no configurado" }); return }
@@ -89,11 +140,12 @@ class ChargerActivity : Activity() {
             runOnUiThread { Toast.makeText(this, err?.let { "No se pudo: $it" } ?: label, Toast.LENGTH_SHORT).show() }
         }
         list.addView(LinearLayout(this).apply {
-            addView(Button(context).apply { text = "Iniciar"; setOnClickListener { cmd(18, "true", "Carga iniciada") } },
+            addView(Button(context).apply { text = "Iniciar"; setOnClickListener { ChargePause.cancel(context); cmd(18, "true", "Carga iniciada"); render() } },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Button(context).apply { text = "Detener"; setOnClickListener { cmd(18, "false", "Carga detenida") } },
+            addView(Button(context).apply { text = "Detener"; setOnClickListener { ChargePause.cancel(context); cmd(18, "false", "Carga detenida"); render() } },
                 LinearLayout.LayoutParams(0, -2, 1f))
         })
+        pauseControls()
         val safe = Charger.safeAmps(this)
         list.addView(LinearLayout(this).apply {
             gravity = android.view.Gravity.CENTER_VERTICAL

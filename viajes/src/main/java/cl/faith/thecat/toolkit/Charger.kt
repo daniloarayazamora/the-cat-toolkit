@@ -243,6 +243,7 @@ object Charger {
 
     private fun poll(c: Context) {
         if (!configured(c)) { lastError = "cargador no configurado"; return }
+        ChargePause.check(c)
         if (!onWifi(c)) { lastError = "fuera del Wi-Fi de la casa"; pollCloud(c, lastError!!); return }
         var json = ""
         val st = try {
