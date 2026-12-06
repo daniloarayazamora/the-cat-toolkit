@@ -205,6 +205,8 @@ class VigilanciaActivity : Activity() {
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
+        // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet
+        btn("🔋 Pila del Sidekick (por internet)") { send("estado", done = "Pedido. La respuesta llega como aviso en unos segundos.") }
         btn("📷 Fotos ahora (ambas cámaras)") { send("fotos", done = "Pedido. Llegan en un minuto aprox.") }
         btn("📍 Ubicación ahora") { send("ubicacion", done = "Pedido.") }
         btn("🎙 Grabar audio 30 s") { send("audio", done = "Pedido. Llega en un minuto aprox.") }
