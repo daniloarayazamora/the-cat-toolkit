@@ -690,6 +690,7 @@ object Drive {
             }.getOrDefault(emptyList())
             val loc = location?.takeIf { wall - it.time < 10_000 }
             val hintHere = hints.firstOrNull { it.startM <= 0 && it.endM > 0 }
+            noteRingKw(wall)
             recorder?.write(TripRecorder.Row(
                 utcMs = wall, lat = loc?.latitude, lon = loc?.longitude,
                 gpsAlt = loc?.takeIf { it.hasAltitude() }?.altitude,
@@ -704,7 +705,7 @@ object Drive {
                 hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
                 limitKmh = e.limit?.kmh, socEst = liveSoc(),
                 ringPower = sidekickRing(wall)?.first, ringCharge = sidekickRing(wall)?.second,
-                powerKwEst = sidekickRing(wall)?.first?.let { it * 42.0 / 100 }))
+                powerKwEst = ringKw(wall)))
             // Velocidad contra el límite del mapa (para la nota del viaje, sin avisos): GPS, que no marca de más
             loc?.takeIf { it.hasSpeed() }?.let { l -> e.limit?.let { lim -> overLimit.feed(l.speed * 3.6, lim.kmh) } }
             lowBatteryTick()
@@ -799,6 +800,8 @@ object Drive {
         return skSpeed
     }
 
+    private val RING_KW_POWER = 42.0
+    private val RING_KW_CHARGE = 18.0
     private var skRingAt = 0L
     private var skRing: Pair<Int?, Int?>? = null
     /**
@@ -819,6 +822,23 @@ object Drive {
         return skRing
     }
 
+    /**
+     * kW de batería según el anillo (positivo gastando, negativo regenerando). Calibrado con las fotos de los viajes del
+     * 2 al 7-dic contra la física: 100 % del arco Power ≈ 42 kW de batería (37 en las ruedas, firme); 100 % del arco
+     * Charge ≈ 18 kW a la batería (21 en las ruedas, provisorio: pocas bajadas parejas).
+     */
+    private fun ringKw(wall: Long): Double? = sidekickRing(wall)?.let { (p, c) ->
+        when { c != null -> -c * RING_KW_CHARGE / 100; p != null -> p * RING_KW_POWER / 100; else -> null }
+    }
+    private val ringSamples = ArrayDeque<Pair<Long, Double>>()
+    /** Una muestra por segundo (la toma el registro del viaje); ABRP recibe el promedio de los últimos 10 s. */
+    private fun noteRingKw(wall: Long) {
+        ringKw(wall)?.let { ringSamples.addLast(wall to it) }
+        while (ringSamples.isNotEmpty() && wall - ringSamples.first().first > Abrp.EVERY_MS) ringSamples.removeFirst()
+    }
+    private fun abrpPower(wall: Long): Double? =
+        ringSamples.filter { wall - it.first <= Abrp.EVERY_MS }.takeIf { it.size >= 3 }?.let { l -> l.sumOf { it.second } / l.size }
+
     // ------------------------------------------------------------ ABRP
 
     private val abrpWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -834,7 +854,9 @@ object Drive {
             pressureAlt ?: loc.takeIf { it.hasAltitude() }?.altitude,
             loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble(),
             // % en vivo: la lectura del Sidekick (o el de salida) descontando lo manejado desde entonces
-            e.soc ?: liveSoc()?.let { Math.round(it).toInt() }, extTempC = wx?.tempC)
+            e.soc ?: liveSoc()?.let { Math.round(it).toInt() }, extTempC = wx?.tempC,
+            // 7-dic: potencia del anillo del tablero (promedio de 10 s), para que ABRP aprenda el consumo real
+            powerKw = abrpPower(wall))
         abrpBusy = true
         abrpWorker.execute {
             val r = Abrp.send(tlm)

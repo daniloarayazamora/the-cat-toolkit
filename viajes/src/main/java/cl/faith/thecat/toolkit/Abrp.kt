@@ -17,7 +17,7 @@ object Abrp {
     const val EVERY_MS = 10_000L
 
     fun buildTlm(utcSec: Long, lat: Double?, lon: Double?, speedKmh: Double?, elevation: Double?, heading: Double?,
-                 soc: Int?, charging: Boolean = false, extTempC: Double? = null): JSONObject = JSONObject().apply {
+                 soc: Int?, charging: Boolean = false, extTempC: Double? = null, powerKw: Double? = null): JSONObject = JSONObject().apply {
         put("utc", utcSec)
         if (lat != null && lon != null) { put("lat", Math.round(lat * 1e6) / 1e6); put("lon", Math.round(lon * 1e6) / 1e6) }
         put("is_charging", if (charging) 1 else 0)
@@ -26,6 +26,8 @@ object Abrp {
         heading?.let { put("heading", Math.round(it)) }
         soc?.let { put("soc", it) }
         extTempC?.let { put("ext_temp", Math.round(it * 10) / 10.0) }
+        // kW de la batería (positivo gastando, negativo regenerando): del anillo del tablero (7-dic)
+        powerKw?.let { put("power", Math.round(it * 10) / 10.0) }
     }
 
     /** Clave de la app y token del auto: los pone [Config.apply]. */

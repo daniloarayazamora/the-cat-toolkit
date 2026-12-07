@@ -91,6 +91,8 @@ object Anillo {
     // parecía lleno). Charge todavía sin escala.
 
     const val KW_POWER = 42.0
+    /** 100 % del arco Charge ≈ 21 kW en las ruedas ≈ 18 kW a la batería (provisorio: 32 fotos en bajadas parejas, 2–7-dic). */
+    const val KW_CHARGE = 18.0
     private const val P0 = 180; private const val PEND = 338; private const val CEND = 22
 
     /** Dónde está el anillo en la foto del sensor (fracciones del cuadro completo) y cuánto girar para enderezarlo. */
@@ -113,8 +115,12 @@ object Anillo {
     }
 
     class Estimacion(val power: Double?, val charge: Double?, val pistaP: Double, val pistaC: Double, val patch: Bitmap) {
-        /** kW de batería (solo tracción: Charge sin calibrar). */
-        val kw: Double? get() = power?.takeIf { (charge ?: 0.0) <= 0.0 }?.let { it * KW_POWER }
+        /** kW de batería: positivo traccionando, negativo regenerando. */
+        val kw: Double? get() = when {
+            charge != null && charge > 0 -> -charge * KW_CHARGE
+            power != null -> power * KW_POWER
+            else -> null
+        }
     }
 
     /**
