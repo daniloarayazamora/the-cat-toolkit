@@ -155,19 +155,24 @@ object Anillo {
             }
             return k
         }
-        fun arc(range: IntProgression, tail: IntRange, blue: Boolean): Pair<Double?, Double> {
-            val base = tail.map { thick(it, blue) }.sorted().let { it[it.size / 2].toDouble() }
-            if (base >= 9) return null to base            // pista borrosa o arco lleno: no se puede medir
-            val thr = maxOf(base * 1.6, base + 4)
+        // 7-dic tarde (viaje de día por la ciudad): la pista delgada se ve azul y engrosada por el desenfoque (4–8 de 19)
+        // y al final del arco a veces no se ve (0): con la base tomada ahí, la pista entera pasaba por relleno y marcaba
+        // 50–80 % con 3–8 kW. Ahora la base es el cuartil bajo de todo el arco (con menos de 75 % lleno es pista) y el
+        // relleno tiene que cubrir al menos 9 de 19. Contra la física: 100 % ≈ 37,6 kW en las ruedas, igual que de noche.
+        fun arc(range: IntProgression, blue: Boolean): Pair<Double?, Double> {
+            val prof = range.map { thick(it, blue) }
+            val base = prof.sorted()[prof.size / 4].toDouble()
+            if (base >= 9) return null to base            // pista borrosa o arco casi lleno: no se puede medir
+            val thr = maxOf(base * 1.6, base + 4, 9.0)
             var last: Int? = null; var gap = 0
-            for (d in range) {
-                if (thick(d, blue) >= thr) { last = d; gap = 0 } else if (++gap > 4) break
+            for ((i, d) in range.withIndex()) {
+                if (prof[i] >= thr) { last = d; gap = 0 } else if (++gap > 4) break
             }
             val f = last?.let { kotlin.math.abs(it - P0).toDouble() / (if (blue) PEND - P0 else P0 - CEND) } ?: 0.0
             return f.coerceIn(0.0, 1.0) to base
         }
-        val (fp, bp) = arc(182..PEND, 310..PEND, true)
-        val (fc, bc) = arc(178 downTo CEND, CEND..50, false)
+        val (fp, bp) = arc(182..PEND, true)
+        val (fc, bc) = arc(178 downTo CEND, false)
         if (fp == null && fc == null) { up.recycle(); return null }
         return Estimacion(fp, fc, bp, bc, up)
     }

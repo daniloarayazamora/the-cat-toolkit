@@ -154,6 +154,9 @@ object Drive {
     // ---------- Batería en vivo (lecturas del Sidekick) y estimación bajo 10 % ----------
     /** Última batería leída en el tablero durante el viaje y en qué km del viaje; bajo 10 % el tablero muestra "--". */
     @Volatile private var dashSoc: Double? = null
+    /** Última lectura aceptada del tablero, para el registro por segundo (7-dic: carga_pct salía siempre vacía). */
+    @Volatile private var readSoc: Int? = null
+    @Volatile private var readSocAt = 0L
     private var doubtSoc: Int? = null
     private var doubtAt = 0L
     private var dashKm = 0.0
@@ -178,6 +181,7 @@ object Drive {
         }
         doubtSoc = null
         if (soc != null && soc in 10..100) { dashSoc = soc.toDouble(); dashKm = km; below10 = false; lowSpoken = 100
+            readSoc = soc; readSocAt = System.currentTimeMillis()
             prefs(app).edit().putInt("sidekick_soc", soc).putLong("sidekick_ms", System.currentTimeMillis()).apply() }
         else if (low && !below10) {
             // Recién pasó bajo 10 %: se parte de 9,5 y se descuenta según lo que se maneja
@@ -429,7 +433,7 @@ object Drive {
         savedEnd = false
         carSeen = CarLink.connected == true; carGone = false
         wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live(Tolls.hasTag(app))
-        dashSoc = null; dashKm = 0.0; below10 = false; lowSpoken = 100; overLimit = OverLimit()
+        dashSoc = null; readSoc = null; dashKm = 0.0; below10 = false; lowSpoken = 100; overLimit = OverLimit()
         val ext = Charger.endExternal(app)
         startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
         startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
@@ -697,7 +701,7 @@ object Drive {
                 gpsSpeedKmh = loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
                 gpsAccuracy = loc?.takeIf { it.hasAccuracy() }?.accuracy,
                 // 7-dic: todo lo que sirva para aprender después: la velocidad que lee el Sidekick (anuncio Bluetooth reciente)
-                dashSpeed = sidekickSpeed(wall), soc = e.soc, odometer = null, range = null, charging = false,
+                dashSpeed = sidekickSpeed(wall), soc = e.soc ?: readSoc?.takeIf { wall - readSocAt < 60_000 }, odometer = null, range = null, charging = false,
                 gradePercent = e.estimator.gradePercent()?.let { e.gradeBias.correct(it) },
                 pressureHpa = pressureHpa, cruise = false,
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
