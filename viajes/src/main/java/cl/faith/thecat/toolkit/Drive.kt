@@ -101,6 +101,8 @@ object Drive {
     private var recorder: TripRecorder? = null
     private var location: Location? = null
     private var pressureAlt: Double? = null
+    /** Presión del barómetro (hPa), para el registro del viaje (7-dic). */
+    @Volatile private var pressureHpa: Float? = null
     private var lastSaved = 0L
     private var savedEnd = false
     private var lastMovingMs = 0L
@@ -504,7 +506,7 @@ object Drive {
             when (e.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> engine?.onAccel(e.timestamp / 1_000_000,
                     vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
-                Sensor.TYPE_PRESSURE -> pressureAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble()
+                Sensor.TYPE_PRESSURE -> { pressureHpa = e.values[0]; pressureAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble() }
             }
         }
         override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -678,9 +680,10 @@ object Drive {
                 gpsAlt = loc?.takeIf { it.hasAltitude() }?.altitude,
                 gpsSpeedKmh = loc?.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
                 gpsAccuracy = loc?.takeIf { it.hasAccuracy() }?.accuracy,
-                dashSpeed = null, soc = e.soc, odometer = null, range = null, charging = false,
+                // 7-dic: todo lo que sirva para aprender después: la velocidad que lee el Sidekick (anuncio Bluetooth reciente)
+                dashSpeed = sidekickSpeed(wall), soc = e.soc, odometer = null, range = null, charging = false,
                 gradePercent = e.estimator.gradePercent()?.let { e.gradeBias.correct(it) },
-                pressureHpa = null, cruise = false,
+                pressureHpa = pressureHpa, cruise = false,
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
                 headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) },
                 hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
@@ -766,6 +769,17 @@ object Drive {
         else walkSinceMs = 0L
         if (aaOff && kmh < 3 && stoppedMs > 60_000) return "Android Auto desconectado y 1 min detenido"
         return null
+    }
+
+    private var skSpeedAt = 0L
+    private var skSpeed: Int? = null
+    /** Velocidad del tablero que leyó el Sidekick hace menos de 15 s (la prefs se lee a lo más cada 2 s). */
+    private fun sidekickSpeed(wall: Long): Int? {
+        if (wall - skSpeedAt > 2_000) {
+            skSpeedAt = wall
+            skSpeed = CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 15_000 && it.has("vel") }?.optInt("vel")
+        }
+        return skSpeed
     }
 
     // ------------------------------------------------------------ ABRP

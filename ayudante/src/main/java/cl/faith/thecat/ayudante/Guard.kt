@@ -255,13 +255,16 @@ class Guard(
             } else return "sin conexión (o falló la subida)"
         }
         val now = System.currentTimeMillis()
+        // Todos los CSV de cada viaje (lecturas, anillo, aceleraciones…; 7-dic: todo lo que sirva para aprender), los chicos
         File(ctx.getExternalFilesDir(null), "viajes").listFiles()?.sortedBy { it.name }?.takeLast(10)?.forEach { d ->
-            val f = File(d, "lecturas.csv")
-            if (!f.exists() || now - f.lastModified() < 5 * 60_000L) return@forEach   // viaje en curso
-            val k = "informe_" + d.name
-            if (prefs.getLong(k, 0L) >= f.lastModified()) return@forEach
-            if (upload("sidekick-lecturas-${d.name}.csv", "text/csv", f.readBytes(), folder) != null) {
-                prefs.edit().putLong(k, f.lastModified()).apply(); done += d.name
+            d.listFiles { f -> f.name.endsWith(".csv") && f.length() in 1..4_000_000 }?.forEach { f ->
+                if (now - f.lastModified() < 5 * 60_000L) return@forEach   // viaje en curso
+                val base = f.name.removeSuffix(".csv")
+                val k = if (base == "lecturas") "informe_" + d.name else "informe_${base}_" + d.name
+                if (prefs.getLong(k, 0L) >= f.lastModified()) return@forEach
+                if (upload("sidekick-$base-${d.name}.csv", "text/csv", f.readBytes(), folder) != null) {
+                    prefs.edit().putLong(k, f.lastModified()).apply(); done += "$base ${d.name}"
+                }
             }
         }
         if (done.isNotEmpty()) log("informes subidos a Drive: ${done.joinToString(", ")}")

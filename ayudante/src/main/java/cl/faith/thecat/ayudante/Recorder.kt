@@ -179,14 +179,15 @@ class Recorder(
                         }
                     }
                     save(jpg, t0)
-                    if (frames % 15 == 1) runCatching { look(jpg) }.onFailure { log("grabador: lectura $it") }
+                    // 7-dic: cada ~5 s (antes 15): más lecturas del %, la velocidad y el anillo para aprender la potencia
+                    if (frames % 5 == 1) runCatching { look(jpg) }.onFailure { log("grabador: lectura $it") }
                 }
                 Thread.sleep((EVERY_MS - (System.currentTimeMillis() - t0)).coerceAtLeast(50))
             } catch (e: Exception) { log("grabador: $e"); Thread.sleep(2_000) }
         }
     }
 
-    /** Cada ~15 s intenta leer el tablero (para el indicador "veo bien" del Moto). */
+    /** Cada ~5 s intenta leer el tablero (para el indicador "veo bien" del Moto). */
     private fun look(jpg: ByteArray) {
         val z = cam.zone?.let { Tablero.margin(it, 0.15f) }
         val bmp = if (z != null) {
