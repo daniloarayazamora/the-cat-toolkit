@@ -206,6 +206,14 @@ class Recorder(
                 if (up !== src) up.recycle(); if (src !== bmp) src.recycle()
             }
         }
+        // Anillo Power/Charge (7-dic): su perfil queda en anillo.csv del viaje, para deducir después la potencia
+        val dd0 = dir
+        if (dd0 != null && o.words.any { it.t.equals("Power", true) }) runCatching {
+            val src = if (flipped) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(180f) }, true) else bmp
+            val up = Giro.upright(src)
+            Anillo.registrar(dd0, lastPhotoAt, up, o.words, Vision.parse(o.words))
+            if (up !== src) up.recycle(); if (src !== bmp) src.recycle()
+        }
         bmp.recycle()
         val words = o.lines
         // Mensajes del tablero ("Turn power switch off before leaving the vehicle"…): aunque no se lea lo demás.

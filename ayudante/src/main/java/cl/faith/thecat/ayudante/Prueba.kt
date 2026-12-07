@@ -158,6 +158,7 @@ class Prueba(
             if (Vision.isDashboard(words) && Vision.lastFlipped) Tablero.upsideDown = !flipped   // leído de cabeza sin girar la imagen
             lastDash = d
             if (Vision.isDashboard(words)) share(raw, d, t)
+            crop?.let { Anillo.registrar(dir, t, it, o.words, d) }
             d.bat?.let { read += "Batería $it %" }
             d.rangeKm?.let { read += "Autonomía $it km" }
             d.speed?.let { read += "$it km/h" }
