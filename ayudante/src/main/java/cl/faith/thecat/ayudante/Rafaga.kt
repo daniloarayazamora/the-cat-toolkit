@@ -1,0 +1,73 @@
+package cl.faith.thecat.ayudante
+
+import android.graphics.Bitmap
+
+/**
+ * Combina los recortes del tablero de una ráfaga ([Cam.shootBurst], 7-dic, idea del usuario). Antes de combinar se
+ * alinean (el teléfono vibra en el soporte: unos píxeles entre foto y foto).
+ *  - Promedio (de noche, fotos cortas con ISO alto): se va el ruido y queda nítido.
+ *  - Mediana (de día): en cada punto el valor del medio; los reflejos que se mueven por el vidrio desaparecen.
+ */
+object Rafaga {
+    class Resultado(val bmp: Bitmap, val shifts: List<Pair<Int, Int>>)
+
+    /** [frames] del mismo tamaño (se reciclan todas menos la devuelta). */
+    fun combinar(frames: List<Bitmap>, media: Boolean): Resultado {
+        val base = frames.first()
+        if (frames.size < 2) return Resultado(base, listOf(0 to 0))
+        val w = base.width; val h = base.height
+        val px = frames.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) } }
+        val lum = px.map { a -> IntArray(a.size) { i -> val c = a[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
+        val shifts = ArrayList<Pair<Int, Int>>().apply { add(0 to 0) }
+        for (k in 1 until frames.size) shifts.add(align(lum[0], lum[k], w, h))
+        val outPx = IntArray(w * h)
+        val n = frames.size
+        val r = IntArray(n); val g = IntArray(n); val bl = IntArray(n)
+        for (y in 0 until h) for (x in 0 until w) {
+            var m = 0
+            for (k in 0 until n) {
+                val (dx, dy) = shifts[k]
+                val xx = x + dx; val yy = y + dy
+                if (xx !in 0 until w || yy !in 0 until h) continue
+                val c = px[k][yy * w + xx]
+                r[m] = c shr 16 and 255; g[m] = c shr 8 and 255; bl[m] = c and 255; m++
+            }
+            outPx[y * w + x] = if (media || m < 3) (0xFF shl 24) or (avg(r, m) shl 16) or (avg(g, m) shl 8) or avg(bl, m)
+                else (0xFF shl 24) or (med(r, m) shl 16) or (med(g, m) shl 8) or med(bl, m)
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(outPx, 0, w, 0, 0, w, h)
+        frames.forEach { it.recycle() }
+        return Resultado(out, shifts)
+    }
+
+    private fun avg(a: IntArray, m: Int): Int { var s = 0; for (i in 0 until m) s += a[i]; return if (m == 0) 0 else s / m }
+    private fun med(a: IntArray, m: Int): Int { java.util.Arrays.sort(a, 0, m); return a[m / 2] }
+
+    /** Desplazamiento (dx, dy) de [b] respecto de [a]: primero grueso a media resolución (±16 px), después ±1 px. */
+    private fun align(a: IntArray, b: IntArray, w: Int, h: Int): Pair<Int, Int> {
+        fun cost(dx: Int, dy: Int, step: Int): Double {
+            var s = 0L; var n = 0
+            val m = 20
+            var y = m
+            while (y < h - m) {
+                val yy = y + dy
+                if (yy in 0 until h) {
+                    var x = m
+                    while (x < w - m) {
+                        val xx = x + dx
+                        if (xx in 0 until w) { s += kotlin.math.abs(a[y * w + x] - b[yy * w + xx]); n++ }
+                        x += step
+                    }
+                }
+                y += step
+            }
+            return if (n < 50) Double.MAX_VALUE else s.toDouble() / n
+        }
+        var best = 0 to 0; var bc = cost(0, 0, 4)
+        for (dy in -16..16 step 2) for (dx in -16..16 step 2) { val c = cost(dx, dy, 4); if (c < bc) { bc = c; best = dx to dy } }
+        val (cx, cy) = best; bc = cost(cx, cy, 2)
+        for (dy in cy - 1..cy + 1) for (dx in cx - 1..cx + 1) { val c = cost(dx, dy, 2); if (c < bc) { bc = c; best = dx to dy } }
+        return best
+    }
+}

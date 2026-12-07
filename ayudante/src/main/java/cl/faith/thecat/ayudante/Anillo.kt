@@ -3,6 +3,7 @@ package cl.faith.thecat.ayudante
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Rect
+import android.graphics.RectF
 import java.io.File
 
 /**
@@ -78,6 +79,103 @@ object Anillo {
         runCatching {
             if (!f.exists()) f.writeText("t_ms,vel_kmh,bateria_pct,cx,cy,radio_px,perfil36\n")
             f.appendText(listOf(t, d?.speed, d?.bat, m.cx, m.cy, m.r, m.perfil).joinToString(",") { it?.toString() ?: "" } + "\n")
+        }
+    }
+
+    // ------------------------------------------------------------------ Estimación en cada foto (7-dic, etapa 2)
+    //
+    // Análisis del viaje del 7-dic (331 fotos cruzadas con la física): el arco Power tiene una pista delgada y encima un
+    // relleno grueso que parte del "0" (180°) y avanza hacia el "100%" (~338°); el Charge igual hacia abajo (180° → ~22°).
+    // 100 % del arco Power ≈ 37 kW en las ruedas ≈ [KW_POWER] kW de batería, lineal. El relleno se reconoce comparándolo
+    // con el grosor de la propia pista al final del arco (las fotos movidas engrosan la pista: con un umbral fijo el arco
+    // parecía lleno). Charge todavía sin escala.
+
+    const val KW_POWER = 42.0
+    private const val P0 = 180; private const val PEND = 338; private const val CEND = 22
+
+    /** Dónde está el anillo en la foto del sensor (fracciones del cuadro completo) y cuánto girar para enderezarlo. */
+    class Pos(val fx: Float, val fy: Float, val fr: Float, val deg: Int, val at: Long)
+    @Volatile var pos: Pos? = null; private set
+
+    /**
+     * Con el anillo medido en la imagen enderezada ([m]), guarda su posición en la foto del sensor. [w]×[h]: el recorte
+     * antes de enderezar, que cubre [z] (fracciones del cuadro); [deg]: grados que se giró para enderezar.
+     */
+    fun ubicar(m: Medida, w: Int, h: Int, z: RectF, deg: Int) {
+        val d = ((deg % 360) + 360) % 360
+        val (x, y) = when (d) {
+            90 -> m.cy to (h - 1 - m.cx)
+            180 -> (w - 1 - m.cx) to (h - 1 - m.cy)
+            270 -> (w - 1 - m.cy) to m.cx
+            else -> m.cx to m.cy
+        }
+        pos = Pos(z.left + x.toFloat() / w * z.width(), z.top + y.toFloat() / h * z.height(), m.r.toFloat() / w * z.width(), d, System.currentTimeMillis())
+    }
+
+    class Estimacion(val power: Double?, val charge: Double?, val pistaP: Double, val pistaC: Double, val patch: Bitmap) {
+        /** kW de batería (solo tracción: Charge sin calibrar). */
+        val kw: Double? get() = power?.takeIf { (charge ?: 0.0) <= 0.0 }?.let { it * KW_POWER }
+    }
+
+    /**
+     * Mide el relleno en un recorte [crop] que cubre [z] del cuadro de [fw]×[fh] px. Null si no se sabe dónde está el
+     * anillo (se ubica con el OCR cada ~5 s), si quedó fuera del recorte o si las dos pistas están borrosas.
+     */
+    fun estimar(crop: Bitmap, z: RectF, fw: Int, fh: Int): Estimacion? {
+        val p = pos?.takeIf { System.currentTimeMillis() - it.at < 120_000 } ?: return null
+        val sx = crop.width / (z.width() * fw); val sy = crop.height / (z.height() * fh)
+        val cx = (p.fx - z.left) * fw * sx; val cy = (p.fy - z.top) * fh * sy
+        val r = p.fr * fw * sx
+        if (r < 12) return null
+        val hs = (r * 1.35f).toInt()
+        val l = (cx - hs).toInt(); val t = (cy - hs).toInt()
+        if (l < 0 || t < 0 || l + 2 * hs > crop.width || t + 2 * hs > crop.height) return null
+        val sq = Bitmap.createBitmap(crop, l, t, 2 * hs, 2 * hs)
+        val up = if (p.deg == 0) sq else Bitmap.createBitmap(sq, 0, 0, sq.width, sq.height, android.graphics.Matrix().apply { postRotate(p.deg.toFloat()) }, true).also { sq.recycle() }
+        val n = up.width
+        val px = IntArray(n * up.height).also { up.getPixels(it, 0, n, 0, 0, n, up.height) }
+        val c = n / 2f
+        val hsv = FloatArray(3)
+        // Grosor coloreado a lo ancho del anillo (19 puntos en ±18 % del radio) en el ángulo [deg]
+        fun thick(deg: Int, blue: Boolean): Int {
+            val a = Math.toRadians(deg.toDouble()); val ca = kotlin.math.cos(a); val sa = kotlin.math.sin(a)
+            var k = 0
+            for (i in -9..9) {
+                val rr = r + i * r * 0.02
+                val x = (c + rr * ca).toInt(); val y = (c + rr * sa).toInt()
+                if (x !in 0 until n || y !in 0 until up.height) continue
+                Color.colorToHSV(px[y * n + x], hsv)
+                if (hsv[1] > 0.30f && hsv[2] > 0.28f && (if (blue) hsv[0] in 175f..250f else hsv[0] >= 80f && hsv[0] < 175f)) k++
+            }
+            return k
+        }
+        fun arc(range: IntProgression, tail: IntRange, blue: Boolean): Pair<Double?, Double> {
+            val base = tail.map { thick(it, blue) }.sorted().let { it[it.size / 2].toDouble() }
+            if (base >= 9) return null to base            // pista borrosa o arco lleno: no se puede medir
+            val thr = maxOf(base * 1.6, base + 4)
+            var last: Int? = null; var gap = 0
+            for (d in range) {
+                if (thick(d, blue) >= thr) { last = d; gap = 0 } else if (++gap > 4) break
+            }
+            val f = last?.let { kotlin.math.abs(it - P0).toDouble() / (if (blue) PEND - P0 else P0 - CEND) } ?: 0.0
+            return f.coerceIn(0.0, 1.0) to base
+        }
+        val (fp, bp) = arc(182..PEND, 310..PEND, true)
+        val (fc, bc) = arc(178 downTo CEND, CEND..50, false)
+        if (fp == null && fc == null) { up.recycle(); return null }
+        return Estimacion(fp, fc, bp, bc, up)
+    }
+
+    /** Una fila por foto en anillo_seg.csv y el recorte del anillo, enderezado y sin pérdida, en anillo/. */
+    fun guardarSegundo(dir: File, t: Long, e: Estimacion, extra: String) {
+        runCatching {
+            val f = File(dir, "anillo_seg.csv")
+            if (!f.exists()) f.writeText("t_ms,power_pct,charge_pct,pista_power,pista_charge,kw_bateria_est,rafaga,exp_ms,iso\n")
+            fun pct(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.1f", it * 100) } ?: ""
+            f.appendText(listOf(t, pct(e.power), pct(e.charge), e.pistaP.toInt(), e.pistaC.toInt(),
+                e.kw?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "", extra).joinToString(",") + "\n")
+            val d = File(dir, "anillo").apply { mkdirs() }
+            File(d, "anillo_$t.png").outputStream().use { e.patch.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }

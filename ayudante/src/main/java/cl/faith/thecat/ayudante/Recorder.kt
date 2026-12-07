@@ -32,6 +32,8 @@ class Recorder(
     private val say: (String) -> Unit,
     /** Saca una foto y devuelve el JPEG completo (bloqueante). */
     private val takePhoto: () -> ByteArray?,
+    /** Ráfaga de [n] fotos ([Cam.shootBurst]); null si la cámara no está. */
+    private val takeBurst: (Int) -> Cam.Burst? = { null },
 ) : SensorEventListener {
     @Volatile var active = false; private set
     @Volatile private var auto = false
@@ -151,7 +153,10 @@ class Recorder(
                 }
                 if (!moving) { stop(); continue }
                 val t0 = System.currentTimeMillis()
-                val jpg = takePhoto()
+                // 7-dic: con el tablero bloqueado, ráfaga de 3 (ver [Rafaga]); buscándolo, una sola foto
+                val burst = if (cam.zone != null && Encuadre.zona != null && Encuadre.suspect() == null)
+                    runCatching { takeBurst(BURST) }.getOrNull() else null
+                val jpg = burst?.jpgs?.firstOrNull() ?: takePhoto()
                 if (jpg != null) {
                     lastPhotoAt = t0
                     // Encuadre bloqueado (7-dic, [Encuadre]): mientras sirva no se busca nada; solo si el teléfono se movió o
@@ -186,9 +191,12 @@ class Recorder(
                             correct("tablero", "No leo el tablero. Mueve el teléfono para que vea la velocidad.")
                         }
                     }
-                    save(jpg, t0)
+                    val crop = runCatching { save(jpg, t0, burst) }.onFailure { log("grabador: guardar $it") }.getOrNull()
                     // 7-dic: cada ~5 s (antes 15): más lecturas del %, la velocidad y el anillo para aprender la potencia
-                    if (frames % 5 == 1) runCatching { look(jpg) }.onFailure { log("grabador: lectura $it") }
+                    if (frames % 5 == 1) runCatching { look(jpg, crop) }.onFailure { log("grabador: lectura $it") }
+                    // Anillo en cada foto (ubicado por el OCR): potencia por segundo
+                    if (crop != null) runCatching { ring(crop.first, crop.second, t0, burst) }.onFailure { log("grabador: anillo $it") }
+                    crop?.first?.recycle()
                 }
                 Thread.sleep((EVERY_MS - (System.currentTimeMillis() - t0)).coerceAtLeast(50))
             } catch (e: Exception) { log("grabador: $e"); Thread.sleep(2_000) }
@@ -196,9 +204,10 @@ class Recorder(
     }
 
     /** Cada ~5 s intenta leer el tablero (para el indicador "veo bien" del Moto). */
-    private fun look(jpg: ByteArray) {
-        val z = cam.zone?.let { Tablero.margin(it, 0.15f) }
-        val bmp = if (z != null) {
+    private fun look(jpg: ByteArray, pre: Pair<Bitmap, Crop>? = null) {
+        val z = pre?.second?.z ?: cam.zone?.let { Tablero.margin(it, 0.15f) }
+        val own = pre == null
+        val bmp = if (pre != null) pre.first else if (z != null) {
             val dec = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)
             val r = Rect((z.left * dec.width).toInt(), (z.top * dec.height).toInt(), (z.right * dec.width).toInt(), (z.bottom * dec.height).toInt())
             dec.decodeRegion(r, BitmapFactory.Options().apply { inSampleSize = if (r.width() > 2400) 2 else 1 }).also { dec.recycle() }
@@ -223,10 +232,12 @@ class Recorder(
             val src = if (flipped) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(180f) }, true) else bmp
             val up = Giro.upright(src)
             Anillo.registrar(dd0, lastPhotoAt, up, o.words, Vision.parse(o.words))
+            // Dónde está el anillo en la foto del sensor: así se mide en cada foto, sin OCR
+            if (z != null) runCatching { Anillo.medir(up, o.words) }.getOrNull()?.let { m -> Anillo.ubicar(m, bmp.width, bmp.height, z, Giro.turn + if (flipped) 180 else 0) }
             okSoc?.let { Plantillas.guardar(ctx, up, o.words, it, lastPhotoAt) }
             if (up !== src) up.recycle(); if (src !== bmp) src.recycle()
         }
-        bmp.recycle()
+        if (own) bmp.recycle()
         val words = o.lines
         // Mensajes del tablero ("Turn power switch off before leaving the vehicle"…): aunque no se lea lo demás.
         // Dos veces seguidas el mismo, y cada uno a lo más una vez cada 10 min
@@ -364,22 +375,61 @@ class Recorder(
         cam.setZone(null)
     }
 
-    private fun save(jpg: ByteArray, t: Long) {
-        val d = dir ?: return
+    /** Recorte guardado: qué parte del cuadro ([z], fracciones) y el tamaño del cuadro completo. */
+    class Crop(val z: android.graphics.RectF, val fw: Int, val fh: Int)
+
+    /**
+     * Guarda el recorte del tablero (con la ráfaga, combinada: [Rafaga]) y lo devuelve (para leerlo y medir el anillo;
+     * lo recicla quien llama). Sin tablero, el cuadro completo a media resolución.
+     */
+    private fun save(jpg: ByteArray, t: Long, burst: Cam.Burst?): Pair<Bitmap, Crop>? {
+        val d = dir ?: return null
         frames++
         if (t - lastFull > 60_000) { File(d, "completa_$t.jpg").writeBytes(jpg); lastFull = t }
         val z = cam.zone?.let { Tablero.margin(it, 0.15f) }
         if (z == null) {
             // Sin pantalla encontrada: el cuadro completo a media resolución
-            val half = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 }) ?: return
+            val half = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 }) ?: return null
             File(d, "cuadro_$t.jpg").outputStream().use { half.compress(Bitmap.CompressFormat.JPEG, 85, it) }
-            half.recycle(); return
+            half.recycle(); return null
         }
-        val bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.size) ?: return
-        val r = Rect((z.left * bmp.width).toInt(), (z.top * bmp.height).toInt(), (z.right * bmp.width).toInt(), (z.bottom * bmp.height).toInt())
-        val crop = Bitmap.createBitmap(bmp, r.left, r.top, maxOf(1, r.width()), maxOf(1, r.height()))
+        fun region(j: ByteArray): Triple<Bitmap, Int, Int>? = runCatching {
+            val dec = android.graphics.BitmapRegionDecoder.newInstance(j, 0, j.size, false)!!
+            val r = Rect((z.left * dec.width).toInt(), (z.top * dec.height).toInt(), (z.right * dec.width).toInt(), (z.bottom * dec.height).toInt())
+            val fw = dec.width; val fh = dec.height
+            val b = dec.decodeRegion(r, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 })
+            dec.recycle(); Triple(b, fw, fh)
+        }.getOrNull()
+        val first = region(jpg) ?: return null
+        var crop = first.first
+        if (burst != null && burst.jpgs.size >= 2 && crop.width <= 2400) {
+            val rest = burst.jpgs.drop(1).mapNotNull { region(it)?.first }.filter { it.width == crop.width && it.height == crop.height }
+            if (rest.isNotEmpty()) {
+                val t1 = System.currentTimeMillis()
+                val res = Rafaga.combinar(listOf(crop) + rest, burst.shortened)
+                crop = res.bmp
+                if (t - lastBurstLog > 60_000) {
+                    lastBurstLog = t
+                    log("grabador: ráfaga de ${rest.size + 1} (${if (burst.shortened) "promedio" else "mediana"}, " +
+                        String.format(java.util.Locale.US, "%.1f ms ISO %s", burst.expMs ?: 0.0, burst.iso?.toString() ?: "auto") +
+                        ", movida ${res.shifts.joinToString(" ") { "${it.first},${it.second}" }} px) en ${System.currentTimeMillis() - t1} ms")
+                }
+            }
+        }
         File(d, "tablero_$t.jpg").outputStream().use { crop.compress(Bitmap.CompressFormat.JPEG, 90, it) }
-        crop.recycle(); bmp.recycle()
+        return crop to Crop(z, first.second, first.third)
+    }
+    private var lastBurstLog = 0L
+    @Volatile var onRing: ((Anillo.Estimacion) -> Unit)? = null
+
+    /** El anillo en esta foto: a anillo_seg.csv (y su recorte), y al Moto. */
+    private fun ring(crop: Bitmap, c: Crop, t: Long, burst: Cam.Burst?) {
+        val d = dir ?: return
+        val e = Anillo.estimar(crop, c.z, c.fw, c.fh) ?: return
+        val extra = listOf(burst?.jpgs?.size ?: 1, burst?.expMs?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "", burst?.iso ?: "").joinToString(",")
+        Anillo.guardarSegundo(d, t, e, extra)
+        runCatching { onRing?.invoke(e) }
+        e.patch.recycle()
     }
 
     override fun onSensorChanged(e: SensorEvent) {
@@ -406,6 +456,7 @@ class Recorder(
 
     companion object {
         const val EVERY_MS = 1_000L
+        const val BURST = 3
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
         const val MIN_FREE = 5L shl 30        // 5 GB

@@ -45,6 +45,19 @@ class MainActivity : Activity() {
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
+        ensureOpen()
+        lastShotAt = System.currentTimeMillis()
+        return cam.shootSync()?.jpg.also { lastShotAt = System.currentTimeMillis() }   // con el ajuste que eligió la prueba de cámara (o automático)
+    }
+
+    /** Ráfaga para el grabador (7-dic, [Cam.shootBurst]). */
+    @Synchronized private fun takeBurst(n: Int): Cam.Burst? {
+        ensureOpen()
+        lastShotAt = System.currentTimeMillis()
+        return cam.shootBurst(n).also { lastShotAt = System.currentTimeMillis() }
+    }
+
+    private fun ensureOpen() {
         // Modo estacionado: la cámara está cerrada; se abre y se espera (hasta 6 s)
         if (!cam.isOpen && !backReleased) {
             if (::ahorro.isInitialized) runCatching { ahorro.wake("foto") }
@@ -59,8 +72,6 @@ class MainActivity : Activity() {
                 while (!cam.isOpen && System.currentTimeMillis() - t0 < 6_000) Thread.sleep(200)
             }
         }
-        lastShotAt = System.currentTimeMillis()
-        return cam.shootSync()?.jpg.also { lastShotAt = System.currentTimeMillis() }   // con el ajuste que eligió la prueba de cámara (o automático)
     }
     private var act: Actions? = null   // sobre el BLE o el clásico, según cuál se activó
     private fun inp() = act ?: Actions(ble).also { act = it }
@@ -664,7 +675,8 @@ class MainActivity : Activity() {
         barrido = Barrido(this, cam, ::log)
         jac.blob = { pack(it) }
         cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))
-        rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }) { takePhoto() }
+        rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }, { takePhoto() }, { takeBurst(it) })
+        rec.onRing = { guard.noteRing(it.power, it.charge) }
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
         val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(

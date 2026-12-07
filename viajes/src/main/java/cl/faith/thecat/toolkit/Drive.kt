@@ -702,7 +702,9 @@ object Drive {
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
                 headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) },
                 hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
-                limitKmh = e.limit?.kmh, socEst = liveSoc()))
+                limitKmh = e.limit?.kmh, socEst = liveSoc(),
+                ringPower = sidekickRing(wall)?.first, ringCharge = sidekickRing(wall)?.second,
+                powerKwEst = sidekickRing(wall)?.first?.let { it * 42.0 / 100 }))
             // Velocidad contra el límite del mapa (para la nota del viaje, sin avisos): GPS, que no marca de más
             loc?.takeIf { it.hasSpeed() }?.let { l -> e.limit?.let { lim -> overLimit.feed(l.speed * 3.6, lim.kmh) } }
             lowBatteryTick()
@@ -795,6 +797,26 @@ object Drive {
             skSpeed = CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 15_000 && it.has("vel") }?.optInt("vel")
         }
         return skSpeed
+    }
+
+    private var skRingAt = 0L
+    private var skRing: Pair<Int?, Int?>? = null
+    /**
+     * Anillo del tablero que midió el Sidekick hace menos de 10 s (por el enlace en vivo): (% Power, % Charge), uno de
+     * los dos nulo. 7-dic: 100 % del arco Power ≈ 42 kW de batería; Charge todavía sin escala.
+     */
+    private fun sidekickRing(wall: Long): Pair<Int?, Int?>? {
+        if (wall - skRingAt > 900) {
+            skRingAt = wall
+            skRing = CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 10_000 }?.let { j ->
+                when {
+                    j.has("anillo_power") -> j.optInt("anillo_power") to null
+                    j.has("anillo_charge") -> null to j.optInt("anillo_charge")
+                    else -> null
+                }
+            }
+        }
+        return skRing
     }
 
     // ------------------------------------------------------------ ABRP

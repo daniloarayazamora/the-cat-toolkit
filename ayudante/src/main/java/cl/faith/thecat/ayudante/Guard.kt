@@ -123,8 +123,11 @@ class Guard(
         val st = byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
             endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte(), spd.toByte())
         statusSink?.invoke(st)
-        // El mismo estado por el enlace en vivo (Moto conectado): sin esperar el anuncio (que va cada 30 s)
-        liveStatus = st
+        // El mismo estado por el enlace en vivo (Moto conectado): sin esperar el anuncio (que va cada 30 s). Byte 11
+        // (7-dic, solo por el enlace: el anuncio no tiene espacio): anillo del tablero, 0–100 % de Power, 101–201 = 101 +
+        // % de Charge, 255 sin lectura de los últimos 10 s
+        val ring = ringCode.takeIf { System.currentTimeMillis() - ringAt < 10_000L } ?: 255
+        liveStatus = st + ring.toByte()
         if (live?.connected == true && liveBusy.compareAndSet(false, true)) liveExec.execute {
             try { liveStatus?.let { live?.send(Fcm.pack("vivo", JSONObject().put("b", android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)))) } }
             finally { liveBusy.set(false) }
@@ -136,6 +139,22 @@ class Guard(
     @Volatile private var liveStatus: ByteArray? = null
     private val liveBusy = java.util.concurrent.atomic.AtomicBoolean(false)
     private val liveExec = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    @Volatile private var ringCode = 255
+    @Volatile private var ringAt = 0L
+    @Volatile private var ringSentAt = 0L
+    /** Anillo medido en una foto (fracciones; null = borroso). Al Moto si cambió harto o cada 5 s. */
+    fun noteRing(power: Double?, charge: Double?) {
+        val code = when {
+            charge != null && charge > 0 -> 101 + (charge * 100).toInt().coerceIn(0, 100)
+            power != null -> (power * 100).toInt().coerceIn(0, 100)
+            else -> return
+        }
+        val now = System.currentTimeMillis()
+        val changed = kotlin.math.abs(code - ringCode) >= 5 || (code > 100) != (ringCode > 100)
+        ringCode = code; ringAt = now
+        if (changed || now - ringSentAt > 5_000) { ringSentAt = now; publishStatus() }
+    }
 
     @Volatile private var dashSpeed: Int? = null
     @Volatile private var dashSpeedAt = 0L

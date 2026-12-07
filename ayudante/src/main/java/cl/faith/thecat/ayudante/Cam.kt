@@ -134,15 +134,23 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         if (dev != null) return
         val map = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
         val size = map.getOutputSizes(ImageFormat.JPEG).filter { it.width <= 4800 }.maxBy { it.width * it.height }
-        reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 2).apply {
+        // 4 imágenes (7-dic): la ráfaga del grabador ([shootBurst]) entrega varias seguidas
+        reader = ImageReader.newInstance(size.width, size.height, ImageFormat.JPEG, 4).apply {
             setOnImageAvailableListener({ r ->
-                r.acquireLatestImage()?.use { img ->
-                    val buf = img.planes[0].buffer
-                    val bytes = ByteArray(buf.remaining()).also { buf.get(it) }
-                    out.writeBytes(bytes)
-                    onPhoto?.let { cb -> onPhoto = null; cb(bytes) }
-                    keepAs?.let { n -> File(ctx.getExternalFilesDir(null), "serie").apply { mkdirs() }.resolve(n).writeBytes(bytes); keepAs = null }
-                    log("foto lista ${img.width}x${img.height}")
+                while (true) {
+                    val img = runCatching { r.acquireNextImage() }.getOrNull() ?: break
+                    img.use {
+                        val buf = it.planes[0].buffer
+                        val bytes = ByteArray(buf.remaining()).also { b -> buf.get(b) }
+                        val bs = burstSink
+                        if (bs != null) bs(bytes)
+                        else {
+                            out.writeBytes(bytes)
+                            onPhoto?.let { cb -> onPhoto = null; cb(bytes) }
+                            keepAs?.let { n -> File(ctx.getExternalFilesDir(null), "serie").apply { mkdirs() }.resolve(n).writeBytes(bytes); keepAs = null }
+                            log("foto lista ${it.width}x${it.height}")
+                        }
+                    }
                 }
             }, h)
         }
@@ -263,29 +271,21 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         return done.poll(4, java.util.concurrent.TimeUnit.SECONDS)
     }
 
-    /** Foto con un [Ajuste] (o el perfil), esperando el JPEG y lo que la cámara informó. Bloqueante, de a una. */
-    @Synchronized fun shootSync(a: Ajuste? = profile): Shot? {
-        val d = dev ?: return null
-        val s = session ?: return null
-        val af = if (a?.afLock == true) runCatching { lockFocus(d, s) }.getOrNull() else null
-        val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
-        var res: android.hardware.camera2.TotalCaptureResult? = null
-        val resDone = java.util.concurrent.CountDownLatch(1)
-        onPhoto = { got.offer(it) }
-        val b = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
+    /** Pedido de foto con el [Ajuste]; [expMs]/[iso] pueden reemplazar los del ajuste (la ráfaga los acorta). */
+    private fun still(d: CameraDevice, a: Ajuste?, expMs: Double?, iso: Int?) = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
             addTarget(reader!!.surface)
             set(CaptureRequest.JPEG_QUALITY, 92.toByte())
             set(CaptureRequest.JPEG_ORIENTATION, 0)
             applyMetering()
             a?.ev?.let { v -> set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, evRange?.let { v.coerceIn(it.lower, it.upper) } ?: 0) }
-            if (a?.expMs != null) {
+            if (expMs != null) {
                 val er = ch.get(CameraCharacteristics.SENSOR_INFO_EXPOSURE_TIME_RANGE)!!
                 val sr = ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)!!
-                val ns = (a.expMs * 1e6).toLong().coerceIn(er.lower, er.upper)
+                val ns = (expMs * 1e6).toLong().coerceIn(er.lower, er.upper)
                 set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_OFF)
                 set(CaptureRequest.SENSOR_EXPOSURE_TIME, ns)
                 set(CaptureRequest.SENSOR_FRAME_DURATION, ns)
-                set(CaptureRequest.SENSOR_SENSITIVITY, (a.iso ?: 400).coerceIn(sr.lower, sr.upper))
+                set(CaptureRequest.SENSOR_SENSITIVITY, (iso ?: 400).coerceIn(sr.lower, sr.upper))
             }
             when {
                 a?.focusM != null -> {
@@ -297,7 +297,56 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
                 frozen -> { set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_OFF); frozenD?.let { set(CaptureRequest.LENS_FOCUS_DISTANCE, it) } }
                 else -> set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             }
+            }
+
+    @Volatile private var burstSink: ((ByteArray) -> Unit)? = null
+
+    /** Ráfaga: [jpgs] seguidas; [shortened] = cada una más corta que el ajuste (de noche: se promedian para quitar ruido). */
+    class Burst(val jpgs: List<ByteArray>, val shortened: Boolean, val expMs: Double?, val iso: Int?)
+
+    /**
+     * 7-dic (idea del usuario): [n] fotos seguidas en vez de una. De noche cada una con a lo más [maxExpMs] (sube el ISO
+     * para la misma luz): cada foto sale nítida aunque el auto vibre y al promediarlas se va el ruido del ISO alto. De
+     * día, las mismas fotos permiten quedarse con la mediana: los reflejos que se mueven por el vidrio desaparecen.
+     */
+    @Synchronized fun shootBurst(n: Int, a: Ajuste? = profile, maxExpMs: Double = 4.0): Burst? {
+        val d = dev ?: return null
+        val s = session ?: return null
+        var e = a?.expMs; var iso = a?.iso
+        var shortened = false
+        if (e != null && e > maxExpMs) {
+            val maxIso = minOf(3200, ch.get(CameraCharacteristics.SENSOR_INFO_SENSITIVITY_RANGE)?.upper ?: 3200)
+            val light = e * (iso ?: 400)
+            val ne = maxOf(maxExpMs, light / maxIso)
+            if (ne < e - 0.01) { iso = (light / ne).toInt(); e = ne; shortened = true }
         }
+        val got = java.util.concurrent.LinkedBlockingQueue<ByteArray>()
+        burstSink = { got.offer(it) }
+        try {
+            val req = still(d, a?.let { Ajuste(it.label, ev = it.ev, focusM = it.focusM) }, e, iso).build()
+            s.captureBurst(List(n) { req }, null, h)
+            val list = ArrayList<ByteArray>()
+            val until = System.currentTimeMillis() + 10_000
+            while (list.size < n) {
+                val j = got.poll(maxOf(1, until - System.currentTimeMillis()), java.util.concurrent.TimeUnit.MILLISECONDS) ?: break
+                list.add(j)
+            }
+            if (list.isEmpty()) return null
+            runCatching { out.writeBytes(list.first()) }
+            return Burst(list, shortened, e, iso)
+        } finally { burstSink = null }
+    }
+
+    /** Foto con un [Ajuste] (o el perfil), esperando el JPEG y lo que la cámara informó. Bloqueante, de a una. */
+    @Synchronized fun shootSync(a: Ajuste? = profile): Shot? {
+        val d = dev ?: return null
+        val s = session ?: return null
+        val af = if (a?.afLock == true) runCatching { lockFocus(d, s) }.getOrNull() else null
+        val got = java.util.concurrent.ArrayBlockingQueue<ByteArray>(1)
+        var res: android.hardware.camera2.TotalCaptureResult? = null
+        val resDone = java.util.concurrent.CountDownLatch(1)
+        onPhoto = { got.offer(it) }
+        val b = still(d, a, a?.expMs, a?.iso)
         s.capture(b.build(), object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(ss: CameraCaptureSession, r: CaptureRequest, t: android.hardware.camera2.TotalCaptureResult) { res = t; resDone.countDown() }
             override fun onCaptureFailed(ss: CameraCaptureSession, r: CaptureRequest, f: android.hardware.camera2.CaptureFailure) { resDone.countDown() }
