@@ -721,13 +721,13 @@ class MainActivity : Activity() {
         guard.onPark = { min -> runCatching { ahorro.forcePark(min) } }
         Thread { runCatching { ahorro.trimApps() }.onFailure { log("ahorro: apps ($it)") } }.start()
         runCatching { Portero.vibrateOnly(this, ::log) }
+        // 7-dic (pedido del usuario): sin confirmación: apenas baja y se verifica (sha256), se instala sola, ande o no el
+        // auto; al Moto solo se le avisa. Android no pregunta porque el Sidekick es quien se instaló a sí mismo.
         updater.onReady = { r -> if (pendingUpdate?.code != r.code) {
             pendingUpdate = r
-            // Al Moto como "actualizacion": allá sale una notificación con los botones Instalar / Seguir con la actual
-            guard.tellMoto("Versión nueva del Sidekick lista: ${r.name} (tienes la ${BuildConfig.VERSION_NAME})." +
-                (if (r.notes.isNotBlank()) "\n${r.notes}" else "") +
-                (if (rec.active) "" else "\nMientras no elijas, no graba."),
-                "actualizacion", org.json.JSONObject().put("version", r.code).put("nombre", r.name))
+            guard.tellMoto("Sidekick: instalando la versión nueva ${r.name} (tenía la ${BuildConfig.VERSION_NAME})." +
+                (if (r.notes.isNotBlank()) "\n${r.notes}" else ""))
+            installUpdate(r)
         } }
         updater.start()
         // Recién actualizado: se le cuenta al Moto
