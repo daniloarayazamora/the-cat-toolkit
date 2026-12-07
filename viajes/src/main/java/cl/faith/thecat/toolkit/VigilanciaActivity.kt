@@ -204,6 +204,13 @@ class VigilanciaActivity : Activity() {
         btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
+        // 7-dic (pedido del usuario): calibrar dónde poner el Sidekick sobre la pantalla; mientras se mueve dice qué cambiar
+        val calibrando = getSharedPreferences("vigilancia", 0).getBoolean("calibrando_posicion", false)
+        btn(if (calibrando) "⏹ Terminar calibración de posición (y ver el resumen)" else "📐 Calibrar posición sobre la pantalla (empezar)") {
+            getSharedPreferences("vigilancia", 0).edit().putBoolean("calibrando_posicion", !calibrando).apply()
+            if (calibrando) camCommand("posicion off", "camposicion", JSONObject().put("arg", "off"))
+            else camCommand("posicion on", "camposicion", JSONObject().put("arg", "on"))
+        }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
         // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet
         btn("🔋 Pila del Sidekick (por internet)") { send("estado", done = "Pedido. La respuesta llega como aviso en unos segundos.") }

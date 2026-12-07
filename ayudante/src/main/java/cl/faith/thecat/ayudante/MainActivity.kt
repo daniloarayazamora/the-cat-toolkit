@@ -42,12 +42,20 @@ class MainActivity : Activity() {
     private lateinit var guard: Guard
     private lateinit var prueba: Prueba
     private lateinit var barrido: Barrido
+    private lateinit var posicion: Posicion
 
     /** Saca una foto y espera el JPEG (bloqueante; de a una, la piden el Bluetooth y el grabador). */
     @Synchronized private fun takePhoto(): ByteArray? {
         ensureOpen()
         lastShotAt = System.currentTimeMillis()
         return cam.shootSync()?.jpg.also { lastShotAt = System.currentTimeMillis() }   // con el ajuste que eligió la prueba de cámara (o automático)
+    }
+
+    /** Foto con su distancia de foco, para la calibración de posición ([Posicion]). */
+    @Synchronized private fun takeShot(): Cam.Shot? {
+        ensureOpen()
+        lastShotAt = System.currentTimeMillis()
+        return cam.shootSync().also { lastShotAt = System.currentTimeMillis() }
     }
 
     /** Ráfaga para el grabador (7-dic, [Cam.shootBurst]). */
@@ -364,7 +372,7 @@ class MainActivity : Activity() {
      * libre, y recuerda las distancias que leyeron bien (5 lecturas) para usarlas si el autofoco se va lejos.
      */
     private fun keepFocus() {
-        if (focusBusy || (paused && !prueba.active) || barrido.active || !prefs.getBoolean("foco_auto", true)) return
+        if (focusBusy || (paused && !prueba.active) || barrido.active || posicion.active || !prefs.getBoolean("foco_auto", true)) return
         val now = System.currentTimeMillis()
         if (cam.frozen && Vision.leeAt != focusLastLee && Vision.leeAt > 0) {
             focusLastLee = Vision.leeAt; focusReads++
@@ -451,6 +459,11 @@ class MainActivity : Activity() {
                          else { val m = (n ?: 5).coerceIn(1, 30); runOnUiThread { startVerbose(m) }; "Modo verboso por $m min: el teléfono del auto dice lo que ve." }
             "prueba" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo prueba terminado." }
                         else { val m = (n ?: 10).coerceIn(1, 30); runOnUiThread { if (!prueba.active) startTest(m) }; "Modo prueba por $m min (pantalla encendida)." }
+            "posicion" -> if (a.getOrNull(1) == "off") posicion.stop().also { r -> guard.tellMoto(r) } else {
+                if (prueba.active) runOnUiThread { stopTest() }
+                Thread { runCatching { cam.releaseFocus() } }.start()
+                posicion.start()
+            }
             "barrido" -> when (a.getOrNull(1)) {
                 "off" -> { barrido.stop(); "Prueba de cámara detenida." }
                 "auto" -> { cam.profile = null; getSharedPreferences("camara", 0).edit().remove("perfil").apply(); "Cámara en automático." }
@@ -673,6 +686,13 @@ class MainActivity : Activity() {
         prueba = Prueba(this, cam, ::log) { takePhoto() }
         Encuadre.init(this, ::log)
         barrido = Barrido(this, cam, ::log)
+        // 7-dic: calibración de la posición sobre la pantalla de instrumentos (se inicia y termina desde el Moto)
+        posicion = Posicion(this, ::log, { takeShot() },
+            { release -> backReleased = release; runOnUiThread { if (release) cam.close() else cam.open() } },
+            { t -> say(t) },
+            { r -> val cur = cam.zone
+                if (cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.05f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.05f ||
+                    kotlin.math.abs(cur.width() - r.width()) > 0.05f) cam.setZone(android.graphics.RectF(r)) })
         jac.blob = { pack(it) }
         cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))
         rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }, { takePhoto() }, { takeBurst(it) })
@@ -800,7 +820,7 @@ class MainActivity : Activity() {
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
-            "verboso", "ves", "pausa", "reanudar", "barrido", "foco" -> log(remote(line) ?: "")
+            "verboso", "ves", "pausa", "reanudar", "barrido", "foco", "posicion" -> log(remote(line) ?: "")
             // leer [n]: interpreta las últimas n fotos del tablero de la última prueba (para revisar el intérprete)
             "leer" -> {
                 val dir = a.getOrNull(2)?.let { java.io.File(getExternalFilesDir(null), "prueba/$it") }
