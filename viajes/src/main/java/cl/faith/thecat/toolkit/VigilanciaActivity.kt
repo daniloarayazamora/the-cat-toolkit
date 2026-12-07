@@ -215,6 +215,8 @@ class VigilanciaActivity : Activity() {
             btn("📐 Calibrar posición sobre la pantalla (empezar)") { calib("on") }
             // 7-dic: teléfono en la columna, cámara hacia arriba: ¿serviría un lente esquina (+ gran angular de clip)?
             btn("📐 Calibrar en la columna (cámara hacia arriba, para lente esquina)") { calib("columna") }
+            // 7-dic: en el pilar entre la puerta delantera y la trasera, mirando la pantalla de lejos
+            btn("📐 Calibrar en el pilar (entre las puertas, sentado al volante)") { calib("pilar") }
         }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
         // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet

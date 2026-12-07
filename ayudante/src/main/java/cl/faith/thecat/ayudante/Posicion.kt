@@ -85,16 +85,35 @@ class Posicion(
      */
     @Volatile var columna = false; private set
 
-    fun start(columna: Boolean = false): String {
+    /**
+     * Modo pilar (7-dic, pedido del usuario): el teléfono en el pilar entre la puerta delantera y la trasera, mirando la
+     * pantalla de lejos (~1 m) por el lado del conductor. Se busca la pantalla, se lee un recorte a resolución completa
+     * y se mide el tamaño de los números, para ver si alcanza así o con un teleobjetivo 2x de clip, y si el conductor la tapa.
+     */
+    @Volatile var pilar = false; private set
+    private var vistaPilar = 0
+
+    fun start(modo: String = "pantalla"): String {
         if (active) return "La calibración ya está andando."
-        this.columna = columna
+        this.columna = modo == "columna"; this.pilar = modo == "pilar"; vistaPilar = 0
         active = true; val g = ++gen
         muestras.clear(); pos = 0; quietoDesde = 0; dichoPos = -1; dichoConsejo = ""; mejor = 0
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
-        dir = File(ctx.getExternalFilesDir(null), "calibracion/" + (if (columna) "columna_" else "") + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())).apply { mkdirs() }
+        dir = File(ctx.getExternalFilesDir(null), "calibracion/" + (if (columna) "columna_" else if (pilar) "pilar_" else "") + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())).apply { mkdirs() }
         File(dir, "muestras.csv").writeText("t_ms,posicion,camara,quieto,bajada_grados,giro_grados,foco_m,tablero,vel,bat,power_charge,digito_px,nitidez,reflejo,cortes,nota,consejo,foto\n")
         wideId = findWide()
         mainId = runCatching { ctx.getSystemService(CameraManager::class.java).let { m -> m.cameraIdList.first { m.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK } } }.getOrNull()
+        if (pilar) {
+            File(dir, "pilar.csv").writeText("t_ms,posicion,elevacion_grados,giro_grados,pantalla,segura,ancho_pct,centro_x,centro_y,lee,vel,bat,anillo,digito_px,nitidez,reflejo,nota,consejo,foto\n")
+            say("Calibración en el pilar. Siéntate al volante con las manos en el volante, apunta el teléfono a la pantalla y déjalo quieto en cada posición.")
+            Thread {
+                while (active && g == gen) {
+                    runCatching { step(0) }.onFailure { log("calibración pilar: $it") }
+                    Thread.sleep(400)
+                }
+            }.apply { isDaemon = true; name = "posicion" }.start()
+            return "Calibración en el pilar empezada: siéntate al volante, apunta a la pantalla y deja quieto el teléfono en cada posición."
+        }
         if (columna) {
             File(dir, "columna.csv").writeText("t_ms,posicion,camara,elevacion_grados,giro_grados,pantalla,segura,angulo_grados,tamano_grados,resto_con_prisma,cabe,lado,lee,espejo,nota,consejo,foto\n")
             say("Calibración para la columna. Pon el teléfono con la cámara hacia arriba y déjalo quieto en cada posición. Busco la pantalla al borde de la foto y te digo si un lente esquina serviría.")
@@ -159,9 +178,9 @@ class Posicion(
         if (!q) { quietoDesde = 0; Thread.sleep(300); return }
         if (quietoDesde == 0L) { quietoDesde = now; pos++; log("calibración: posición $pos (${bajada().toInt()}° hacia abajo)") }
         // Cámara normal siempre; gran angular una de cada dos (cuesta soltar y volver a abrir la normal)
-        val main = shoot()?.let { if (columna) columnaFoto(it.jpg, "normal", mainId, now) else analizar(it.jpg, "normal", it.focusD?.takeIf { d -> d > 0 }?.let { d -> 1.0 / d }, now) }
+        val main = shoot()?.let { if (pilar) pilarFoto(it.jpg, now) else if (columna) columnaFoto(it.jpg, "normal", mainId, now) else analizar(it.jpg, "normal", it.focusD?.takeIf { d -> d > 0 }?.let { d -> 1.0 / d }, now) }
         // En la columna la gran angular es la que más alcanza a ver la pantalla de lado: va en cada posición
-        val wide = if (columna) { if (wideId != null && wideOk != false && still()) wideShot()?.let { (jpg, _) -> columnaFoto(jpg, "gran_angular", wideId, System.currentTimeMillis()) } else null }
+        val wide = if (pilar) null else if (columna) { if (wideId != null && wideOk != false && still()) wideShot()?.let { (jpg, _) -> columnaFoto(jpg, "gran_angular", wideId, System.currentTimeMillis()) } else null }
                    else if (wideId != null && wideOk != false && n % 2 == 1 && still()) wideShot()?.let { (jpg, f) -> analizar(jpg, "gran_angular", f, System.currentTimeMillis()) } else null
         if (!still()) return   // se movió mientras sacaba: esa muestra no cuenta para los consejos
         val best = listOfNotNull(main, wide).maxByOrNull { it.nota } ?: return
@@ -338,6 +357,85 @@ class Posicion(
         return m
     }
 
+    /** Modo pilar: la pantalla vista de lejos; se lee un recorte a resolución completa y se miden los números. */
+    private fun pilarFoto(jpg: ByteArray, t: Long): Muestra {
+        val foto = "p${"%02d".format(pos)}_normal_$t.jpg"
+        dir?.let { File(it, foto).writeBytes(jpg) }
+        val zs = Tablero.find(jpg)
+        val z = zs.firstOrNull { it.seguro } ?: zs.firstOrNull()
+        z?.let { runCatching { meter(it.r) } }
+        var o = Vision.Ocr(emptyList(), emptyList()); var ss = 1
+        var nit = 0.0; var refl = 0.0
+        if (z != null) {
+            val dec = android.graphics.BitmapRegionDecoder.newInstance(jpg, 0, jpg.size, false)!!
+            val m = Tablero.margin(z.r, 0.15f)
+            val rect = Rect((m.left * dec.width).toInt(), (m.top * dec.height).toInt(), (m.right * dec.width).toInt(), (m.bottom * dec.height).toInt())
+            ss = if (rect.width() > 2400 || rect.height() > 2400) 2 else 1
+            val crop = dec.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = ss }); dec.recycle()
+            o = Vision.ocrEitherWay(crop).first
+            val (sat, _, sharp) = Prueba.stats(crop); nit = sharp; refl = sat
+            dir?.let { f -> File(f, foto.replace(".jpg", "_recorte.jpg")).outputStream().use { crop.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
+            crop.recycle()
+        } else {
+            val b = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 }); ss = 2
+            o = Vision.ocrEitherWay(b).first; b.recycle()
+        }
+        val lee = Vision.isDashboard(o.lines)
+        val d = Vision.parse(o.words)
+        val anillo = o.words.any { Regex("^P[o0]wer", RegexOption.IGNORE_CASE).containsMatchIn(it.t) }
+        val px = o.words.filter { it.t.count(Char::isDigit) >= 2 }.maxOfOrNull { it.r.height() }?.times(ss) ?: 0
+        val ancho = z?.u?.width() ?: 0f
+        val cx = (z?.u?.centerX() ?: 0.5f) - 0.5f; val cy = (z?.u?.centerY() ?: 0.5f) - 0.5f
+        if (z != null) vistaPilar = pos
+        val nota = (
+            (if (z != null) 20 else 0) + (if (lee) 15 else 0) + (if (d.speed != null) 15 else 0) + (if (d.bat != null) 15 else 0) + (if (anillo) 5 else 0) +
+            minOf(px, 60) * 20 / 60 + (if (nit >= 25) 10 else 0) - (if (refl > 0.02) 10 else 0)
+        ).coerceIn(0, 100)
+        val tele = if (ancho in 0.01f..0.42f) " Con un teleobjetivo 2x de clip los números medirían ${px * 2} píxeles y la pantalla seguiría cabiendo." else ""
+        val consejo = when {
+            z == null && !lee -> "No encuentro la pantalla: apunta el teléfono hacia el volante, o tu cabeza o brazo la están tapando."
+            abs(cx) > 0.3f || abs(cy) > 0.3f -> "La pantalla está muy " + (if (abs(cx) >= abs(cy)) (if (cx > 0) "a la derecha: gíralo a la derecha." else "a la izquierda: gíralo a la izquierda.")
+                else (if (cy > 0) "abajo: apúntalo más hacia abajo." else "arriba: apúntalo más hacia arriba."))
+            refl > 0.02 -> "Hay reflejo sobre la pantalla: súbelo o bájalo un poco en el pilar."
+            nit < 25 -> "Borroso: afírmalo bien, desde lejos cualquier movimiento se nota."
+            lee && d.speed != null && d.bat != null -> "Leo todo: " + "${d.speed} kilómetros por hora, batería ${d.bat} por ciento. Números de $px píxeles." + (if (px < 40) tele else "")
+            lee -> "Veo el tablero pero no leo todos los números; miden $px píxeles." + tele
+            ancho < 0.06f -> "La pantalla se ve muy chica, ${(ancho * 100).toInt()} por ciento del ancho: está muy lejos o muy de lado." + tele
+            else -> "Veo la pantalla pero no leo los números, miden unos $px píxeles." + tele
+        }
+        val m = Muestra(t, pos, "normal", true, bajada(), giro(), null, lee, d.speed, d.bat, anillo, px, nit, refl, emptySet(), nota, consejo, foto)
+        synchronized(muestras) { muestras += m }
+        dir?.let { f ->
+            fun x(v: Double?) = v?.let { String.format(Locale.US, "%.2f", it) } ?: ""
+            File(f, "pilar.csv").appendText(listOf(t, pos, x(-bajada()), x(giro()), if (z != null) 1 else 0, if (z?.seguro == true) 1 else 0,
+                (ancho * 100).toInt(), x(cx.toDouble()), x(cy.toDouble()), if (lee) 1 else 0, d.speed ?: "", d.bat ?: "", if (anillo) 1 else 0, px,
+                nit.toInt(), String.format(Locale.US, "%.3f", refl), nota, "\"$consejo\"", foto).joinToString(",") + "\n")
+        }
+        log("calibración pilar: ${z ?: "sin pantalla"} → $consejo")
+        return m
+    }
+
+    private fun resumenPilar(): String {
+        val ms = synchronized(muestras) { muestras.toList() }
+        val porPos = ms.groupBy { it.pos }
+        if (porPos.isEmpty()) return "Calibración del pilar terminada sin posiciones medidas (el teléfono no quedó quieto o no hubo fotos)."
+        val best = ms.maxBy { it.nota }
+        val sb = StringBuilder("Pilar: ${porPos.size} posiciones. ")
+        sb.append(when {
+            best.vel != null && best.bat != null -> "Desde el pilar sí lee: mejor la posición ${best.pos} (nota ${best.nota}, números de ${best.digitoPx} px).\n"
+            ms.any { it.tablero } -> "Ve el tablero pero no lee todo; con un teleobjetivo 2x de clip los números quedarían al doble (${best.digitoPx * 2} px).\n"
+            else -> "No logré leer desde el pilar en estas posiciones.\n"
+        })
+        for ((p, l) in porPos.entries.sortedByDescending { e -> e.value.maxOf { it.nota } }.take(5)) {
+            val b = l.maxBy { it.nota }
+            val leidas = l.count { it.vel != null || it.bat != null }
+            sb.append("· Posición $p: nota ${b.nota}, números de ${b.digitoPx} px, leyó en $leidas de ${l.size} fotos" +
+                (if (b.vel != null || b.bat != null) " (" + listOfNotNull(b.vel?.let { "$it km/h" }, b.bat?.let { "$it %" }).joinToString(", ") + ")" else "") + ".\n")
+        }
+        sb.append("Fotos y datos en el Sidekick: calibracion/${dir?.name}.")
+        return sb.toString()
+    }
+
     private fun resumenColumna(): String {
         val ms = synchronized(muestras) { muestras.toList() }
         val porPos = ms.groupBy { it.pos }
@@ -365,6 +463,7 @@ class Posicion(
 
     private fun resumen(): String {
         if (columna) return resumenColumna()
+        if (pilar) return resumenPilar()
         val porPos = synchronized(muestras) { muestras.groupBy { it.pos } }
         if (porPos.isEmpty()) return "Calibración terminada sin posiciones medidas (el teléfono no quedó quieto o no hubo fotos)."
         val filas = porPos.map { (p, ms) ->
