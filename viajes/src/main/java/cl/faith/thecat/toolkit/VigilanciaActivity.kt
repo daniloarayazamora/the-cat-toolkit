@@ -206,10 +206,15 @@ class VigilanciaActivity : Activity() {
         btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
         // 7-dic (pedido del usuario): calibrar dónde poner el Sidekick sobre la pantalla; mientras se mueve dice qué cambiar
         val calibrando = getSharedPreferences("vigilancia", 0).getBoolean("calibrando_posicion", false)
-        btn(if (calibrando) "⏹ Terminar calibración de posición (y ver el resumen)" else "📐 Calibrar posición sobre la pantalla (empezar)") {
-            getSharedPreferences("vigilancia", 0).edit().putBoolean("calibrando_posicion", !calibrando).apply()
-            if (calibrando) camCommand("posicion off", "camposicion", JSONObject().put("arg", "off"))
-            else camCommand("posicion on", "camposicion", JSONObject().put("arg", "on"))
+        fun calib(arg: String) {
+            getSharedPreferences("vigilancia", 0).edit().putBoolean("calibrando_posicion", arg != "off").apply()
+            camCommand("posicion $arg", "camposicion", JSONObject().put("arg", arg))
+        }
+        if (calibrando) btn("⏹ Terminar calibración de posición (y ver el resumen)") { calib("off") }
+        else {
+            btn("📐 Calibrar posición sobre la pantalla (empezar)") { calib("on") }
+            // 7-dic: teléfono en la columna, cámara hacia arriba: ¿serviría un lente esquina (+ gran angular de clip)?
+            btn("📐 Calibrar en la columna (cámara hacia arriba, para lente esquina)") { calib("columna") }
         }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
         // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet

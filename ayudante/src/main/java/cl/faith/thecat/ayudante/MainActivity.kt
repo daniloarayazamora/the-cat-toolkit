@@ -462,7 +462,7 @@ class MainActivity : Activity() {
             "posicion" -> if (a.getOrNull(1) == "off") posicion.stop().also { r -> guard.tellMoto(r) } else {
                 if (prueba.active) runOnUiThread { stopTest() }
                 Thread { runCatching { cam.releaseFocus() } }.start()
-                posicion.start()
+                posicion.start(a.getOrNull(1) == "columna")
             }
             "barrido" -> when (a.getOrNull(1)) {
                 "off" -> { barrido.stop(); "Prueba de cámara detenida." }
