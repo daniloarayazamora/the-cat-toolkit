@@ -393,10 +393,12 @@ class Posicion(
         ).coerceIn(0, 100)
         val tele = if (ancho in 0.01f..0.42f) " Con un teleobjetivo 2x de clip los números medirían ${px * 2} píxeles y la pantalla seguiría cabiendo." else ""
         val consejo = when {
-            z == null && !lee -> "No encuentro la pantalla: apunta el teléfono hacia el volante, o tu cabeza o brazo la están tapando."
-            abs(cx) > 0.3f || abs(cy) > 0.3f -> "La pantalla está muy " + (if (abs(cx) >= abs(cy)) (if (cx > 0) "a la derecha: gíralo a la derecha." else "a la izquierda: gíralo a la izquierda.")
-                else (if (cy > 0) "abajo: apúntalo más hacia abajo." else "arriba: apúntalo más hacia arriba."))
-            refl > 0.02 -> "Hay reflejo sobre la pantalla: súbelo o bájalo un poco en el pilar."
+            z == null && !lee -> "No encuentro la pantalla: ábrelo o ciérralo hasta apuntar al volante; si ya apunta, tu cabeza o tu brazo la están tapando: ponlo más arriba o más abajo."
+            // Mismas palabras que el diagrama del pilar: abrir = la cámara gira hacia el centro del auto (a la derecha en la
+            // foto), cerrar = hacia la puerta; inclinar = la cámara mira más alto o más bajo; más arriba/abajo = moverlo por el pilar
+            abs(cx) > 0.3f || abs(cy) > 0.3f -> "La pantalla está muy " + (if (abs(cx) >= abs(cy)) (if (cx > 0) "a la derecha: ábrelo, gira la cámara hacia el centro del auto." else "a la izquierda: ciérralo, gira la cámara hacia la puerta.")
+                else (if (cy > 0) "abajo: inclínalo hacia abajo." else "arriba: inclínalo hacia arriba."))
+            refl > 0.02 -> "Hay reflejo sobre la pantalla: ponlo un poco más arriba o más abajo en el pilar."
             nit < 25 -> "Borroso: afírmalo bien, desde lejos cualquier movimiento se nota."
             lee && d.speed != null && d.bat != null -> "Leo todo: " + "${d.speed} kilómetros por hora, batería ${d.bat} por ciento. Números de $px píxeles." + (if (px < 40) tele else "")
             lee -> "Veo el tablero pero no leo todos los números; miden $px píxeles." + tele
