@@ -743,11 +743,27 @@ object Charger {
     }, "abrp-soc").apply { isDaemon = true; start() }
 
     /**
+     * Carga no registrada, deducida (7-dic: el 6-dic llegó al Copec Voltex con 21 % y salió con 73 %, y no quedó en Cargas):
+     * el % de salida leído en el tablero supera en 5 o más al de la llegada anterior, pasaron 10 min o más y ninguna carga
+     * registrada cubre ese tiempo. Se guarda como carga (fuera o en casa según dónde estás) con los kWh de la batería.
+     */
+    fun detectCharge(c: Context, soc: Int, atMs: Long) {
+        val p = prefs(c)
+        val from = p.getInt("arrival_soc", -1).takeIf { it in 0..100 } ?: return
+        val arrivedMs = p.getLong("arrival_ms", 0L).takeIf { it > 0 } ?: return
+        if (soc < from + 5 || atMs - arrivedMs < 10 * 60_000L || atMs - arrivedMs > 3 * 24 * 3_600_000L) return
+        if (ChargeLog(c).all().any { it.optLong("fin") > arrivedMs && it.optLong("inicio") < atMs }) return
+        val err = registerManualCharge(c, from, soc, arrivedMs, atMs, null, "detectada")
+        Events.add(if (err == null) "carga deducida: llegaste con $from %% y sales con $soc %% (%.1f kWh)".format((soc - from) / 100.0 * BATTERY_KWH)
+                   else "carga deducida no guardada: $err")
+    }
+
+    /**
      * Carga registrada a mano (sin cargador conectado a la app, o en una electrolinera): queda en Cargas y en la planilla,
      * su % final pasa a ser el punto de partida del próximo viaje y se envía a ABRP. [kwh] null = se calcula con la batería.
      * Devuelve null si quedó guardada, o por qué no.
      */
-    fun registerManualCharge(c: Context, fromSoc: Int, toSoc: Int, startMs: Long, endMs: Long, kwh: Double?): String? {
+    fun registerManualCharge(c: Context, fromSoc: Int, toSoc: Int, startMs: Long, endMs: Long, kwh: Double?, source: String = "manual"): String? {
         if (toSoc !in 1..100 || fromSoc !in 0..99 || toSoc <= fromSoc) return "El % final tiene que ser mayor que el inicial"
         if (endMs - startMs < TooShort.MIN_MS) return "Las cargas de menos de 2 minutos no se registran"
         val pct = (toSoc - fromSoc).toDouble()
@@ -755,7 +771,7 @@ object Charger {
         val loc = Places.lastKnown(c)?.takeIf { System.currentTimeMillis() - it.time < 60 * 60_000L }
         val home = loc?.let { l -> (home(c) ?: Config.home(c))?.let { h -> distanceM(h.first, h.second, l.latitude, l.longitude) < 150 } } == true
         ChargeLog(c).save(ChargeLog.record(startMs, startMs, endMs, if (home) "casa" else "fuera", energy, pct, toSoc.toDouble(),
-            open = false, lat = loc?.latitude, lon = loc?.longitude).put("fuente", "manual"))
+            open = false, lat = loc?.latitude, lon = loc?.longitude).put("fuente", source))
         // Potencia que llegó a la batería en ese lugar (para estimar la próxima vez que cargues ahí)
         if (loc != null && !home) runCatching {
             ChargerSpots(c).record(loc.latitude, loc.longitude, pct / 100 * BATTERY_KWH / ((endMs - startMs) / 3_600_000.0), endMs)
@@ -773,7 +789,7 @@ object Charger {
                 sendSoc(toSoc, charging = false, label = "carga manual")
             }
         }
-        Events.add("carga registrada a mano: $fromSoc → $toSoc %")
+        if (source == "manual") Events.add("carga registrada a mano: $fromSoc → $toSoc %")
         return null
     }
 

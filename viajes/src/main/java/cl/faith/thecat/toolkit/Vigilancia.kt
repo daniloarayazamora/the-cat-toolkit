@@ -202,6 +202,7 @@ object Vigilancia {
             if (!Drive.active) { applyAsCurrent(c, soc, at, "salida sin viaje en curso"); return@post }
             if (at < Drive.startedAt - 5 * 60_000L) { Events.add("salida $soc % (Sidekick): es de antes del viaje, no se usa"); return@post }
             Drive.setStartSoc(soc)
+            runCatching { Charger.detectCharge(c, soc, at.takeIf { it > 0 } ?: System.currentTimeMillis()) }
             if (ArrivalPanel.departure) ArrivalPanel.hide()
             Events.add("salida: $soc % leído en el tablero por el Sidekick")
         }

@@ -154,6 +154,8 @@ object Drive {
     // ---------- Batería en vivo (lecturas del Sidekick) y estimación bajo 10 % ----------
     /** Última batería leída en el tablero durante el viaje y en qué km del viaje; bajo 10 % el tablero muestra "--". */
     @Volatile private var dashSoc: Double? = null
+    private var doubtSoc: Int? = null
+    private var doubtAt = 0L
     private var dashKm = 0.0
     @Volatile var below10 = false; private set
     private var lowSpoken = 100
@@ -162,6 +164,19 @@ object Drive {
     fun onDashBattery(soc: Int?, low: Boolean) = main.post {
         if (!active) return@post
         val km = engine?.trip?.km() ?: 0.0
+        // 7-dic: segunda revisión (la primera es la del Sidekick): un % muy distinto de lo estimado queda en duda hasta que
+        // otra lectura parecida lo confirme (5 min)
+        val est = liveSoc()
+        if (soc != null && soc in 10..100 && est != null && !below10 && kotlin.math.abs(soc - est) > 8) {
+            val now = System.currentTimeMillis()
+            val d = doubtSoc
+            if (d == null || kotlin.math.abs(soc - d) > 2 || now - doubtAt > 5 * 60_000L) {
+                doubtSoc = soc; doubtAt = now
+                Events.add("tablero $soc %% dudoso (estimo %.0f %%): espero otra lectura".format(est))
+                return@post
+            }
+        }
+        doubtSoc = null
         if (soc != null && soc in 10..100) { dashSoc = soc.toDouble(); dashKm = km; below10 = false; lowSpoken = 100
             prefs(app).edit().putInt("sidekick_soc", soc).putLong("sidekick_ms", System.currentTimeMillis()).apply() }
         else if (low && !below10) {

@@ -63,7 +63,7 @@ class Prueba(
 
     fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); batSent = null; batSentAt = 0L; log("prueba: terminada") }
 
-    override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f }
+    override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f; Encuadre.gravity(e.values[0], e.values[1], e.values[2]) }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
 
     /** Grados que la cámara (la de atrás) mira hacia abajo respecto del horizonte. */
@@ -86,7 +86,14 @@ class Prueba(
         if (Giro.label != lastGiro) { lastGiro = Giro.label; File(dir, "giro.txt").appendText("$t ${Giro.turn} ${Giro.label}\n") }
         // De día el tablero no se distingue por color: se ubica por sus textos y esa zona se sigue usando (y agrandando
         // con lo que se lee en el recorte) mientras siga leyéndose
-        val z = Tablero.find(jpg).firstOrNull() ?: textZone?.takeIf { t - textZoneAt < 30_000 } ?: Tablero.byText(jpg)
+        // 7-dic: con el encuadre bloqueado no se busca nada ([Encuadre]); solo si se movió el teléfono o no se lee hace rato
+        // se busca (cada 4 fotos, alternando con el bloqueo), y si no aparece se sigue con el bloqueo
+        val lock = Encuadre.zona
+        val why = Encuadre.suspect()
+        fun locked(r: RectF) = Tablero.Zona(RectF(r), r.width() * r.height(), 0, 0f, true, Giro.toUpright(r))
+        val z = if (lock != null && (why == null || n % 4 != 0)) locked(lock)
+            else Tablero.find(jpg).firstOrNull() ?: textZone?.takeIf { t - textZoneAt < 30_000 } ?: Tablero.byText(jpg) ?: lock?.let { locked(it) }
+        if (lock != null && why != null && Encuadre.sinceRead() > 45_000) fixes += "No leo el tablero hace ${Encuadre.sinceRead() / 1000} s ($why): lo estoy buscando."
         if (z == null) {
             Exposicion.update(cam, android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888), false)?.let { log("prueba: $it") }
             crop = null
@@ -152,6 +159,7 @@ class Prueba(
                 } else if (!Vision.isDashboard(words)) textZone = null
             }
             Vision.saw(true, Vision.isDashboard(words))
+            if (Vision.isDashboard(words) && fromCrop) Encuadre.read(ctx, r)
             val all = words.joinToString(" ")
             val raw = Vision.parse(o.words)
             val d = steady(raw)
@@ -159,6 +167,7 @@ class Prueba(
             lastDash = d
             if (Vision.isDashboard(words)) share(raw, d, t)
             crop?.let { Anillo.registrar(dir, t, it, o.words, d) }
+            SocCheck.last(ctx)?.takeIf { t - it.second < 5_000 }?.let { v -> crop?.let { Plantillas.guardar(ctx, it, o.words, v.first, t) } }
             d.bat?.let { read += "Batería $it %" }
             d.rangeKm?.let { read += "Autonomía $it km" }
             d.speed?.let { read += "$it km/h" }
@@ -199,7 +208,8 @@ class Prueba(
 
     private fun share(raw: Vision.Dash, d: Vision.Dash, t: Long) {
         raw.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
-        val bat = d.bat?.takeIf { raw.bat != null && (raw.odo != null || raw.rangeKm != null) }
+        // Validada igual que en el grabador (7-dic, [SocCheck]); con la lectura de esta foto, no la más repetida
+        val bat = if (raw.bat != null && (raw.odo != null || raw.rangeKm != null)) SocCheck.offer(ctx, raw.bat, raw.rangeKm, t) { log("prueba: $it") } else null
         if (bat != null && bat != batSent && t - batSentAt > 30_000) {
             batSent = bat; batSentAt = t; runCatching { onBattery?.invoke(bat, false) }
         } else if (bat == null && raw.lowBat && batSent != -1 && t - batSentAt > 30_000) {

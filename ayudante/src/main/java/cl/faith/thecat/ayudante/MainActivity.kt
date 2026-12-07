@@ -660,6 +660,7 @@ class MainActivity : Activity() {
         guard.meter = { z -> cam.setZone(android.graphics.RectF(z)) }
         guard.focus = { on -> if (on) cam.freezeFocus().first else { cam.releaseFocus(); "foco suelto" } }
         prueba = Prueba(this, cam, ::log) { takePhoto() }
+        Encuadre.init(this, ::log)
         barrido = Barrido(this, cam, ::log)
         jac.blob = { pack(it) }
         cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))

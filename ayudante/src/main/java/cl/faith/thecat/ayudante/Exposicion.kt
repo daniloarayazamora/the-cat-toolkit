@@ -54,14 +54,14 @@ object Exposicion {
     private var lightAtLastRaise = 0.0
 
     /**
-     * Reparte la luz (ms a ISO 400) entre tiempo e ISO: ISO 400 mientras el tiempo quepa en 20 ms (no sale movido);
+     * Reparte la luz (ms a ISO 400) entre tiempo e ISO: ISO 400 mientras el tiempo quepa en 10 ms (7-dic: con 20 ms andando de noche las letras salían movidas);
      * después sube el ISO hasta 1600 y solo al final el tiempo hasta 30 ms. Con mucha luz, bajo 1 ms baja el ISO.
      * 5-dic: antes, al bajar la luz desde 30 ms ISO 1600 bajaba solo el tiempo y quedaba en ISO 1600 (ruido).
      */
     private fun split(light: Double): Pair<Double, Int> = when {
         light <= 1.0 -> if (light >= 0.25) 1.0 to (light * 400).toInt() else maxOf(0.1, light * 4) to 100
-        light <= 20.0 -> light to 400
-        light <= 80.0 -> 20.0 to (400 * light / 20).toInt()
+        light <= 10.0 -> light to 400
+        light <= 40.0 -> 10.0 to (400 * light / 10).toInt()
         else -> minOf(30.0, light / 4) to 1600
     }
 

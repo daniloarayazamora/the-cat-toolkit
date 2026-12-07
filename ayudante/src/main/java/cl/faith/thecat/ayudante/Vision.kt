@@ -143,7 +143,7 @@ object Vision {
             if (iClock >= 0) clock = row[iClock].t.replace('.', ':')
             val leftPart = text(if (iClock >= 0) row.take(iClock) else row.takeWhile { !it.t.contains('%') })
             odoRx.find(leftPart)?.let { m -> odo = digits(m.groupValues[1]).filter(Char::isDigit).toIntOrNull()?.takeIf { it >= 10000 } }
-            if (iPct >= 0) bat = Regex("""(\d{1,3})\s*%""").find(row[iPct].t)?.groupValues?.get(1)?.toIntOrNull()
+            if (iPct >= 0) bat = Regex("""(?<!\d)(\d{1,3})\s*%""").find(row[iPct].t)?.groupValues?.get(1)?.toIntOrNull()
                 ?: Regex("""(\d{1,3})\s*$""").find(row.getOrNull(iPct - 1)?.t ?: "")?.groupValues?.get(1)?.toIntOrNull()
             bat = bat?.takeIf { it in 0..100 }
             // Bajo 10 % el tablero muestra "--" donde iba el número (entre la hora y la autonomía)

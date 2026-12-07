@@ -154,12 +154,20 @@ class Recorder(
                 val jpg = takePhoto()
                 if (jpg != null) {
                     lastPhotoAt = t0
-                    val fija = Tablero.pinned(ctx)
-                    if (fija != null) { if (frames % 30 == 0) { seen = true; if (moved(fija)) { cam.setZone(fija); log("grabador: tablero fijo en $fija") } } }
+                    // Encuadre bloqueado (7-dic, [Encuadre]): mientras sirva no se busca nada; solo si el teléfono se movió o
+                    // no se lee hace rato se busca el tablero en la foto entera (y mientras tanto se sigue con el bloqueo)
+                    val lock = Encuadre.zona
+                    val why = Encuadre.suspect()
+                    if (frames % 30 == 0 && lock != null && why == null) { seen = true; sure = true; if (moved(lock)) cam.setZone(lock) }
                     else if (frames % 30 == 0) {
                         val z = Tablero.findOrRead(jpg)
-                        seen = z != null; sure = z?.seguro == true
-                        if (z != null) { misses = 0; problem = null; if (moved(z.r)) { cam.setZone(z.r); log("grabador: tablero en $z") } }
+                        seen = z != null || lock != null; sure = z?.seguro == true || lock != null
+                        // Buscando: una vez se prueba lo encontrado, la siguiente se vuelve al bloqueo (si lo encontrado era la
+                        // multimedia, no se queda ahí); si en lo encontrado se lee, [Encuadre.read] lo bloquea
+                        val tryNew = z != null && (lock == null || searchFlip++ % 2 == 0)
+                        if (z != null) { misses = 0; problem = null }
+                        if (tryNew) { if (moved(z!!.r)) { cam.setZone(z.r); log("grabador: busco el tablero ($why): pruebo $z") } }
+                        else if (lock != null) { if (moved(lock)) cam.setZone(lock) }
                         else if (Tablero.lastMean < 60) {
                             // De noche la pantalla debería verse sí o sí: mal apuntado o tapado. Pero solo se avisa si
                             // parece un viaje de verdad (3 min moviéndose y 3 revisiones seguidas sin verla), no al
@@ -208,11 +216,14 @@ class Recorder(
             }
         }
         // Anillo Power/Charge (7-dic): su perfil queda en anillo.csv del viaje, para deducir después la potencia
+        // y la imagen del % ya confirmado, como plantilla ([Plantillas])
         val dd0 = dir
-        if (dd0 != null && o.words.any { it.t.equals("Power", true) }) runCatching {
+        val okSoc = SocCheck.last(ctx)?.takeIf { lastPhotoAt - it.second < 10_000 }?.first
+        if (dd0 != null && (o.words.any { it.t.equals("Power", true) } || (okSoc != null && o.words.any { it.t == "$okSoc%" }))) runCatching {
             val src = if (flipped) Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { postRotate(180f) }, true) else bmp
             val up = Giro.upright(src)
             Anillo.registrar(dd0, lastPhotoAt, up, o.words, Vision.parse(o.words))
+            okSoc?.let { Plantillas.guardar(ctx, up, o.words, it, lastPhotoAt) }
             if (up !== src) up.recycle(); if (src !== bmp) src.recycle()
         }
         bmp.recycle()
@@ -227,7 +238,7 @@ class Recorder(
         lastMsg = msg
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
-        if (ok) cam.zone?.let { Tablero.remember(ctx, it) }
+        if (ok) cam.zone?.let { Encuadre.read(ctx, it) }
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()
@@ -237,18 +248,17 @@ class Recorder(
                 AutoHold.departing(ctx)?.let { t -> log("Auto Hold: no se vio activado al partir"); runCatching { onAutoHold?.invoke(t) } }
             }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
-            // Batería: solo de la fila del ODO (que no sea la pantalla del Moto, que también muestra un %) y dos lecturas iguales seguidas
-            // 5-dic: también con la autonomía (misma fila): el ODO se lee pocas veces y en todo un viaje no salió ningún %
-            if (d.bat != null && (d.odo != null || d.rangeKm != null) && mountedNow()) {
-                if (d.bat == batCandidate) {
-                    // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
-                    if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(d.bat, lastPhotoAt, d.odo) } }
-                    lastBat = d.bat; lastBatAt = lastPhotoAt; lastOdo = d.odo ?: lastOdo
-                }
-                batCandidate = d.bat
+            // Batería: solo de la fila del ODO (con el ODO o la autonomía: la pantalla del Moto también muestra un %), y
+            // validada (7-dic, [SocCheck]: nada bajo 10, que cuadre con la autonomía y con la última, dos iguales)
+            val ok = if (d.bat != null && (d.odo != null || d.rangeKm != null) && mountedNow())
+                SocCheck.offer(ctx, d.bat, d.rangeKm, lastPhotoAt) { log("grabador: $it") } else null
+            if (ok != null) {
+                // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
+                if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(ok, lastPhotoAt, d.odo) } }
+                lastBat = ok; lastBatAt = lastPhotoAt; lastOdo = d.odo ?: lastOdo
                 // Al Moto cuando cambia (su batería en vivo); a lo más cada 30 s
-                if (d.bat == lastBat && d.bat != liveSent && lastPhotoAt - liveSentAt > 30_000) {
-                    liveSent = d.bat; liveSentAt = lastPhotoAt; runCatching { onLiveBattery?.invoke(d.bat, false) }
+                if (ok != liveSent && lastPhotoAt - liveSentAt > 30_000) {
+                    liveSent = ok; liveSentAt = lastPhotoAt; runCatching { onLiveBattery?.invoke(ok, false) }
                 }
             }
             // "--" dos veces seguidas: bajo 10 % (una vez por viaje)
@@ -268,6 +278,7 @@ class Recorder(
     }
 
     @Volatile private var sure = false
+    private var searchFlip = 0
 
     private fun moved(r: android.graphics.RectF): Boolean {
         val z = cam.zone ?: return true
@@ -387,6 +398,7 @@ class Recorder(
             curSec = sec; curSum.fill(0.0)
         }
         curSum[0] += e.values[0]; curSum[1] += e.values[1]; curSum[2] += e.values[2]; curSum[3] += 1.0
+        Encuadre.gravity(e.values[0], e.values[1], e.values[2])
         if (active) runCatching { acc?.write("$t,${e.values[0]},${e.values[1]},${e.values[2]}\n") }
     }
 

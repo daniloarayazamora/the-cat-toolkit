@@ -67,7 +67,10 @@ object TooShort {
     fun trip(t: JSONObject) = t.optBoolean("terminado") && duration(t) < MIN_MS
 
     /** Carga cerrada que duró menos de 2 min. */
-    fun charge(j: JSONObject) = !j.optBoolean("en_curso") && duration(j) < MIN_MS
+    fun charge(j: JSONObject) = !j.optBoolean("en_curso") && (duration(j) < MIN_MS || empty(j))
+
+    /** Carga cerrada sin energía ni cambio de % (7-dic: quedó una de 100 % a 100 % con 0 kWh): no es una carga. */
+    fun empty(j: JSONObject) = !j.optBoolean("en_curso") && j.optDouble("kwh", 0.0) < 0.05 && j.optDouble("pct_cargado", 0.0) < 0.5
 }
 
 class ChargeLog(context: Context) {
@@ -78,14 +81,16 @@ class ChargeLog(context: Context) {
         val f = File(dir, "${j.getLong("id")}.json")
         if (TooShort.charge(j)) {
             if (f.exists()) f.delete()
-            Events.add("carga descartada: duró %d s".format((j.optLong("fin") - j.optLong("inicio")) / 1000))
+            Events.add(if (TooShort.empty(j)) "carga descartada: sin energía ni cambio de %" else "carga descartada: duró %d s".format((j.optLong("fin") - j.optLong("inicio")) / 1000))
             return
         }
         f.writeText(j.toString())
     }
     fun get(id: Long): JSONObject? = runCatching { JSONObject(File(dir, "$id.json").readText()) }.getOrNull()
     fun all(): List<JSONObject> = (dir.listFiles()?.toList() ?: emptyList())
-        .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
+        .mapNotNull { f -> runCatching { JSONObject(f.readText()) }.getOrNull()?.takeUnless { j ->
+            // Las vacías que quedaron de antes (7-dic) se borran al verlas
+            TooShort.empty(j).also { if (it) f.delete() } } }
         .sortedByDescending { it.optLong("inicio") }
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
 
