@@ -149,9 +149,13 @@ class Recorder(
                 if (manualOn && System.currentTimeMillis() - lastMotion > 15 * 60_000L) { manualOn = false; log("grabador: viaje a mano terminado (15 min sin movimiento)") }
                 val moving = manualOn || System.currentTimeMillis() - lastMotion < STILL_MS
                 if (!active) {
-                    if (moving) start() else { Thread.sleep(1_000); continue }
+                    // 7-dic: después de un viaje falso, una vibración suelta ya no basta: hace falta que el auto ande
+                    // de verdad (vibración sostenida en el soporte) o el viaje a mano
+                    val ok = moving && (manualOn || System.currentTimeMillis() >= quietUntil || sustained())
+                    if (ok) start() else { Thread.sleep(1_000); continue }
                 }
                 if (!moving) { stop(); continue }
+                if (falseTrip()) continue
                 val t0 = System.currentTimeMillis()
                 // 7-dic: con el tablero bloqueado, ráfaga de 3 (ver [Rafaga]); buscándolo, una sola foto
                 val burst = if (cam.zone != null && Encuadre.zona != null && Encuadre.suspect() == null)
@@ -303,7 +307,7 @@ class Recorder(
         if (active) return
         makeRoom()
         val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
-        dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0; AutoHold.reset()
+        dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0; confirmed = false; AutoHold.reset()
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
         active = true
         log("grabando en ${d.name}")
@@ -363,6 +367,47 @@ class Recorder(
     private val msgSentAt = HashMap<String, Long>()
     private var lastMsg: String? = null
     @Volatile private var sentDeparture = false
+
+    /** Hasta cuándo una vibración suelta no empieza a grabar (tras un viaje falso). */
+    @Volatile private var quietUntil = 0L
+
+    /** El viaje ya se confirmó como real (leyó el tablero o el auto anduvo de verdad): no se revisa más. */
+    @Volatile private var confirmed = false
+
+    /** Segundos con vibración en el último minuto. */
+    private fun motionLastMinute(): Int { val now = System.currentTimeMillis() / 1000; return motionSec.count { now - it < 60 } }
+
+    /**
+     * Viaje falso (7-dic, pedido del usuario: 19 de 26 "viajes" eran fotos negras con el auto estacionado: una puerta,
+     * un camión o subirse hacían vibrar el teléfono y grababa 10 min). A los [FALSE_MS]: si no leyó el tablero ni una vez
+     * y no hubo vibración de auto andando ([ANDA_S] s del último minuto), se detiene, se borra la carpeta y por
+     * [QUIET_MS] hace falta movimiento sostenido para volver a grabar. Si el OCR falla pero el auto anda, no se toca.
+     * El "veo el tablero" no sirve aquí: con el encuadre bloqueado de un viaje anterior queda encendido aunque la
+     * pantalla esté apagada.
+     * Y al final de un viaje real: estacionado, sin vibración ni lectura del tablero por 5 min, se termina (antes seguía
+     * 10 min sacando fotos negras).
+     */
+    private fun falseTrip(): Boolean {
+        if (manualOn) return false
+        val now = System.currentTimeMillis()
+        if (!confirmed) {
+            if (Vision.leeAt >= startedAt || motionLastMinute() >= ANDA_S) { confirmed = true; return false }
+            if (now - startedAt < FALSE_MS) return false
+            val d = dir
+            log("grabador: viaje falso (${(now - startedAt) / 1000} s sin leer el tablero ni andar): se borra ${d?.name}")
+            stop()
+            d?.let { runCatching { it.deleteRecursively() } }
+            quietUntil = now + QUIET_MS
+            lastMotion = 0L
+            return true
+        }
+        if (now - lastMotion > 300_000L && now - Vision.leeAt > 300_000L) {
+            log("grabador: estacionado (5 min quieto y sin leer el tablero): termina el viaje")
+            stop(); lastMotion = 0L
+            return true
+        }
+        return false
+    }
 
     @Synchronized fun stop() {
         if (!active) return
@@ -457,6 +502,8 @@ class Recorder(
     companion object {
         const val EVERY_MS = 1_000L
         const val BURST = 3
+        const val FALSE_MS = 90_000L        // sin ver el tablero en 90 s: viaje falso
+        const val QUIET_MS = 30 * 60_000L   // después, 30 min pidiendo movimiento sostenido
         const val STILL_MS = 600_000L      // 10 min quieto = estacionado
         const val MOTION = 0.25            // m/s² sobre la gravedad promedio
         const val MIN_FREE = 5L shl 30        // 5 GB
