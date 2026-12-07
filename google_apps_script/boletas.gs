@@ -130,6 +130,23 @@ function doPost(e) {
       r = { config: d.config };
     } else if (d.peajesRecorridos) {              // peajes estimados por recorrido (tools/peajes_recorridos.py)
       r = cargarPeajesRecorridos(d.peajesRecorridos);
+    } else if (d.carpetaNueva) {                  // {nombre, padreId}: subcarpeta (la existente si ya hay una con ese nombre)
+      const c = d.carpetaNueva, padre = DriveApp.getFolderById(c.padreId), v = padre.getFoldersByName(c.nombre);
+      const f = v.hasNext() ? v.next() : padre.createFolder(c.nombre);
+      r = { id: f.getId(), url: f.getUrl() };
+    } else if (d.mover) {                         // {id, carpetaId, nombre?}: ordenar lo que subieron el Sidekick y el Moto
+      const m = d.mover, f = DriveApp.getFileById(m.id);
+      f.moveTo(DriveApp.getFolderById(m.carpetaId));
+      if (m.nombre) f.setName(m.nombre);
+      r = { id: f.getId(), nombre: f.getName() };
+    } else if (d.papelera) {                      // {id}: a la papelera (viajes falsos del Sidekick, pedido del usuario 7-dic)
+      const f = DriveApp.getFileById(d.papelera.id); f.setTrashed(true);
+      r = { id: f.getId(), nombre: f.getName(), papelera: true };
+    } else if (d.listar) {                        // {carpetaId}: archivos y carpetas de una carpeta
+      const c = DriveApp.getFolderById(d.listar.carpetaId), out = [];
+      const fs = c.getFiles(); while (fs.hasNext()) { const f = fs.next(); out.push({ id: f.getId(), nombre: f.getName(), bytes: f.getSize(), tipo: f.getMimeType() }); }
+      const ds = c.getFolders(); while (ds.hasNext()) { const f = ds.next(); out.push({ id: f.getId(), nombre: f.getName(), carpeta: true }); }
+      r = { archivos: out };
     } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta
       // Si ya existe uno con ese nombre se le cambia el contenido (mismo archivo: el enlace compartido sigue sirviendo)
       const a = d.archivo;
@@ -141,8 +158,9 @@ function doPost(e) {
         r = { id: g.getId(), url: g.getUrl(), nombre: g.getName(), bytes: g.getSize() };
         return ContentService.createTextOutput(JSON.stringify(r)).setMimeType(ContentService.MimeType.JSON);
       }
-      const it = DriveApp.getRootFolder().getFoldersByName(a.carpeta);
-      const carpeta = it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(a.carpeta);
+      // carpetaId (7-dic): directo en esa carpeta (subcarpetas de "The Cat análisis"); si no, Mi unidad/carpeta
+      const it = a.carpetaId ? null : DriveApp.getRootFolder().getFoldersByName(a.carpeta);
+      const carpeta = a.carpetaId ? DriveApp.getFolderById(a.carpetaId) : (it.hasNext() ? it.next() : DriveApp.getRootFolder().createFolder(a.carpeta));
       const blob = Utilities.newBlob(Utilities.base64Decode(a.base64), a.tipo, a.nombre);
       let f = a.id ? DriveApp.getFileById(a.id) : (() => { const v = carpeta.getFilesByName(a.nombre); return v.hasNext() ? v.next() : null; })();
       if (f) {
