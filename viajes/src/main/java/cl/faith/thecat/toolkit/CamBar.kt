@@ -19,7 +19,7 @@ import org.json.JSONObject
  * Barrita flotante bajo la ventanita de Manejo, para el Sidekick (el teléfono del techo), rehecha el 3-dic:
  *  Ícono de Bluetooth: azul si se vio el Sidekick por Bluetooth hace menos de 2 min, gris si no (4-dic, pedido del usuario:
  *  la antena 📶 no se entendía).
- *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería y 🚗 velocidad leídas en el tablero (llegan en el anuncio Bluetooth); "--" si no está leyendo.
+ *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería leída en el tablero y ⚡ la última potencia del anillo enviada a ABRP (llegan en el anuncio Bluetooth); "--" si no está leyendo.
  *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
 @SuppressLint("SetTextI18n")
@@ -117,7 +117,10 @@ class CamBar(private val c: Context) {
             // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)
             val phone = if (s != null && age < 600_000) s.optInt("bateria").let { b ->
                 "📱 $b %" + if (s.optBoolean("cargando")) "⚡" else if (b <= 20) "⚠" else "" } else "📱 --"
-            return Status(color, "$phone   🔋 $soc %   🚗 $vel km/h", reading || vel != "--")
+            // 7-dic (pedido del usuario): en vez de la velocidad, la última potencia del anillo que se mandó a ABRP
+            val kw = Drive.abrpPowerKw?.takeIf { System.currentTimeMillis() - Drive.abrpPowerAt < 120_000 }
+                ?.let { Math.round(it).toInt().let { k -> if (k < 0) "−${-k}" else "$k" } } ?: "--"
+            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--")
         }
     }
 

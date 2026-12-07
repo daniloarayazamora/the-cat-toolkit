@@ -845,6 +845,9 @@ object Drive {
 
     // ------------------------------------------------------------ ABRP
 
+    /** Última potencia (kW de batería, negativa regenerando) que ABRP recibió bien; la muestra la barra del Sidekick. */
+    @Volatile var abrpPowerKw: Double? = null; private set
+    @Volatile var abrpPowerAt = 0L; private set
     private val abrpWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var lastAbrpMs = 0L
     @Volatile private var abrpBusy = false
@@ -861,11 +864,13 @@ object Drive {
             e.soc ?: liveSoc()?.let { Math.round(it).toInt() }, extTempC = wx?.tempC,
             // 7-dic: potencia del anillo del tablero (promedio de 10 s), para que ABRP aprenda el consumo real
             powerKw = abrpPower(wall))
+        val sentPower = abrpPower(wall)
         abrpBusy = true
         abrpWorker.execute {
             val r = Abrp.send(tlm)
             if (r != "ok") Log.w(TAG, "ABRP: $r")
             abrpOk = r == "ok"
+            if (r == "ok" && sentPower != null) { abrpPowerKw = sentPower; abrpPowerAt = System.currentTimeMillis() }
             abrpBusy = false
         }
     }
