@@ -61,6 +61,7 @@ class Posicion(
     private var dir: File? = null
     private var wideId: String? = null
     @Volatile private var wideOk: Boolean? = null
+    private var wideFails = 0
 
     class Muestra(
         val t: Long, val pos: Int, val camara: String, val quieto: Boolean, val bajada: Double, val giro: Double,
@@ -101,7 +102,7 @@ class Posicion(
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
         dir = File(ctx.getExternalFilesDir(null), "calibracion/" + (if (columna) "columna_" else if (pilar) "pilar_" else "") + java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())).apply { mkdirs() }
         File(dir, "muestras.csv").writeText("t_ms,posicion,camara,quieto,bajada_grados,giro_grados,foco_m,tablero,vel,bat,power_charge,digito_px,nitidez,reflejo,cortes,nota,consejo,foto\n")
-        wideId = findWide()
+        wideId = findWide(); wideOk = null; wideFails = 0
         mainId = runCatching { ctx.getSystemService(CameraManager::class.java).let { m -> m.cameraIdList.first { m.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK } } }.getOrNull()
         if (pilar) {
             File(dir, "pilar.csv").writeText("t_ms,posicion,elevacion_grados,giro_grados,pantalla,segura,ancho_pct,centro_x,centro_y,lee,vel,bat,anillo,digito_px,nitidez,reflejo,nota,consejo,foto\n")
@@ -197,14 +198,27 @@ class Posicion(
     }
 
     /** Evalúa una foto: lee el tablero en la foto entera (enderezada) y mira tamaño, nitidez, reflejos y cortes. */
+    private fun rot(b: Bitmap, g: Float) = Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(g) }, true)
+
+    /**
+     * Lee probando las cuatro orientaciones: en las fotos del 7-dic (teléfono acostado sobre la pantalla y en el pilar) el
+     * texto salía de lado y no se leía nada aunque se veía clarito. Devuelve la lectura, el giro previo (0 o 90) y si
+     * además se leyó dado vuelta (180).
+     */
+    private fun leer(b: Bitmap): Triple<Vision.Ocr, Int, Boolean> {
+        val (o, f) = Vision.ocrEitherWay(b)
+        if (Vision.isDashboard(o.lines)) return Triple(o, 0, f)
+        val r = rot(b, 90f); val (o2, f2) = Vision.ocrEitherWay(r); r.recycle()
+        return if (Vision.isDashboard(o2.lines)) Triple(o2, 90, f2) else Triple(o, 0, f)
+    }
+
     private fun analizar(jpg: ByteArray, camara: String, focoM: Double?, t: Long): Muestra {
         val foto = "p${"%02d".format(pos)}_${camara}_$t.jpg"
         dir?.let { File(it, foto).writeBytes(jpg) }
         if (camara == "normal") Tablero.find(jpg).firstOrNull()?.let { runCatching { meter(it.r) } }
         val ss = 2
         val bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = ss })
-        val (o, girada) = Vision.ocrEitherWay(bmp)
-        val (uw, uh) = if (Giro.turn % 180 == 90) bmp.height to bmp.width else bmp.width to bmp.height
+        val (o, pre, girada) = leer(bmp)
         val tablero = Vision.isDashboard(o.lines)
         val d = Vision.parse(o.words)
         val clave = o.words.filter { Regex("""km|ODO|O[D0]O|Power|Charg|\d""", RegexOption.IGNORE_CASE).containsMatchIn(it.t) }
@@ -214,7 +228,9 @@ class Posicion(
         val cortes = mutableSetOf<String>()
         var nit = 0.0; var refl = 0.0
         // Las cajas del OCR están en la imagen enderezada (y girada 180° si así se leyó): el recorte se saca de la misma
-        val up = Giro.upright(bmp).let { u -> if (!girada) u else Bitmap.createBitmap(u, 0, 0, u.width, u.height, android.graphics.Matrix().apply { postRotate(180f) }, true).also { if (u !== bmp) u.recycle() } }
+        val base = if (pre == 0) bmp else rot(bmp, pre.toFloat())
+        val up = Giro.upright(base).let { u -> if (!girada) u else rot(u, 180f).also { if (u !== base) u.recycle() } }
+        val uw = up.width; val uh = up.height
         if (caja != null) {
             val mx = (uw * 0.03).toInt(); val my = (uh * 0.03).toInt()
             if (caja.top < my) cortes += "arriba"
@@ -295,11 +311,11 @@ class Posicion(
         val z = zs.firstOrNull { it.seguro } ?: zs.firstOrNull()
         // ¿Se lee? (derecho, de cabeza o en espejo: con el lente esquina puesto la imagen sale en espejo)
         val bmp = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
-        var (o, _) = Vision.ocrEitherWay(bmp)
+        var o = leer(bmp).first
         var espejo = false
         if (!Vision.isDashboard(o.lines)) {
             val m = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, android.graphics.Matrix().apply { preScale(-1f, 1f) }, true)
-            val (o2, _) = Vision.ocrEitherWay(m); m.recycle()
+            val o2 = leer(m).first; m.recycle()
             if (Vision.isDashboard(o2.lines)) { o = o2; espejo = true }
         }
         bmp.recycle()
@@ -372,13 +388,13 @@ class Posicion(
             val rect = Rect((m.left * dec.width).toInt(), (m.top * dec.height).toInt(), (m.right * dec.width).toInt(), (m.bottom * dec.height).toInt())
             ss = if (rect.width() > 2400 || rect.height() > 2400) 2 else 1
             val crop = dec.decodeRegion(rect, BitmapFactory.Options().apply { inSampleSize = ss }); dec.recycle()
-            o = Vision.ocrEitherWay(crop).first
+            o = leer(crop).first
             val (sat, _, sharp) = Prueba.stats(crop); nit = sharp; refl = sat
             dir?.let { f -> File(f, foto.replace(".jpg", "_recorte.jpg")).outputStream().use { crop.compress(Bitmap.CompressFormat.JPEG, 90, it) } }
             crop.recycle()
         } else {
             val b = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 }); ss = 2
-            o = Vision.ocrEitherWay(b).first; b.recycle()
+            o = leer(b).first; b.recycle()
         }
         val lee = Vision.isDashboard(o.lines)
         val d = Vision.parse(o.words)
@@ -543,11 +559,17 @@ class Posicion(
                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
             }.build(), null, h)
             val jpg = got.poll(6, TimeUnit.SECONDS) ?: throw IllegalStateException("sin foto")
+            wideFails = 0
             if (wideOk != true) { wideOk = true; log("calibración: gran angular ($id) funciona") }
             return jpg to foco?.takeIf { it > 0 }?.let { 1.0 / it }
         } catch (e: Exception) {
-            if (wideOk == null) { say("La gran angular no se puede abrir desde la app; sigo solo con la cámara normal.") }
-            wideOk = false; log("calibración: gran angular $id: $e"); return null
+            // 7-dic: funcionó 12 veces y a la primera falla se rindió el resto de la calibración; ahora recién tras 3 seguidas
+            log("calibración: gran angular $id: $e")
+            if (++wideFails >= 3) {
+                if (wideOk == null) say("La gran angular no se puede abrir desde la app; sigo solo con la cámara normal.")
+                wideOk = false
+            }
+            return null
         } finally {
             runCatching { dev?.close() }
             h.looper.quitSafely()
