@@ -61,8 +61,10 @@ def sidekick_otros():
     o = f"{A}/sidekick_otros"
     pr = sub("Pruebas del Sidekick (modo prueba)")
     for d in sorted(os.listdir(f"{o}/prueba")):
-        t = dt.datetime.strptime(d, "%Y%m%d_%H%M%S")
-        subir_carpeta(f"{o}/prueba/{d}", sub(t.strftime("%Y-%m-%d %H.%M.%S"), pr), "prueba " + d)
+        # Carpetas con otro nombre (p. ej. "flechas") van tal cual
+        try: nom = dt.datetime.strptime(d, "%Y%m%d_%H%M%S").strftime("%Y-%m-%d %H.%M.%S")
+        except ValueError: nom = d
+        subir_carpeta(f"{o}/prueba/{d}", sub(nom, pr), "prueba " + d)
     vid = sub("Videos del tablero")
     for d in sorted(os.listdir(f"{o}/videos")):
         subir_carpeta(f"{o}/videos/{d}", vid, "video " + d, prefijo="video_" + d)
