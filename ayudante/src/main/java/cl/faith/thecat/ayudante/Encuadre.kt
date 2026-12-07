@@ -55,7 +55,7 @@ object Encuadre {
         if (zona == null) return "sin tablero bloqueado"
         val now = System.currentTimeMillis()
         if (movedSince > 0 && now - movedSince > 15_000) return "el teléfono se movió en el soporte"
-        if (now - lastReadAt > NO_READ_MS) return "no leo el tablero hace ${(now - lastReadAt) / 1000} s"
+        if (now - lastReadAt > NO_READ_MS) return "no leo el tablero " + hace()
         return null
     }
 
@@ -74,6 +74,20 @@ object Encuadre {
         }
         lastReadAt = now
         synchronized(this) { lockGrav = grav.copyOf().takeIf { gravAt > 0 } ?: lockGrav; movedSince = 0L }
+    }
+
+    /**
+     * "hace N minutos" desde la última lectura, para decirlo en voz alta (7-dic, pedido del usuario: nunca en segundos;
+     * sobre 5 minutos, solo "hace más de 5 minutos").
+     */
+    fun hace(): String {
+        val min = sinceRead() / 60_000
+        return when {
+            min < 1 -> "hace menos de un minuto"
+            min == 1L -> "hace un minuto"
+            min <= 5 -> "hace $min minutos"
+            else -> "hace más de 5 minutos"
+        }
     }
 
     /** Hace cuánto se leyó con el bloqueo (para los avisos). */

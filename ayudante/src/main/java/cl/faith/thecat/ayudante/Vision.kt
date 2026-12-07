@@ -159,6 +159,7 @@ object Vision {
             ws.filter { it !== k && it.t.all(Char::isDigit) && it.t.length <= 3 && it.r.bottom <= k.r.centerY() &&
                     it.r.centerX() in (k.r.left - k.r.width())..(k.r.right + k.r.width()) }
                 .minByOrNull { k.r.top - it.r.bottom }?.t?.toIntOrNull()
+                ?.takeIf { it <= 180 }   // 7-dic: se oyó "746 kilómetros por hora"; el auto no pasa de ~130
         }
         // Crucero: el circulito arriba a la izquierda del anillo Power/Charge: "--" al activarlo, luego la velocidad fijada
         val power = ws.firstOrNull { Regex("""^P[o0]?[wvn]+[e3]r$""", RegexOption.IGNORE_CASE).matches(it.t) }

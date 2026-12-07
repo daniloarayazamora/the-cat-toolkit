@@ -93,7 +93,6 @@ class Prueba(
         fun locked(r: RectF) = Tablero.Zona(RectF(r), r.width() * r.height(), 0, 0f, true, Giro.toUpright(r))
         val z = if (lock != null && (why == null || n % 4 != 0)) locked(lock)
             else Tablero.find(jpg).firstOrNull() ?: textZone?.takeIf { t - textZoneAt < 30_000 } ?: Tablero.byText(jpg) ?: lock?.let { locked(it) }
-        if (lock != null && why != null && Encuadre.sinceRead() > 45_000) fixes += "No leo el tablero hace ${Encuadre.sinceRead() / 1000} s ($why): lo estoy buscando."
         if (z == null) {
             Exposicion.update(cam, android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888), false)?.let { log("prueba: $it") }
             crop = null
@@ -178,6 +177,9 @@ class Prueba(
             if (words.none { it.any(Char::isDigit) }) fixes += "Todavía no alcanzo a leer números (puede ser foco, luz o tamaño)."
             File(dir, "lectura.csv").appendText("$t,${String.format(java.util.Locale.US, "%.1f", ang)},${cam.ev},${"%.3f".format(java.util.Locale.US, sat)},${sharp.toInt()},\"${all.replace("\"", "'")}\"\n")
         }
+        // Solo si en esta foto tampoco se leyó (7-dic: decía "leo el tablero, pero no leo el tablero hace 18746 s")
+        if (lock != null && why != null && Encuadre.sinceRead() > 45_000 && read.all { it.startsWith("Texto") })
+            fixes += "No leo el tablero ${Encuadre.hace()}" + (if (why.startsWith("no leo")) "" else " ($why)") + ": lo estoy buscando."
         if (!ang.isNaN() && (ang < 5 || ang > 80)) fixes += "La cámara mira ${ang.toInt()}° hacia abajo: así no debería ver el tablero."
         mainFix = fixes.firstOrNull()
         spoken = when {
