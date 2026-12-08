@@ -41,7 +41,26 @@ class HistoryActivity : Activity() {
         setContentView(scroll)
     }
 
-    override fun onResume() { super.onResume(); render() }
+    override fun onResume() {
+        super.onResume(); render()
+        // Viajes de antes: ruta completa y anillo desde el registro por segundo del Moto (una vez por viaje)
+        Thread { if (runCatching { TripRoute.completar(this, Store(this)) }.getOrDefault(0) > 0) runOnUiThread { render() } }.start()
+    }
+
+    /** Barras como el anillo: azul lo gastado (diferencia de batería), verde lo regenerado (medido en el anillo). */
+    private class Barras(c: android.content.Context, val gasto: Double, val gen: Double, val max: Double) : android.view.View(c) {
+        private val pa = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        private val d = c.resources.displayMetrics.density
+        override fun onDraw(cv: android.graphics.Canvas) {
+            val h = (height - 3 * d) / 2; val r = h / 2
+            pa.color = android.graphics.Color.argb(40, 128, 128, 128)
+            cv.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, pa); cv.drawRoundRect(0f, h + 3 * d, width.toFloat(), 2 * h + 3 * d, r, r, pa)
+            pa.color = Anillo.AZUL
+            if (gasto > 0) cv.drawRoundRect(0f, 0f, maxOf(h, (width * gasto / max).toFloat()), h, r, r, pa)
+            pa.color = Anillo.VERDE
+            if (gen > 0) cv.drawRoundRect(0f, h + 3 * d, maxOf(h, (width * gen / max).toFloat()), 2 * h + 3 * d, r, r, pa)
+        }
+    }
 
     private fun render() {
         list.removeAllViews()
@@ -58,6 +77,12 @@ class HistoryActivity : Activity() {
         val km = trips.sumOf { it.optDouble("km", 0.0) }
         val min = trips.sumOf { it.optInt("minutos") }
         val kwh = uses.sumOf { it?.kwh ?: 0.0 }
+        val gens = trips.map { Anillo.generado(it) }
+        val maxBar = maxOf(0.1, uses.maxOfOrNull { it?.kwh ?: 0.0 } ?: 0.0, gens.maxOfOrNull { it ?: 0.0 } ?: 0.0)
+        if (gens.any { it != null }) list.addView(TextView(this).apply {
+            textSize = 14f; alpha = 0.8f; setPadding(0, 0, 0, 8)
+            text = String.format(es, "Regenerado en los viajes con anillo: %.1f kWh", gens.sumOf { it ?: 0.0 })
+        })
         list.addView(TextView(this).apply {
             textSize = 14f; alpha = 0.8f; setPadding(0, 8, 0, 16)
             text = String.format(es, "%d viajes · %.0f km · %s · %.1f kWh (%.0f %% de batería)%s",
@@ -67,7 +92,8 @@ class HistoryActivity : Activity() {
         val day = SimpleDateFormat("EEE d MMM", es)
         val hour = SimpleDateFormat("HH:mm", Locale.US)
         val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
-        for ((t, use) in trips.zip(uses)) {
+        for ((i, tu) in trips.zip(uses).withIndex()) {
+            val (t, use) = tu; val gen = gens[i]
             val ended = t.optBoolean("terminado")
             list.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -87,16 +113,27 @@ class HistoryActivity : Activity() {
                         // Viaje que mandó Mini Cat desde el teléfono de otra persona
                         (if (t.optString("origen") == "minicat") " · 🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat") else "")
                 })
+                // 8-dic: kWh gastados (batería) y regenerados (anillo, se recalcula si cambia su escala)
+                if (use != null || gen != null) {
+                    val sb = android.text.SpannableStringBuilder()
+                    fun dot(col: Int) { val a = sb.length; sb.append("● "); sb.setSpan(android.text.style.ForegroundColorSpan(col), a, a + 1, 0) }
+                    dot(Anillo.AZUL); sb.append(use?.let { String.format(es, "gastado %s%.1f kWh", if (it.measured) "" else "≈", it.kwh) } ?: "gastado ?")
+                    sb.append("   "); dot(Anillo.VERDE)
+                    sb.append(gen?.let { g -> String.format(es, "generado %.1f kWh", g) + Anillo.cobertura(t).let { k -> if (k < 0.9) String.format(es, " (anillo leído %.0f %% del viaje)", k * 100) else "" } } ?: "generado: sin anillo")
+                    addView(TextView(context).apply { textSize = 14f; setPadding(0, 6, 0, 4); text = sb })
+                    addView(Barras(context, use?.kwh ?: 0.0, gen ?: 0.0, maxBar), LinearLayout.LayoutParams(-1, (19 * resources.displayMetrics.density).toInt()))
+                }
                 if (t.has("temp_c")) addView(TextView(context).apply {
                     textSize = 14f; alpha = 0.8f
                     text = Weather.short(t.getDouble("temp_c"), t.optDouble("viento_frente_kmh").takeIf { !it.isNaN() }) +
                         (if (t.has("viento_frente_kmh")) " (promedio)" else "")
                 })
-                val a = Places.latLon(t, "ini_lat", "ini_lon"); val b = Places.latLon(t, "fin_lat", "fin_lon")
-                if (a != null && b != null) addView(TextView(context).apply {
+                val hasRoute = TripRoute.file(context, t.optLong("id")).exists()
+                if (hasRoute || (Places.latLon(t, "ini_lat", "ini_lon") != null && Places.latLon(t, "fin_lat", "fin_lon") != null)) addView(TextView(context).apply {
                     textSize = 15f; setTextColor(android.graphics.Color.rgb(90, 160, 255)); setPadding(0, 6, 0, 0)
                     text = "🗺 Ver recorrido en Maps"
-                    setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Places.routeUrl(a.first, a.second, b.first, b.second)))) }
+                    // Con la ruta guardada, el link pasa por 8 puntos del camino real (sirve también en las vueltas)
+                    setOnClickListener { TripRoute.mapsUrl(context, t)?.let { u -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
                 })
                 setOnClickListener {
                     startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java)

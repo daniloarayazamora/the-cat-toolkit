@@ -100,6 +100,11 @@ object Drive {
     private var bubble: Bubble? = null
     /** Barrita del Sidekick y botón de modo: mientras haya viaje, con o sin ventanita (8-dic, pedido del usuario). */
     private var camBar: CamBar? = null
+    /** Segundos del anillo en cada % y puntos GPS pendientes de guardar, del viaje [ringTripId] (8-dic). */
+    private val ringHist = Anillo.Hist()
+    private val routeBuf = StringBuilder()
+    private var ringTripId = 0L
+    private var lastRouteFix = 0L
     private var modoBtn: ModoBoton? = null
     private var recorder: TripRecorder? = null
     private var location: Location? = null
@@ -492,6 +497,7 @@ object Drive {
         recorder?.close(); recorder = null
         learnRoute(recFile)
         bubble?.hide(); camBar?.hide(); modoBtn?.hide()
+        flushRoute(); ringTripId = 0L; ringHist.clear()
         KeepAwake.set(app, false)
         tts?.shutdown(); tts = null
         saveCalibration()
@@ -699,6 +705,14 @@ object Drive {
             val loc = location?.takeIf { wall - it.time < 10_000 }
             val hintHere = hints.firstOrNull { it.startM <= 0 && it.endM > 0 }
             noteRingKw(wall)
+            if (e.tripId != ringTripId) { flushRoute(); ringTripId = e.tripId; ringHist.clear() }
+            sidekickRing(wall)?.let { (p, c) -> ringHist.add(p, c) }
+            location?.takeIf { it.time != lastRouteFix && wall - it.time < 10_000 }?.let { l ->
+                lastRouteFix = l.time
+                routeBuf.append(l.time).append(',').append("%.6f,%.6f".format(Locale.US, l.latitude, l.longitude)).append(',')
+                    .append(if (l.hasAltitude()) "%.1f".format(Locale.US, l.altitude) else "").append(',')
+                    .append(if (l.hasSpeed()) "%.1f".format(Locale.US, l.speed * 3.6) else "").append('\n')
+            }
             recorder?.write(TripRecorder.Row(
                 utcMs = wall, lat = loc?.latitude, lon = loc?.longitude,
                 gpsAlt = loc?.takeIf { it.hasAltitude() }?.altitude,
@@ -808,8 +822,6 @@ object Drive {
         return skSpeed
     }
 
-    private val RING_KW_POWER = 42.0
-    private val RING_KW_CHARGE = 18.0
     private var skRingAt = 0L
     private var skRing: Pair<Int?, Int?>? = null
     /**
@@ -836,7 +848,7 @@ object Drive {
      * Charge ≈ 18 kW a la batería (21 en las ruedas, provisorio: pocas bajadas parejas).
      */
     private fun ringKw(wall: Long): Double? = sidekickRing(wall)?.let { (p, c) ->
-        when { c != null -> -c * RING_KW_CHARGE / 100; p != null -> p * RING_KW_POWER / 100; else -> null }
+        when { c != null -> -Anillo.kwCharge(c); p != null -> Anillo.kwPower(p); else -> null }
     }
     private val ringSamples = ArrayDeque<Pair<Long, Double>>()
     /** Una muestra por segundo (la toma el registro del viaje); ABRP recibe el promedio de los últimos 10 s. */
@@ -879,9 +891,15 @@ object Drive {
         }
     }
 
+    private fun flushRoute() {
+        if (ringTripId != 0L && routeBuf.isNotEmpty()) TripRoute.append(app, ringTripId, routeBuf)
+        routeBuf.setLength(0)
+    }
+
     private fun saveTrip(ended: Boolean) {
         val e = engine ?: return
         if (e.trip.km() < 0.3) return
+        flushRoute()
         lastSaved = System.currentTimeMillis()
         runCatching { e.tripJson(lastSaved, ended, TripUseCalc.learnedWhPerKm(Store(app).all()) ?: LearnedConsumption(prefs(app)).whPerKm())
             .put("soc_salida", startSoc?.let { Math.round(it).toInt() } ?: JSONObject.NULL)
@@ -892,6 +910,7 @@ object Drive {
             .put("limite", overLimit.toJson())
             .apply { if (below10) put("bajo_10", true) }
             .let { wxTrip.toJson(it) }
+            .let { if (e.tripId == ringTripId) ringHist.put(it) else it }
             .apply {
                 startLoc?.let { put("ini_lat", Places.round(it.latitude)).put("ini_lon", Places.round(it.longitude)) }
                 location?.let { put("fin_lat", Places.round(it.latitude)).put("fin_lon", Places.round(it.longitude)) }
