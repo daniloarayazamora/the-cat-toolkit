@@ -56,6 +56,7 @@ class RastreoActivity : Activity() {
     private lateinit var adapter: BluetoothAdapter
     private lateinit var status: TextView
     private lateinit var list: LinearLayout
+    private lateinit var listScroll: ScrollView
     private lateinit var logView: TextView
     private lateinit var logScroll: ScrollView
     private val logText = StringBuilder()
@@ -216,6 +217,54 @@ class RastreoActivity : Activity() {
 
     // ------------------------------------------------------------ servicios de un equipo
 
+    /** 8-dic (pedido del usuario): sin lista, directo al Bluetooth del auto, que se llama "JAC EV". */
+    private fun esJac(n: String?) = n != null && n.lowercase().replace(" ", "").replace("-", "").contains("jacev")
+
+    private fun conectarJac() {
+        if (job?.isActive == true) { status.text = "Espera que termine lo anterior."; return }
+        if (!hasPermissions()) { requestPermissions(perms(), 1); return }
+        if (!adapter.isEnabled) { status.text = "Enciende el Bluetooth y vuelve a intentar."; return }
+        listScroll.visibility = android.view.View.GONE
+        job = scope.launch {
+            log("=== Conectar a JAC EV — ${Build.MANUFACTURER} ${Build.MODEL} ===")
+            var d: BluetoothDevice? = adapter.bondedDevices.firstOrNull { esJac(it.name) }
+            if (d != null) log("JAC EV ya está emparejado con este teléfono: ${d.address}")
+            else {
+                status.text = "Buscando JAC EV (hasta 30 s)… deja la pantalla del auto en Bluetooth → emparejar teléfono."
+                val found = CompletableDeferred<BluetoothDevice>()
+                val rx = object : BroadcastReceiver() {
+                    override fun onReceive(c: Context, i: Intent) {
+                        @Suppress("DEPRECATION")
+                        val x = i.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
+                        if (esJac(x.name)) found.complete(x)
+                    }
+                }
+                registerReceiver(rx, IntentFilter(BluetoothDevice.ACTION_FOUND).apply { addAction(BluetoothDevice.ACTION_NAME_CHANGED) })
+                val cb = object : ScanCallback() {
+                    override fun onScanResult(type: Int, r: ScanResult) {
+                        if (esJac(r.device.name) || esJac(r.scanRecord?.deviceName)) found.complete(r.device)
+                    }
+                }
+                val scanner = adapter.bluetoothLeScanner
+                runCatching { adapter.startDiscovery() }
+                runCatching { scanner?.startScan(cb) }
+                d = withTimeoutOrNull(30_000) { found.await() }
+                runCatching { scanner?.stopScan(cb) }
+                runCatching { adapter.cancelDiscovery() }
+                unregisterReceiver(rx)
+            }
+            if (d == null) {
+                status.text = "No encontré JAC EV. En la pantalla del auto entra a Bluetooth → emparejar/agregar teléfono y vuelve a apretar."
+                log("JAC EV no apareció en 30 s.")
+                return@launch
+            }
+            log("JAC EV: ${d.address} · tipo ${when (d.type) { BluetoothDevice.DEVICE_TYPE_CLASSIC -> "clásico"; BluetoothDevice.DEVICE_TYPE_LE -> "BLE"; BluetoothDevice.DEVICE_TYPE_DUAL -> "clásico + BLE"; else -> "desconocido" }} · ${clase(d)}")
+            if (d.type != BluetoothDevice.DEVICE_TYPE_LE) sdp(d)
+            if (d.type == BluetoothDevice.DEVICE_TYPE_LE || d.type == BluetoothDevice.DEVICE_TYPE_DUAL || d.type == BluetoothDevice.DEVICE_TYPE_UNKNOWN) gatt(d)
+            status.text = "Listo. Aprieta Compartir y mándame el registro."
+        }
+    }
+
     private fun inspect(v: Visto) {
         if (job?.isActive == true) { status.text = "Espera que termine lo anterior."; return }
         job = scope.launch {
@@ -328,20 +377,22 @@ class RastreoActivity : Activity() {
         fitsSystemWindows = true
         addView(TextView(context).apply {
             textSize = 14f
-            text = "Sentado en el auto encendido, busca. El Bluetooth del auto (JAC EV) sale arriba con ★★. Si no aparece, deja la pantalla del auto en " +
-                "Bluetooth → emparejar teléfono mientras buscas. Toca un equipo para ver qué servicios ofrece. Solo lee, no cambia nada."
+            text = "Con el auto encendido aprieta el botón: se conecta a JAC EV y muestra lo que ofrece. Solo lee, no cambia nada."
         })
+        addView(Button(context).apply { text = "Conectar a JAC EV"; textSize = 20f; setOnClickListener { conectarJac() } },
+            LinearLayout.LayoutParams(MATCH, dp(72)))
         addView(LinearLayout(context).apply {
-            addView(Button(context).apply { text = "Buscar 20 s"; setOnClickListener { scan() } }, LinearLayout.LayoutParams(0, WRAP, 1f))
+            addView(Button(context).apply { text = "Buscar todo"; setOnClickListener { listScroll.visibility = android.view.View.VISIBLE; scan() } }, LinearLayout.LayoutParams(0, WRAP, 1f))
             addView(Button(context).apply { text = "Compartir"; setOnClickListener { share() } }, LinearLayout.LayoutParams(0, WRAP, 1f))
         })
         status = TextView(context).apply { textSize = 15f; setTypeface(typeface, Typeface.BOLD); text = "Listo para buscar." }
         addView(status)
         list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        addView(ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(MATCH, 0, 2f))
-        logView = TextView(context).apply { textSize = 11f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
+        listScroll = ScrollView(context).apply { addView(list); visibility = android.view.View.GONE }
+        addView(listScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        logView = TextView(context).apply { textSize = 12f; typeface = Typeface.MONOSPACE }
         logScroll = ScrollView(context).apply { addView(logView) }
-        addView(logScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        addView(logScroll, LinearLayout.LayoutParams(MATCH, 0, 2f))
     }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
