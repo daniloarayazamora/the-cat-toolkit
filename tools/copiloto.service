@@ -1,0 +1,8 @@
+[Unit]
+Description=The Cat copiloto: baja datos de los teléfonos y escribe notas de manejo con la IA local
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 %h/autoinfo/tools/copiloto.py
+Nice=10
+TimeoutStartSec=3h
