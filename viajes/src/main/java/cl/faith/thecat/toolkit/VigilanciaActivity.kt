@@ -6,6 +6,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.widget.Button
+import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -212,6 +213,18 @@ class VigilanciaActivity : Activity() {
         }
         if (calibrando) btn("⏹ Terminar calibración en el soporte (y ver el resumen)") { calib("off") }
         else btn("📐 Calibrar en el soporte (te dice qué mover)") { calib("on") }
+        // 8-dic (pedido del usuario): volumen de la voz del Sidekick, 50 % por omisión
+        val vol = getSharedPreferences("vigilancia", 0).getInt("volumen_sidekick", 50)
+        list.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+            fun v(nuevo: Int) {
+                val x = nuevo.coerceIn(0, 100); getSharedPreferences("vigilancia", 0).edit().putInt("volumen_sidekick", x).apply()
+                camCommand("volumen $x", "camvolumen", JSONObject().put("arg", "$x"))
+            }
+            addView(Button(context).apply { text = "🔉 −"; setOnClickListener { v(vol - 10) } })
+            addView(TextView(context).apply { textSize = 17f; text = "  Voz del Sidekick: $vol %  "; gravity = Gravity.CENTER })
+            addView(Button(context).apply { text = "🔊 +"; setOnClickListener { v(vol + 10) } })
+        })
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
         // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet
         btn("🔋 Pila del Sidekick (por internet)") { send("estado", done = "Pedido. La respuesta llega como aviso en unos segundos.") }

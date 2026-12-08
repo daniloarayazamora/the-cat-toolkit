@@ -424,6 +424,13 @@ class MainActivity : Activity() {
         } }
     }
 
+    /** 8-dic (pedido del usuario): volumen de la voz (parlante, música) fijo desde el Moto; 50 % por omisión. */
+    private fun volumen() = runCatching {
+        val am = getSystemService(android.media.AudioManager::class.java); val st = android.media.AudioManager.STREAM_MUSIC
+        val v = prefs.getInt("volumen", 50); val max = am.getStreamMaxVolume(st)
+        am.setStreamVolume(st, if (v == 0) 0 else maxOf(1, Math.round(max * v / 100f)), 0)
+    }
+
     private fun say(t: String) = tts?.speak(t, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "v")
 
     /** Modo verboso: el modo prueba más la voz diciendo lo que ve cada ~10 s, por [minutes] minutos. */
@@ -454,6 +461,8 @@ class MainActivity : Activity() {
         val n = a.getOrNull(1)?.toIntOrNull()
         return when (a[0]) {
             "pausa" -> { runOnUiThread { pause() }; "En pausa: no graba ni habla (12 h o hasta reanudar). La alarma sigue vigilando." }
+            "volumen" -> { val v = (n ?: 50).coerceIn(0, 100); prefs.edit().putInt("volumen", v).apply(); volumen()
+                tts?.speak("Volumen $v por ciento.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "vol"); "Volumen de la voz: $v %." }
             "reanudar" -> { runOnUiThread { resume() }; "Reanudado: graba cuando el auto se mueva." }
             "verboso" -> if (a.getOrNull(1) == "off") { runOnUiThread { stopTest() }; "Modo verboso apagado." }
                          else { val m = (n ?: 5).coerceIn(1, 30); runOnUiThread { startVerbose(m) }; "Modo verboso por $m min: el teléfono del auto dice lo que ve." }
@@ -462,6 +471,7 @@ class MainActivity : Activity() {
             "posicion" -> if (a.getOrNull(1) == "off") posicion.stop().also { r -> guard.tellMoto(r) } else {
                 if (prueba.active) runOnUiThread { stopTest() }
                 Thread { runCatching { cam.releaseFocus() } }.start()
+                volumen()
                 posicion.start()   // 8-dic: solo queda la calibración en el soporte ("columna"/"pilar" de Moto antiguos también caen aquí)
             }
             "barrido" -> when (a.getOrNull(1)) {
@@ -673,6 +683,7 @@ class MainActivity : Activity() {
         logView = TextView(this).apply { visibility = android.view.View.GONE }   // registro: solo logcat
         buildScreen(tv)
         tts = android.speech.tts.TextToSpeech(this) { st -> if (st == 0) tts?.language = java.util.Locale("es", "CL") }
+        volumen()
         cam = Cam(this, tv, ::log)
         cam.previewTurn = prefs.getFloat("vista_giro", 0f)
         Giro.start(this, cam.sensorDeg)
@@ -820,7 +831,7 @@ class MainActivity : Activity() {
                 cam.setZone(if (p.size >= 4) android.graphics.RectF(p[0] / 1000f, p[1] / 1000f, (p[0] + p[2]) / 1000f, (p[1] + p[3]) / 1000f) else null) }
             "modoprueba" -> runOnUiThread { if (a.getOrNull(1) == "off") stopTest() else startTest() }
             "paquete" -> log("paquete: ${pack(a.getOrElse(1) { "barrido" })?.size ?: 0} bytes")
-            "verboso", "ves", "pausa", "reanudar", "barrido", "foco", "posicion" -> log(remote(line) ?: "")
+            "verboso", "ves", "pausa", "reanudar", "barrido", "foco", "posicion", "volumen" -> log(remote(line) ?: "")
             // leer [n]: interpreta las últimas n fotos del tablero de la última prueba (para revisar el intérprete)
             "leer" -> {
                 val dir = a.getOrNull(2)?.let { java.io.File(getExternalFilesDir(null), "prueba/$it") }
