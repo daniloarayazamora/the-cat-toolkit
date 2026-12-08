@@ -119,7 +119,8 @@ class HistoryActivity : Activity() {
                     fun dot(col: Int) { val a = sb.length; sb.append("● "); sb.setSpan(android.text.style.ForegroundColorSpan(col), a, a + 1, 0) }
                     dot(Anillo.AZUL); sb.append(use?.let { String.format(es, "gastado %s%.1f kWh", if (it.measured) "" else "≈", it.kwh) } ?: "gastado ?")
                     sb.append("   "); dot(Anillo.VERDE)
-                    sb.append(gen?.let { g -> String.format(es, "generado %.1f kWh", g) + Anillo.cobertura(t).let { k -> if (k < 0.9) String.format(es, " (anillo leído %.0f %% del viaje)", k * 100) else "" } } ?: "generado: sin anillo")
+                    // 8-dic (pedido del usuario): cuenta lo que se vio del anillo, sin advertir cuánto faltó
+                    sb.append(gen?.let { g -> String.format(es, "generado %.1f kWh", g) } ?: "generado: sin anillo")
                     addView(TextView(context).apply { textSize = 14f; setPadding(0, 6, 0, 4); text = sb })
                     addView(Barras(context, use?.kwh ?: 0.0, gen ?: 0.0, maxBar), LinearLayout.LayoutParams(-1, (19 * resources.displayMetrics.density).toInt()))
                 }
