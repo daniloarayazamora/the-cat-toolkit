@@ -204,20 +204,14 @@ class VigilanciaActivity : Activity() {
         btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
         btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
-        // 7-dic (pedido del usuario): calibrar dónde poner el Sidekick sobre la pantalla; mientras se mueve dice qué cambiar
+        // 7-dic: calibrar dónde poner el Sidekick; 8-dic (pedido del usuario): un solo botón, en el soporte, sin pantalla/columna/pilar
         val calibrando = getSharedPreferences("vigilancia", 0).getBoolean("calibrando_posicion", false)
         fun calib(arg: String) {
             getSharedPreferences("vigilancia", 0).edit().putBoolean("calibrando_posicion", arg != "off").apply()
             camCommand("posicion $arg", "camposicion", JSONObject().put("arg", arg))
         }
-        if (calibrando) btn("⏹ Terminar calibración de posición (y ver el resumen)") { calib("off") }
-        else {
-            btn("📐 Calibrar posición sobre la pantalla (empezar)") { calib("on") }
-            // 7-dic: teléfono en la columna, cámara hacia arriba: ¿serviría un lente esquina (+ gran angular de clip)?
-            btn("📐 Calibrar en la columna (cámara hacia arriba, para lente esquina)") { calib("columna") }
-            // 7-dic: en el pilar entre la puerta delantera y la trasera, mirando la pantalla de lejos
-            btn("📐 Calibrar en el pilar (entre las puertas, sentado al volante)") { calib("pilar") }
-        }
+        if (calibrando) btn("⏹ Terminar calibración en el soporte (y ver el resumen)") { calib("off") }
+        else btn("📐 Calibrar en el soporte (te dice qué mover)") { calib("on") }
         if (camReply.isNotEmpty()) list.addView(TextView(this).apply { textSize = 14f; setPadding(0, 8, 0, 8); text = camReply })
         // 6-dic (pedido del usuario): la pila del Sidekick estando lejos (sin Bluetooth); llega como aviso por internet
         btn("🔋 Pila del Sidekick (por internet)") { send("estado", done = "Pedido. La respuesta llega como aviso en unos segundos.") }

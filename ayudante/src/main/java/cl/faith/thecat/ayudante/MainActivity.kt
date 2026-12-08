@@ -462,7 +462,7 @@ class MainActivity : Activity() {
             "posicion" -> if (a.getOrNull(1) == "off") posicion.stop().also { r -> guard.tellMoto(r) } else {
                 if (prueba.active) runOnUiThread { stopTest() }
                 Thread { runCatching { cam.releaseFocus() } }.start()
-                posicion.start(when (a.getOrNull(1)) { "columna" -> "columna"; "pilar" -> "pilar"; else -> "pantalla" })
+                posicion.start()   // 8-dic: solo queda la calibración en el soporte ("columna"/"pilar" de Moto antiguos también caen aquí)
             }
             "barrido" -> when (a.getOrNull(1)) {
                 "off" -> { barrido.stop(); "Prueba de cámara detenida." }
