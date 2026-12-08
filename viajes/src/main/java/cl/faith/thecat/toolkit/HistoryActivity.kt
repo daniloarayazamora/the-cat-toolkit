@@ -76,10 +76,18 @@ class HistoryActivity : Activity() {
             return
         }
         val uses = trips.map { TripUseCalc.of(it) }
-        val km = trips.sumOf { it.optDouble("km", 0.0) }
-        val min = trips.sumOf { it.optInt("minutos") }
-        val kwh = uses.sumOf { it?.kwh ?: 0.0 }
+        // Los de la Cronología de Google se listan pero no suman (8-dic, pedido del usuario)
+        val own = trips.indices.filter { !Store.imported(trips[it]) }
+        val km = own.sumOf { trips[it].optDouble("km", 0.0) }
+        val min = own.sumOf { trips[it].optInt("minutos") }
+        val kwh = own.sumOf { uses[it]?.kwh ?: 0.0 }
         val gens = trips.map { Anillo.generado(it) }
+        val nImp = trips.size - own.size
+        if (nImp > 0) list.addView(TextView(this).apply {
+            textSize = 13f; alpha = 0.7f; setPadding(0, 0, 0, 8)
+            text = String.format(es, "Además %d viajes de la Cronología de Google (%.0f km): solo como registro, no suman en totales ni gastos.",
+                nImp, trips.filter { Store.imported(it) }.sumOf { it.optDouble("km", 0.0) })
+        })
         val maxBar = maxOf(0.1, uses.maxOfOrNull { it?.kwh ?: 0.0 } ?: 0.0, gens.maxOfOrNull { it ?: 0.0 } ?: 0.0)
         if (gens.any { it != null }) list.addView(TextView(this).apply {
             textSize = 14f; alpha = 0.8f; setPadding(0, 0, 0, 8)
@@ -88,7 +96,7 @@ class HistoryActivity : Activity() {
         list.addView(TextView(this).apply {
             textSize = 14f; alpha = 0.8f; setPadding(0, 8, 0, 16)
             text = String.format(es, "%d viajes · %.0f km · %s · %.1f kWh (%.0f %% de batería)%s",
-                trips.size, km, duration(min), kwh, kwh / Charger.BATTERY_KWH * 100,
+                own.size, km, duration(min), kwh, kwh / Charger.BATTERY_KWH * 100,
                 if (km > 0) String.format(es, " · %.0f Wh/km", kwh * 1000 / km) else "")
         })
         val day = SimpleDateFormat("EEE d MMM", es)

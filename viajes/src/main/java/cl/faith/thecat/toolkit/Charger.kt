@@ -436,7 +436,7 @@ object Charger {
 
     /** Sin % conocido: lo más reciente entre el último viaje (estimado) y la última carga (su % final). */
     private fun estimateFromHistory(c: Context, p: android.content.SharedPreferences) {
-        val trip = runCatching { Store(c).all().filter { it.optBoolean("terminado") }.maxByOrNull { it.optLong("fin") } }.getOrNull()
+        val trip = runCatching { Store(c).all().filter { it.optBoolean("terminado") && !Store.imported(it) }.maxByOrNull { it.optLong("fin") } }.getOrNull()
         val charge = lastChargeEnd(c, System.currentTimeMillis())
         if (charge != null && (trip == null || charge.first > trip.optLong("fin"))) {
             setEstimated(p, 0L, charge.second, charge.first)

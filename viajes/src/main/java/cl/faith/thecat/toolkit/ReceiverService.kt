@@ -450,6 +450,11 @@ class Store(context: Context) {
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
 
     companion object {
+        /**
+         * Viaje importado de la Cronología de Google (8-dic): solo se muestra en Viajes; no entra en gastos, ganancias,
+         * totales, planilla, correos ni en el % estimado (pedido del usuario).
+         */
+        fun imported(t: JSONObject) = t.optString("origen") == "google"
         private val cache = HashMap<String, Pair<Long, JSONObject>>()
         /** "Último viaje: 23.8 km · 41 min · 12.3 kWh/100 km" (sin consejos: ya no se dan). */
         fun shortText(t: JSONObject): String = buildString {

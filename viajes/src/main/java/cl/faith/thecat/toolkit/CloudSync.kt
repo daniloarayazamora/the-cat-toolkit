@@ -139,7 +139,7 @@ object CloudSync {
 
     /** Cambia cuando un viaje o una carga termina (o se corrige uno terminado). */
     private fun signature(c: Context): String {
-        val trips = Store(c).all().filter { it.optBoolean("terminado") }
+        val trips = Store(c).all().filter { it.optBoolean("terminado") && !Store.imported(it) }
         val charges = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }
         return (trips + charges).joinToString("|") { it.toString().hashCode().toString() }.hashCode().toString() + "/${trips.size}/${charges.size}" +
             "/odo${Odometer.all(c).lastOrNull()?.km}"
@@ -409,7 +409,7 @@ object CloudSync {
     fun tripRows(c: Context): List<List<Any?>> {
         val head = listOf("Inicio", "Fin", "Minutos", "Km", "% salida", "% llegada", "% usado", "kWh", "Medido", "Wh/km",
             "Temp °C", "Viento km/h", "Viento de frente km/h", "Origen", "Mapa", "Litros Morning")
-        val rows = Store(c).all().filter { it.optBoolean("terminado") }.sortedBy { it.optLong("inicio", it.optLong("id")) }.map { t ->
+        val rows = Store(c).all().filter { it.optBoolean("terminado") && !Store.imported(it) }.sortedBy { it.optLong("inicio", it.optLong("id")) }.map { t ->
             val use = TripUseCalc.of(t)
             val km = t.optDouble("km", 0.0)
             val route = Places.latLon(t, "ini_lat", "ini_lon")?.let { a -> Places.latLon(t, "fin_lat", "fin_lon")?.let { b -> Places.routeUrl(a.first, a.second, b.first, b.second) } }
@@ -425,7 +425,7 @@ object CloudSync {
     /** Tramos largos de cada viaje: velocidad elegida vs la de referencia y la energía ahorrada (+) o gastada de más (−). */
     fun tipRows(c: Context): List<List<Any?>> {
         val head = listOf("Inicio", "Tipo", "Calle", "Lat", "Lon", "Km", "Pendiente °", "Vel. media", "Vel. referencia", "Referencia", "Wh")
-        val rows = Store(c).all().filter { it.optBoolean("terminado") }.flatMap { t ->
+        val rows = Store(c).all().filter { it.optBoolean("terminado") && !Store.imported(it) }.flatMap { t ->
             val a = t.optJSONArray("tips") ?: return@flatMap emptyList()
             (0 until a.length()).map { a.getJSONObject(it) }
         }.sortedBy { it.optLong("inicio") }.map { x ->
@@ -440,7 +440,7 @@ object CloudSync {
     fun tollRows(c: Context): List<List<Any?>> {
         val head = listOf("Fecha", "Autopista", "Peajes", "Otros cargos", "Total", "Patentes", "Correo", "Id")
         val f = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
-        val rows = Store(c).all().filter { it.optBoolean("terminado") }.flatMap { t ->
+        val rows = Store(c).all().filter { it.optBoolean("terminado") && !Store.imported(it) }.flatMap { t ->
             val a = t.optJSONArray("peajes") ?: return@flatMap emptyList()
             (0 until a.length()).map { a.getJSONObject(it) }
         }.sortedBy { it.optLong("hora") }.map { x ->
