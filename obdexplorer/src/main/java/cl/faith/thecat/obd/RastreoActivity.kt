@@ -321,37 +321,47 @@ class RastreoActivity : Activity() {
         for (ch in 1..12) intentos += "canal $ch" to {
             d.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType).invoke(d, ch) as android.bluetooth.BluetoothSocket
         }
-        var sock: android.bluetooth.BluetoothSocket? = null
-        val abiertos = mutableListOf<String>()
+        // 8-dic: el canal 1 resultó ser el manos libres (la radio saluda con AT+BRSF). Se prueban TODOS: cada uno que
+        // abre se escucha 8 s (sin enviar nada) y se clasifica por lo que dice: AT+... = manos libres/auricular.
+        val resumen = mutableListOf<String>()
         for ((nombre, hacer) in intentos) {
             runOnUiThread { status.text = "Puerto serie: probando $nombre…" }
-            val s = runCatching { hacer() }.getOrNull() ?: continue
-            val ok = runCatching { s.connect(); true }.getOrElse { log("  $nombre: no abre (${it.message})"); false }
-            if (!ok) { runCatching { s.close() }; continue }
-            abiertos += nombre
-            log("  $nombre: ABRE")
-            if (sock == null) { sock = s; break } else runCatching { s.close() }
+            val so = runCatching { hacer() }.getOrNull() ?: continue
+            val ok = runCatching { so.connect(); true }.getOrElse { log("  $nombre: no abre (${it.message})"); false }
+            if (!ok) { runCatching { so.close() }; continue }
+            log("  $nombre: ABRE — escucho 8 s, no envío nada…")
+            val got = escuchar(so, 8_000)
+            runCatching { so.close() }
+            val txt = ascii(got)
+            val que = when {
+                got.isEmpty() -> "abre y no dice nada (posible puerto de datos que espera que le hablen)"
+                txt.contains("AT+BRSF") || txt.contains("AT+CKPD") || txt.contains("AT+") -> "manos libres/auricular (comandos AT de llamada)"
+                else -> "MANDA DATOS PROPIOS"
+            }
+            log("    → $nombre: $que")
+            resumen += "$nombre: $que"
+            kotlinx.coroutines.delay(1_500)   // que la radio suelte el canal antes del siguiente
         }
-        val so = sock ?: run { log("→ El puerto serie no aceptó conexión (puede pedir una app autorizada)."); return@withContext }
-        runOnUiThread { status.text = "Conectado al puerto serie. Escuchando 45 s (no se envía nada)…" }
-        log("Escuchando el puerto serie 45 s; no se envía nada…")
-        val buf = ByteArray(1024); var total = 0
-        val input = so.inputStream
-        val fin = System.currentTimeMillis() + 45_000
-        val lector = Thread {
+        log(if (resumen.isEmpty()) "→ Ningún canal abrió: el puerto serie no acepta conexiones (puede necesitar una app autorizada)."
+            else "→ Resumen de canales:\n  " + resumen.joinToString("\n  "))
+    }
+
+    /** Lee lo que llegue durante [ms]; registra cada trozo. No escribe nada. */
+    private fun escuchar(so: android.bluetooth.BluetoothSocket, ms: Long): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val fin = System.currentTimeMillis() + ms
+        val t = Thread {
+            val buf = ByteArray(1024)
             try {
                 while (System.currentTimeMillis() < fin) {
-                    val n = input.read(buf); if (n < 0) break
-                    total += n
-                    val b = buf.copyOf(n)
-                    log("  ← ${b.size} bytes: ${hex(b).take(300)}  \"${ascii(b).take(100)}\"")
+                    val n = so.inputStream.read(buf); if (n < 0) break
+                    val b = buf.copyOf(n); synchronized(out) { out.write(b) }
+                    log("    ← ${b.size} bytes: ${hex(b).take(300)}  \"${ascii(b).take(100)}\"")
                 }
             } catch (_: Exception) { }
         }.apply { isDaemon = true; start() }
-        while (System.currentTimeMillis() < fin && lector.isAlive) Thread.sleep(500)
-        runCatching { so.close() }
-        log(if (total == 0) "→ Conectó, pero el auto no mandó nada sin que se le pregunte (espera una app que hable primero)."
-            else "→ El auto mandó $total bytes por su cuenta: hay que estudiarlos.")
+        while (System.currentTimeMillis() < fin && t.isAlive) Thread.sleep(200)
+        return synchronized(out) { out.toByteArray() }
     }
 
     /** Servicios BLE (GATT): se conecta, lista todo y lee lo legible. */
