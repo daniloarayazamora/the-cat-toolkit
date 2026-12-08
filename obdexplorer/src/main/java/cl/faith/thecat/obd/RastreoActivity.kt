@@ -99,10 +99,10 @@ class RastreoActivity : Activity() {
         if (!hasPermissions()) { requestPermissions(perms(), 1); return }
         if (!adapter.isEnabled) { status.text = "Enciende el Bluetooth y vuelve a buscar."; return }
         job = scope.launch {
-            status.text = "Buscando 20 s (clásico + BLE)…"
+            status.text = "Buscando 20 s (clásico + BLE)…"; buscando = true
             log("=== Búsqueda — ${Build.MANUFACTURER} ${Build.MODEL} ===")
             for (d in adapter.bondedDevices) {
-                vistos.getOrPut(d.address) { Visto(d, "emparejado", 0) }.detalle = "emparejado · " + clase(d)
+                vistos.getOrPut(d.address) { Visto(d, "emparejado", 0) }.detalle = clase(d)
             }
             val rx = object : BroadcastReceiver() {
                 override fun onReceive(c: Context, i: Intent) {
@@ -144,20 +144,29 @@ class RastreoActivity : Activity() {
             runCatching { adapter.cancelDiscovery() }
             unregisterReceiver(rx)
             for (v in ordenados()) log("${v.d.name ?: "(sin nombre)"} ${v.d.address} · ${v.tipo} · ${if (v.rssi != 0) "${v.rssi} dBm" else "-"} · ${v.detalle}")
-            status.text = "${vistos.size} equipos. Toca uno para ver sus servicios (los más cerca arriba)."
+            buscando = false
+            val auto = vistos.values.any { prioridad(it) == 3 }
+            status.text = "${vistos.size} equipos. Toca uno para ver sus servicios." +
+                if (auto) "" else "\nNo apareció JAC EV: en la pantalla del auto abre Bluetooth → emparejar/agregar teléfono (queda visible) y busca de nuevo."
             render()
         }
     }
 
     private fun ordenados() = vistos.values.sortedWith(
-        compareByDescending<Visto> { interesante(it) }.thenByDescending { if (it.rssi == 0) -200 else it.rssi })
+        compareByDescending<Visto> { prioridad(it) }.thenByDescending { if (it.rssi == 0) -200 else it.rssi })
 
-    /** Nombres típicos de un auto o de su módulo de telemática. */
-    private fun interesante(v: Visto): Boolean {
+    /**
+     * 3: el auto ("JAC EV", como se llama su Bluetooth); 2: parece de un auto (audio de auto, telemática);
+     * 0: lo demás. La cámara JAC-Cam y los adaptadores de Android Auto son del usuario, no del auto.
+     */
+    private fun prioridad(v: Visto): Int {
         val n = (v.d.name ?: "").lowercase()
-        return listOf("jac", "ejs", "e-js", "tbox", "t-box", "carkit", "car", "ev", "auto", "mazda", "hu_", "ivi", "byd").any { it in n } ||
-            v.d.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO &&
-            v.d.bluetoothClass?.deviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO
+        if (n.startsWith("jac-cam") || n.startsWith("androidauto") || n.startsWith("smart")) return 0
+        if (n.contains("jac ev") || n.contains("jacev") || n.contains("jac")) return 3
+        if (Regex("""\bt-?box\b|e-?js|carkit|\bivi\b""").containsMatchIn(n)) return 2
+        val c = v.d.bluetoothClass
+        if (c?.majorDeviceClass == BluetoothClass.Device.Major.AUDIO_VIDEO && c.deviceClass == BluetoothClass.Device.AUDIO_VIDEO_CAR_AUDIO) return 2
+        return 0
     }
 
     private fun clase(d: BluetoothDevice): String {
@@ -175,17 +184,34 @@ class RastreoActivity : Activity() {
         return mayor + " (0x%06X)".format(c.hashCode())
     }
 
+    /** Botones por dirección: se actualizan en su lugar (si se rehace la lista, no se puede deslizar mientras busca). */
+    private val botones = mutableMapOf<String, Button>()
+    @Volatile private var buscando = false
+
+    private fun texto(v: Visto) = (if (prioridad(v) == 3) "★★ " else if (prioridad(v) == 2) "★ " else "") +
+        "${v.d.name ?: "(sin nombre)"}  ${if (v.rssi != 0) "${v.rssi} dBm" else ""}\n${v.d.address} · ${v.tipo} · ${v.detalle}"
+
     private fun render() = runOnUiThread {
-        list.removeAllViews()
-        for (v in ordenados()) {
-            list.addView(Button(this).apply {
-                isAllCaps = false; textSize = 13f
-                gravity = android.view.Gravity.START
-                text = (if (interesante(v)) "★ " else "") + "${v.d.name ?: "(sin nombre)"}  ${if (v.rssi != 0) "${v.rssi} dBm" else ""}\n${v.d.address} · ${v.tipo} · ${v.detalle}"
-                if (interesante(v)) setTypeface(typeface, Typeface.BOLD)
-                setOnClickListener { inspect(v) }
-            })
+        if (!buscando) {   // al terminar: ordenados, el auto primero
+            list.removeAllViews()
+            for (v in ordenados()) list.addView(boton(v))
+            return@runOnUiThread
         }
+        for (v in vistos.values) {
+            val b = botones[v.d.address]
+            if (b == null) list.addView(boton(v)) else b.text = texto(v)
+        }
+    }
+
+    private fun boton(v: Visto): Button = (botones[v.d.address] ?: Button(this).apply {
+        isAllCaps = false; textSize = 13f
+        gravity = android.view.Gravity.START
+        setOnClickListener { inspect(v) }
+        botones[v.d.address] = this
+    }).apply {
+        text = texto(v)
+        setTypeface(null, if (prioridad(v) > 0) Typeface.BOLD else Typeface.NORMAL)
+        (parent as? ViewGroup)?.removeView(this)
     }
 
     // ------------------------------------------------------------ servicios de un equipo
@@ -302,8 +328,8 @@ class RastreoActivity : Activity() {
         fitsSystemWindows = true
         addView(TextView(context).apply {
             textSize = 14f
-            text = "Sentado en el auto encendido, busca. Lo que tenga nombre del auto o “audio de auto” sale con ★. " +
-                "Toca un equipo para ver qué servicios ofrece. Solo lee, no cambia nada."
+            text = "Sentado en el auto encendido, busca. El Bluetooth del auto (JAC EV) sale arriba con ★★. Si no aparece, deja la pantalla del auto en " +
+                "Bluetooth → emparejar teléfono mientras buscas. Toca un equipo para ver qué servicios ofrece. Solo lee, no cambia nada."
         })
         addView(LinearLayout(context).apply {
             addView(Button(context).apply { text = "Buscar 20 s"; setOnClickListener { scan() } }, LinearLayout.LayoutParams(0, WRAP, 1f))
@@ -312,7 +338,7 @@ class RastreoActivity : Activity() {
         status = TextView(context).apply { textSize = 15f; setTypeface(typeface, Typeface.BOLD); text = "Listo para buscar." }
         addView(status)
         list = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-        addView(ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        addView(ScrollView(context).apply { addView(list) }, LinearLayout.LayoutParams(MATCH, 0, 2f))
         logView = TextView(context).apply { textSize = 11f; typeface = Typeface.MONOSPACE; setTextIsSelectable(true) }
         logScroll = ScrollView(context).apply { addView(logView) }
         addView(logScroll, LinearLayout.LayoutParams(MATCH, 0, 1f))
