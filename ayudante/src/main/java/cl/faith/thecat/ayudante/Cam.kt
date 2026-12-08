@@ -66,7 +66,19 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
         if ((ch.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0) set(CaptureRequest.CONTROL_AF_REGIONS, m)
     }
 
+    /**
+     * 8-dic: si otra cámara (la gran angular de la calibración) la interrumpe justo al reiniciar la vista, Android tira
+     * CameraAccessException y la app se caía (17:17:35, la calibración quedó muda). Ahora se anota y se reintenta.
+     */
+    private var reintentos = 0
     private fun restartPreview() {
+        try { restartPreviewRaw(); reintentos = 0 }
+        catch (e: Exception) {
+            log("cámara: no pude reiniciar la vista (${e.javaClass.simpleName}); reintento")
+            if (reintentos++ < 5) h.postDelayed({ restartPreview() }, 1500)
+        }
+    }
+    private fun restartPreviewRaw() {
         val d = dev ?: return; val s = session ?: return; val ps = previewSurface ?: return
         val b = d.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
             addTarget(ps)
