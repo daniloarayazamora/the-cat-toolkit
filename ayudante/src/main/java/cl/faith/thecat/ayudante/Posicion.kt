@@ -36,11 +36,11 @@ import kotlin.math.sqrt
  * Se inicia y termina desde el Moto. El usuario va moviendo el teléfono; cada vez que lo deja quieto es una "posición"
  * nueva: se sacan fotos con la cámara normal y (si Android la deja abrir) la gran angular, se evalúa cada una (si se
  * lee el tablero, tamaño de los números, nitidez, reflejos, qué partes quedan cortadas) y se dice en voz alta qué mover:
- * más arriba/abajo, más afuera/adentro, inclinado más hacia arriba o más hacia abajo. Todo queda en files/calibracion/<hora>/.
+ * más arriba/abajo, más atrás (hacia el conductor) o más adelante (hacia la pantalla), inclinado más hacia arriba o más hacia abajo. Todo queda en files/calibracion/<hora>/.
  *
  * Geometría supuesta (para los consejos): el teléfono atravesado sobre el borde de arriba de la pantalla, cámara de
  * atrás mirando hacia abajo y hacia la pantalla. Mirar más hacia abajo baja el centro de la vista hacia el borde de abajo
- * de la pantalla (el lejano); sacarlo más afuera la ve más de frente y más chica; subirlo la ve entera y más chica.
+ * de la pantalla (el lejano); correrlo más atrás (hacia el conductor) la ve más de frente y más chica; subirlo la ve entera y más chica.
  */
 class Posicion(
     private val ctx: Context,
@@ -272,10 +272,10 @@ class Posicion(
             !algo && !tablero -> when {
                 !bajada.isNaN() && bajada < 20 -> "No encuentro el tablero: inclínalo más hacia abajo."
                 !bajada.isNaN() && bajada > 80 -> "No encuentro el tablero: está mirando derecho al suelo, inclínalo más hacia arriba."
-                else -> "No encuentro el tablero: sácalo un poco más afuera o súbelo."
+                else -> "No encuentro el tablero: córrelo un poco más atrás, hacia ti, o súbelo."
             }
             ("arriba" in duro && "abajo" in duro) || ("izquierda" in duro && "derecha" in duro) ->
-                "Muy cerca, el tablero no cabe: súbelo o sácalo más afuera."
+                "Muy cerca, el tablero no cabe: súbelo o córrelo más atrás, hacia ti."
             camara == "normal" && nit < 25 && (focoM == null || focoM < 0.13) ->
                 "Borroso: la cámara normal no enfoca a menos de 10 centímetros. Súbelo un poco."
             "abajo" in duro || "abajo?" in cortes -> "Se corta la parte de abajo del tablero: inclínalo más hacia abajo."
@@ -283,10 +283,10 @@ class Posicion(
             "derecha" in duro || "derecha?" in cortes -> "Se corta el lado del anillo: córrelo hacia la derecha."
             "izquierda" in duro -> "Se corta el lado izquierdo: córrelo hacia la izquierda."
             refl > 0.02 -> "Hay reflejo sobre la pantalla: inclínalo un poco hacia arriba o hacia abajo."
-            px in 1..29 -> "Los números se ven chicos: bájalo un poco o acércalo."
+            px in 1..29 -> "Los números se ven chicos: córrelo más adelante, hacia la pantalla, o bájalo un poco."
             nit < 25 -> "Algo borroso: afírmalo bien."
             tablero && d.speed != null && d.bat != null -> "Buena posición, leo todo. Déjalo así unos segundos."
-            tablero -> "Veo el tablero pero no leo todos los números: prueba un poco más afuera."
+            tablero -> "Veo el tablero pero no leo todos los números: córrelo un poco más atrás, hacia ti."
             else -> "Veo algo, pero no lo reconozco como el tablero."
         }
     }
