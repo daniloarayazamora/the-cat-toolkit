@@ -95,6 +95,15 @@ object Anillo {
     const val KW_CHARGE = 18.0
     private const val P0 = 180; private const val PEND = 338; private const val CEND = 22
 
+    // Dónde tapa el aro (0–1 por grado, recordado entre fotos); se borra si el anillo cambia de lugar en la foto.
+    private val aroP = FloatArray(360); private val aroC = FloatArray(360)
+    private var mapaEn: Pos? = null
+    private fun mapaVigente(p: Pos) {
+        val m = mapaEn
+        if (m == null || kotlin.math.abs(m.fx - p.fx) > 0.4f * p.fr || kotlin.math.abs(m.fy - p.fy) > 0.4f * p.fr ||
+            kotlin.math.abs(m.fr - p.fr) > 0.25f * p.fr) { aroP.fill(0f); aroC.fill(0f); mapaEn = p }
+    }
+
     /** Dónde está el anillo en la foto del sensor (fracciones del cuadro completo) y cuánto girar para enderezarlo. */
     class Pos(val fx: Float, val fy: Float, val fr: Float, val deg: Int, val at: Long)
     @Volatile var pos: Pos? = null; private set
@@ -168,37 +177,53 @@ object Anillo {
         // 50–80 % con 3–8 kW. Ahora la base es el cuartil bajo de todo el arco (con menos de 75 % lleno es pista) y el
         // relleno tiene que cubrir al menos 9 de 19. Contra la física: 100 % ≈ 37,6 kW en las ruedas, igual que de noche.
         // 8-dic (pedido del usuario): el aro del volante puede tapar parte del arco (soporte de hoy: el Power entre las
-        // 11 y las 2, ~90°). Tapado = 30° seguidos o más sin pista ni relleno, con un color tolerante (la pista delgada
-        // sale pálida: con el color estricto y 8° confundía pálido con tapado en fotos buenas del 7-dic), antes de los
-        // últimos 15° del arco (al final la pista se pierde a veces por el desenfoque). Lo visible va del 0 hasta ese
-        // corte. Si el relleno llega hasta el corte, el valor real es "al menos eso": no se informa (ni a ABRP ni a la
-        // calibración de kW). Sin nada visible desde el 0 (anillo mal ubicado) ya no se informa 0 %.
-        fun seVe(deg: Int): Boolean {
+        // 11 y las 2, ~90°). La pista vacía NO hace falta verla (de noche o pálida no se ve): lo que se busca es el
+        // ESTORBO. Cada grado del arco es: con color (pista o relleno: se ve), gris (el aro: tapado) u oscuro (pantalla
+        // apagada ahí: no se sabe). Lo gris se recuerda entre fotos (el aro queda en el mismo lugar mientras no se mueva
+        // el soporte; girar el volante no cambia su borde), así de noche, cuando el aro también se ve oscuro, se sabe
+        // igual dónde está. Tapado = 30° seguidos grises o recordados como aro. Si el relleno termina justo donde empieza
+        // lo tapado, el valor real es "al menos eso": no se informa (ni a ABRP ni a la calibración de kW). Si termina en
+        // zona oscura que no es aro, el valor vale aunque la pista vacía no se vea. Sin color en todo el arco (anillo mal
+        // ubicado) no se informa nada (antes decía 0 kW).
+        fun clase(deg: Int): Int {          // 1 color, 2 gris (aro), 0 oscuro
             val a = Math.toRadians(deg.toDouble()); val ca = kotlin.math.cos(a); val sa = kotlin.math.sin(a)
+            var gris = 0
             for (i in -9..9) {
                 val rr = r + i * r * 0.02
                 val x = (c + rr * ca).toInt(); val y = (c + rr * sa).toInt()
                 if (x !in 0 until n || y !in 0 until up.height) continue
                 Color.colorToHSV(px[y * n + x], hsv)
-                if (hsv[1] > 0.15f && hsv[2] > 0.30f && hsv[0] in 70f..260f) return true
+                if (hsv[1] > 0.15f && hsv[2] > 0.30f && hsv[0] in 70f..260f) return 1
+                if (hsv[1] < 0.18f && hsv[2] in 0.15f..0.85f) gris++
             }
-            return false
+            return if (gris >= 10) 2 else 0
         }
+        mapaVigente(p)
         class Arco(val f: Double?, val min: Double?, val base: Double, val vis: Double)
         fun arc(range: IntProgression, blue: Boolean): Arco {
             val span = (if (blue) PEND - P0 else P0 - CEND).toDouble()
             val prof = range.map { thick(it, blue) }
-            val ve = range.map { seVe(it) }
+            val cl = range.map { clase(it) }
+            val mapa = if (blue) aroP else aroC
+            for ((i, d) in range.withIndex()) {
+                val k = d.coerceIn(0, 359)
+                when (cl[i]) { 2 -> mapa[k] += (1f - mapa[k]) * 0.2f; 1 -> mapa[k] *= 0.5f }
+            }
+            val tapado = range.mapIndexed { i, d -> cl[i] == 2 || (cl[i] == 0 && mapa[d.coerceIn(0, 359)] > 0.5f) }
             var corte = prof.size; var run = 0
             for (i in prof.indices) {
-                if (!ve[i]) { if (++run >= 30) { corte = i - run + 1; break } } else run = 0
+                if (tapado[i]) { if (++run >= 30) { corte = i - run + 1; break } } else run = 0
             }
             if (corte > prof.size - 15) corte = prof.size
             val vis = corte.toDouble() / prof.size
-            if (corte < 10 || ve.count { it } < 10) return Arco(null, null, 0.0, vis)   // casi nada visible
+            if (corte < 10 || cl.count { it == 1 } < 10) return Arco(null, null, 0.0, vis)   // casi nada visible
             val visibles = prof.subList(0, corte)
             val base = visibles.sorted()[visibles.size / 4].toDouble()
-            if (base >= 9) return Arco(null, null, base, vis)                 // pista borrosa o arco casi lleno
+            if (base >= 9) {                                                  // pista borrosa o arco casi lleno
+                // relleno hasta lo tapado: al menos hasta donde se ve
+                return if (corte < prof.size) Arco(null, (kotlin.math.abs(range.elementAt(corte - 1) - P0) / span).coerceIn(0.0, 1.0), base, vis)
+                else Arco(null, null, base, vis)
+            }
             val thr = maxOf(base * 1.6, base + 4, 9.0)
             var lastI = -1; var gap = 0
             for (i in 0 until corte) {
