@@ -104,6 +104,8 @@ object Drive {
     private val ringHist = Anillo.Hist()
     private val routeBuf = StringBuilder()
     private var ringTripId = 0L
+    /** Id del viaje en curso (0 sin viaje). */
+    val currentTripId get() = engine?.tripId ?: 0L
     private var lastRouteFix = 0L
     private var modoBtn: ModoBoton? = null
     private var recorder: TripRecorder? = null

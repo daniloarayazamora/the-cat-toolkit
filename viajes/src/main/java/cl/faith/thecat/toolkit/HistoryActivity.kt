@@ -94,7 +94,7 @@ class HistoryActivity : Activity() {
         val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
         for ((i, tu) in trips.zip(uses).withIndex()) {
             val (t, use) = tu; val gen = gens[i]
-            val ended = t.optBoolean("terminado")
+            val ended = TripRoute.ended(t)
             list.addView(LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(8, 20, 8, 20)

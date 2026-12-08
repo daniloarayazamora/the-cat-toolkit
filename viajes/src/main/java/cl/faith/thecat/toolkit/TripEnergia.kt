@@ -56,6 +56,13 @@ object Anillo {
  * fix. Los viajes de antes se completan con el registro por segundo (viajes_moto/viaje_*.csv), junto con el anillo.
  */
 object TripRoute {
+    /**
+     * Terminado: marcado así o sin guardarse hace más de 15 min (8-dic: los viajes que se cortaban al apagar o al
+     * detenerse a mano quedaban "en curso" para siempre y no se completaban).
+     */
+    fun ended(t: JSONObject) = t.optBoolean("terminado") ||
+        (System.currentTimeMillis() - t.optLong("fin") > 15 * 60_000L && !(Drive.active && Drive.currentTripId == t.optLong("id")))
+
     fun file(c: Context, id: Long) = File(File(c.filesDir, "rutas").apply { mkdirs() }, "$id.csv")
     const val HEADER = "t_ms,lat,lon,alt_m,vel_kmh\n"
 
@@ -102,7 +109,7 @@ object TripRoute {
             .sortedBy { it.first }
         var changed = 0
         for (t in store.all()) {
-            if (!t.optBoolean("terminado") || t.optBoolean("completado") || t.optString("origen") == "minicat") continue
+            if (!ended(t) || t.optBoolean("completado") || t.optString("origen") == "minicat") continue
             val id = t.optLong("id"); val t0 = t.optLong("inicio") - 60_000; val t1 = t.optLong("fin") + 60_000
             val needRoute = !file(c, id).exists(); val needRing = !t.has("anillo_s")
             val hist = Anillo.Hist(); val rows = StringBuilder()
