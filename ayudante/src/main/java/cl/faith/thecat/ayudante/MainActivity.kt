@@ -707,7 +707,7 @@ class MainActivity : Activity() {
         jac.blob = { pack(it) }
         cam.profile = Cam.Ajuste.fromJson(getSharedPreferences("camara", 0).getString("perfil", null))
         rec = Recorder(this, cam, ::log, { if (!paused) tts?.speak(it, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "r") }, { takePhoto() }, { takeBurst(it) })
-        rec.onRing = { guard.noteRing(it.power, it.charge) }
+        rec.onRing = { if (!it.cortado) guard.noteRing(it.power, it.charge) }   // 8-dic: cortado por el aro = no se informa
         registerReceiver(cmd, IntentFilter(ACTION), Context.RECEIVER_EXPORTED)
         // Los permisos de Bluetooth "cercano" existen desde Android 12; antes basta con el del manifiesto
         val missing = (listOf(android.Manifest.permission.CAMERA) + if (android.os.Build.VERSION.SDK_INT >= 31) listOf(

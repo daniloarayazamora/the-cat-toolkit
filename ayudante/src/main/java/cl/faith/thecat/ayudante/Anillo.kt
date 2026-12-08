@@ -114,9 +114,17 @@ object Anillo {
         pos = Pos(z.left + x.toFloat() / w * z.width(), z.top + y.toFloat() / h * z.height(), m.r.toFloat() / w * z.width(), d, System.currentTimeMillis())
     }
 
-    class Estimacion(val power: Double?, val charge: Double?, val pistaP: Double, val pistaC: Double, val patch: Bitmap) {
-        /** kW de batería: positivo traccionando, negativo regenerando. */
+    /**
+     * [power]/[charge]: fracción del arco llena (null = no se puede medir, p. ej. tapada). [powerMin]/[chargeMin]: si el
+     * relleno se mete bajo algo que tapa el arco (el aro del volante), al menos esto; [visP]/[visC]: fracción del arco,
+     * desde el 0, que se ve sin cortes en esta foto (8-dic).
+     */
+    class Estimacion(val power: Double?, val charge: Double?, val pistaP: Double, val pistaC: Double, val patch: Bitmap,
+                     val powerMin: Double? = null, val chargeMin: Double? = null, val visP: Double = 1.0, val visC: Double = 1.0) {
+        /** kW de batería: positivo traccionando, negativo regenerando. Null si el relleno quedó cortado. */
+        val cortado get() = powerMin != null || chargeMin != null
         val kw: Double? get() = when {
+            cortado -> null
             charge != null && charge > 0 -> -charge * KW_CHARGE
             power != null -> power * KW_POWER
             else -> null
@@ -159,32 +167,62 @@ object Anillo {
         // y al final del arco a veces no se ve (0): con la base tomada ahí, la pista entera pasaba por relleno y marcaba
         // 50–80 % con 3–8 kW. Ahora la base es el cuartil bajo de todo el arco (con menos de 75 % lleno es pista) y el
         // relleno tiene que cubrir al menos 9 de 19. Contra la física: 100 % ≈ 37,6 kW en las ruedas, igual que de noche.
-        fun arc(range: IntProgression, blue: Boolean): Pair<Double?, Double> {
-            val prof = range.map { thick(it, blue) }
-            val base = prof.sorted()[prof.size / 4].toDouble()
-            if (base >= 9) return null to base            // pista borrosa o arco casi lleno: no se puede medir
-            val thr = maxOf(base * 1.6, base + 4, 9.0)
-            var last: Int? = null; var gap = 0
-            for ((i, d) in range.withIndex()) {
-                if (prof[i] >= thr) { last = d; gap = 0 } else if (++gap > 4) break
+        // 8-dic (pedido del usuario): el aro del volante puede tapar parte del arco (soporte de hoy: el Power entre las
+        // 11 y las 2, ~90°). Tapado = 30° seguidos o más sin pista ni relleno, con un color tolerante (la pista delgada
+        // sale pálida: con el color estricto y 8° confundía pálido con tapado en fotos buenas del 7-dic), antes de los
+        // últimos 15° del arco (al final la pista se pierde a veces por el desenfoque). Lo visible va del 0 hasta ese
+        // corte. Si el relleno llega hasta el corte, el valor real es "al menos eso": no se informa (ni a ABRP ni a la
+        // calibración de kW). Sin nada visible desde el 0 (anillo mal ubicado) ya no se informa 0 %.
+        fun seVe(deg: Int): Boolean {
+            val a = Math.toRadians(deg.toDouble()); val ca = kotlin.math.cos(a); val sa = kotlin.math.sin(a)
+            for (i in -9..9) {
+                val rr = r + i * r * 0.02
+                val x = (c + rr * ca).toInt(); val y = (c + rr * sa).toInt()
+                if (x !in 0 until n || y !in 0 until up.height) continue
+                Color.colorToHSV(px[y * n + x], hsv)
+                if (hsv[1] > 0.15f && hsv[2] > 0.30f && hsv[0] in 70f..260f) return true
             }
-            val f = last?.let { kotlin.math.abs(it - P0).toDouble() / (if (blue) PEND - P0 else P0 - CEND) } ?: 0.0
-            return f.coerceIn(0.0, 1.0) to base
+            return false
         }
-        val (fp, bp) = arc(182..PEND, true)
-        val (fc, bc) = arc(178 downTo CEND, false)
-        if (fp == null && fc == null) { up.recycle(); return null }
-        return Estimacion(fp, fc, bp, bc, up)
+        class Arco(val f: Double?, val min: Double?, val base: Double, val vis: Double)
+        fun arc(range: IntProgression, blue: Boolean): Arco {
+            val span = (if (blue) PEND - P0 else P0 - CEND).toDouble()
+            val prof = range.map { thick(it, blue) }
+            val ve = range.map { seVe(it) }
+            var corte = prof.size; var run = 0
+            for (i in prof.indices) {
+                if (!ve[i]) { if (++run >= 30) { corte = i - run + 1; break } } else run = 0
+            }
+            if (corte > prof.size - 15) corte = prof.size
+            val vis = corte.toDouble() / prof.size
+            if (corte < 10 || ve.count { it } < 10) return Arco(null, null, 0.0, vis)   // casi nada visible
+            val visibles = prof.subList(0, corte)
+            val base = visibles.sorted()[visibles.size / 4].toDouble()
+            if (base >= 9) return Arco(null, null, base, vis)                 // pista borrosa o arco casi lleno
+            val thr = maxOf(base * 1.6, base + 4, 9.0)
+            var lastI = -1; var gap = 0
+            for (i in 0 until corte) {
+                if (prof[i] >= thr) { lastI = i; gap = 0 } else if (++gap > 4) break
+            }
+            val f = if (lastI < 0) 0.0 else (kotlin.math.abs(range.elementAt(lastI) - P0) / span).coerceIn(0.0, 1.0)
+            return if (corte < prof.size && lastI >= corte - 5) Arco(null, f, base, vis) else Arco(f, null, base, vis)
+        }
+        val ap = arc(182..PEND, true)
+        val ac = arc(178 downTo CEND, false)
+        if (ap.f == null && ac.f == null && ap.min == null && ac.min == null) { up.recycle(); return null }
+        return Estimacion(ap.f, ac.f, ap.base, ac.base, up, ap.min, ac.min, ap.vis, ac.vis)
     }
 
     /** Una fila por foto en anillo_seg.csv y el recorte del anillo, enderezado y sin pérdida, en anillo/. */
     fun guardarSegundo(dir: File, t: Long, e: Estimacion, extra: String) {
         runCatching {
             val f = File(dir, "anillo_seg.csv")
-            if (!f.exists()) f.writeText("t_ms,power_pct,charge_pct,pista_power,pista_charge,kw_bateria_est,rafaga,exp_ms,iso\n")
+            if (!f.exists()) f.writeText("t_ms,power_pct,charge_pct,pista_power,pista_charge,kw_bateria_est,rafaga,exp_ms,iso," +
+                "power_min_pct,charge_min_pct,visible_power_pct,visible_charge_pct\n")
             fun pct(v: Double?) = v?.let { String.format(java.util.Locale.US, "%.1f", it * 100) } ?: ""
             f.appendText(listOf(t, pct(e.power), pct(e.charge), e.pistaP.toInt(), e.pistaC.toInt(),
-                e.kw?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "", extra).joinToString(",") + "\n")
+                e.kw?.let { String.format(java.util.Locale.US, "%.1f", it) } ?: "", extra,
+                pct(e.powerMin), pct(e.chargeMin), pct(e.visP), pct(e.visC)).joinToString(",") + "\n")
             val d = File(dir, "anillo").apply { mkdirs() }
             File(d, "anillo_$t.png").outputStream().use { e.patch.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
