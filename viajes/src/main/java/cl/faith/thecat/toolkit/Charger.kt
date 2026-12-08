@@ -398,7 +398,7 @@ object Charger {
             ?: return false
         val est = Arrival.suggest(start, trip.optDouble("km", 0.0), trip.optDouble("wh_km", 130.0), null)
         setEstimated(p, trip.optLong("id"), est, trip.optLong("fin", System.currentTimeMillis()))
-        Log.i(TAG, "llegada estimada: $est % (salió con %.0f %%)".format(start))
+        Log.i(TAG, "llegada estimada: $est %% (salió con %.0f %%)".format(start))
         return true
     }
 
@@ -527,7 +527,7 @@ object Charger {
             p.edit().putLong("arrival_id", tripId).putLong("arrival_ms", System.currentTimeMillis()).apply()
             setChargingReading(c, soc, null)
             runCatching { Store(c).setArrival(tripId, pre) }
-            Events.add("lectura con la carga en curso: $soc % ahora (llegó con ≈ $pre %, ya se habían cargado %.1f kWh)".format(sess))
+            Events.add("lectura con la carga en curso: $soc %% ahora (llegó con ≈ $pre %%, ya se habían cargado %.1f kWh)".format(sess))
             return
         }
         // Lo cargado en esta sesión cuenta desde la llegada SOLO si el cargador está respondiendo y cargando ahora.
