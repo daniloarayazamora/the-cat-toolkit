@@ -259,7 +259,7 @@ class RastreoActivity : Activity() {
                 return@launch
             }
             log("JAC EV: ${d.address} · tipo ${when (d.type) { BluetoothDevice.DEVICE_TYPE_CLASSIC -> "clásico"; BluetoothDevice.DEVICE_TYPE_LE -> "BLE"; BluetoothDevice.DEVICE_TYPE_DUAL -> "clásico + BLE"; else -> "desconocido" }} · ${clase(d)}")
-            if (d.type != BluetoothDevice.DEVICE_TYPE_LE) sdp(d)
+            if (d.type != BluetoothDevice.DEVICE_TYPE_LE) { sdp(d); escucharSpp(d) }
             if (d.type == BluetoothDevice.DEVICE_TYPE_LE || d.type == BluetoothDevice.DEVICE_TYPE_DUAL || d.type == BluetoothDevice.DEVICE_TYPE_UNKNOWN) gatt(d)
             status.text = "Listo. Aprieta Compartir y mándame el registro."
         }
@@ -304,6 +304,54 @@ class RastreoActivity : Activity() {
         }
         log(if (otros.isEmpty()) "→ Solo audio, llamadas y agenda: nada más por Bluetooth clásico."
             else "→ Además del audio: ${otros.joinToString(", ")}")
+    }
+
+    /**
+     * 8-dic: JAC EV anuncia un puerto serie (SPP, 1101) además del audio. Se conecta y SOLO escucha 45 s: registra
+     * todo lo que mande el auto (hex y texto). No se envía ni un byte. Prueba el canal del SDP (seguro e inseguro) y,
+     * si no, los canales RFCOMM 1–12 uno por uno, para saber en cuál está.
+     */
+    private suspend fun escucharSpp(d: BluetoothDevice) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val spp = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
+        adapter.cancelDiscovery()
+        val intentos = mutableListOf<Pair<String, () -> android.bluetooth.BluetoothSocket>>(
+            "SPP seguro" to { d.createRfcommSocketToServiceRecord(spp) },
+            "SPP inseguro" to { d.createInsecureRfcommSocketToServiceRecord(spp) },
+        )
+        for (ch in 1..12) intentos += "canal $ch" to {
+            d.javaClass.getMethod("createRfcommSocket", Int::class.javaPrimitiveType).invoke(d, ch) as android.bluetooth.BluetoothSocket
+        }
+        var sock: android.bluetooth.BluetoothSocket? = null
+        val abiertos = mutableListOf<String>()
+        for ((nombre, hacer) in intentos) {
+            runOnUiThread { status.text = "Puerto serie: probando $nombre…" }
+            val s = runCatching { hacer() }.getOrNull() ?: continue
+            val ok = runCatching { s.connect(); true }.getOrElse { log("  $nombre: no abre (${it.message})"); false }
+            if (!ok) { runCatching { s.close() }; continue }
+            abiertos += nombre
+            log("  $nombre: ABRE")
+            if (sock == null) { sock = s; break } else runCatching { s.close() }
+        }
+        val so = sock ?: run { log("→ El puerto serie no aceptó conexión (puede pedir una app autorizada)."); return@withContext }
+        runOnUiThread { status.text = "Conectado al puerto serie. Escuchando 45 s (no se envía nada)…" }
+        log("Escuchando el puerto serie 45 s; no se envía nada…")
+        val buf = ByteArray(1024); var total = 0
+        val input = so.inputStream
+        val fin = System.currentTimeMillis() + 45_000
+        val lector = Thread {
+            try {
+                while (System.currentTimeMillis() < fin) {
+                    val n = input.read(buf); if (n < 0) break
+                    total += n
+                    val b = buf.copyOf(n)
+                    log("  ← ${b.size} bytes: ${hex(b).take(300)}  \"${ascii(b).take(100)}\"")
+                }
+            } catch (_: Exception) { }
+        }.apply { isDaemon = true; start() }
+        while (System.currentTimeMillis() < fin && lector.isAlive) Thread.sleep(500)
+        runCatching { so.close() }
+        log(if (total == 0) "→ Conectó, pero el auto no mandó nada sin que se le pregunte (espera una app que hable primero)."
+            else "→ El auto mandó $total bytes por su cuenta: hay que estudiarlos.")
     }
 
     /** Servicios BLE (GATT): se conecta, lista todo y lee lo legible. */
