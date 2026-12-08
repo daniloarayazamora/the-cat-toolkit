@@ -201,6 +201,25 @@ class Posicion(
     private fun rot(b: Bitmap, g: Float) = Bitmap.createBitmap(b, 0, 0, b.width, b.height, android.graphics.Matrix().apply { postRotate(g) }, true)
 
     /**
+     * 8-dic (pedido del usuario: "estoy tapando todo el tablero con la cabeza, me lo pudiste decir antes"): qué parte de
+     * la foto es persona (cabeza, pelo, hombro, brazo), con el detector de personas de ML Kit ([Cabeza]). Si se conoce la
+     * zona de la pantalla (fracciones de la foto), qué parte de esa zona. null si el detector falló.
+     */
+    private fun persona(jpg: ByteArray, zona: android.graphics.RectF? = null): Float? = runCatching {
+        val b = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 8 })
+        val m = Cabeza.mask(b); b.recycle()
+        m?.let { if (zona != null) maxOf(it.fraction(zona), it.fraction() * 0.8f) else it.fraction() }
+    }.getOrNull()
+
+    /** Frase cuando la persona tapa la vista; null si no tapa. [lee]: igual se alcanza a leer el tablero. */
+    private fun tapa(p: Float?, lee: Boolean): String? = when {
+        p == null -> null
+        !lee && p >= 0.15f -> "Tu cabeza o tu cuerpo tapan el tablero: ${(p * 100).toInt()} por ciento de la vista. Mueve el teléfono o inclínate hacia el otro lado y vuelve a probar."
+        lee && p >= 0.30f -> "Leo el tablero, pero tu cabeza tapa buena parte de la vista; al moverte podría taparlo."
+        else -> null
+    }
+
+    /**
      * Lee probando las cuatro orientaciones: en las fotos del 7-dic (teléfono acostado sobre la pantalla y en el pilar) el
      * texto salía de lado y no se leía nada aunque se veía clarito. Devuelve la lectura, el giro previo (0 o 90) y si
      * además se leyó dado vuelta (180).
@@ -253,7 +272,9 @@ class Posicion(
             cortes.count { !it.endsWith("?") } * 10 - cortes.count { it.endsWith("?") } * 5 - (if (refl > 0.02) 10 else 0)
         ).coerceIn(0, 100)
         val ba = bajada()
-        val consejo = consejo(camara, tablero, caja != null, cortes, digitoPx, nit, refl, focoM, ba, d)
+        val per = persona(jpg)
+        val consejo = tapa(per, tablero && d.speed != null) ?: consejo(camara, tablero, caja != null, cortes, digitoPx, nit, refl, focoM, ba, d)
+        if (per != null && per >= 0.15f) log("calibración: persona en ${(per * 100).toInt()} % de la foto")
         val m = Muestra(t, pos, camara, true, ba, giro(), focoM, tablero, d.speed, d.bat, anillo, digitoPx, nit, refl, cortes, nota, consejo, foto)
         synchronized(muestras) { muestras += m }
         dir?.let { f ->
@@ -408,7 +429,8 @@ class Posicion(
             minOf(px, 60) * 20 / 60 + (if (nit >= 25) 10 else 0) - (if (refl > 0.02) 10 else 0)
         ).coerceIn(0, 100)
         val tele = if (ancho in 0.01f..0.42f) " Con un teleobjetivo 2x de clip los números medirían ${px * 2} píxeles y la pantalla seguiría cabiendo." else ""
-        val consejo = when {
+        val per = persona(jpg, z?.r)
+        val consejo = tapa(per, lee && d.speed != null) ?: when {
             z == null && !lee -> "No encuentro la pantalla: ábrelo o ciérralo hasta apuntar al volante; si ya apunta, tu cabeza o tu brazo la están tapando: ponlo más arriba o más abajo."
             // Mismas palabras que el diagrama del pilar: abrir = la cámara gira hacia el centro del auto (a la derecha en la
             // foto), cerrar = hacia la puerta; inclinar = la cámara mira más alto o más bajo; más arriba/abajo = moverlo por el pilar
@@ -429,7 +451,7 @@ class Posicion(
                 (ancho * 100).toInt(), x(cx.toDouble()), x(cy.toDouble()), if (lee) 1 else 0, d.speed ?: "", d.bat ?: "", if (anillo) 1 else 0, px,
                 nit.toInt(), String.format(Locale.US, "%.3f", refl), nota, "\"$consejo\"", foto).joinToString(",") + "\n")
         }
-        log("calibración pilar: ${z ?: "sin pantalla"} → $consejo")
+        log("calibración pilar: ${z ?: "sin pantalla"}" + (per?.let { " · persona ${(it * 100).toInt()} %" } ?: "") + " → $consejo")
         return m
     }
 
