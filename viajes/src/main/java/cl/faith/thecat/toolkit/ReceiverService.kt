@@ -420,9 +420,23 @@ class Store(context: Context) {
         return trip.optBoolean("terminado") && !wasEnded
     }
 
-    fun all(): List<JSONObject> = (dir.listFiles()?.toList() ?: emptyList())
-        .mapNotNull { runCatching { JSONObject(it.readText()) }.getOrNull() }
-        .sortedByDescending { it.optLong("inicio") }
+    /**
+     * Todos los viajes, el más nuevo primero. 8-dic: con los de la Cronología de Google son ~1.400 archivos; se guardan
+     * leídos (por fecha de modificación) y se entrega una copia de primer nivel para que nadie cambie la guardada.
+     */
+    fun all(): List<JSONObject> {
+        val files = dir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
+        synchronized(cache) {
+            val names = files.mapTo(HashSet()) { it.name }
+            cache.keys.retainAll(names)
+            return files.mapNotNull { f ->
+                val m = f.lastModified()
+                val hit = cache[f.name]?.takeIf { it.first == m }?.second
+                    ?: runCatching { JSONObject(f.readText()) }.getOrNull()?.also { cache[f.name] = m to it }
+                hit?.let { o -> o.names()?.let { n -> JSONObject(o, Array(n.length()) { n.getString(it) }) } ?: JSONObject() }
+            }.sortedByDescending { it.optLong("inicio") }
+        }
+    }
 
     fun latest() = all().firstOrNull()
 
@@ -436,6 +450,7 @@ class Store(context: Context) {
     fun clear() { dir.listFiles()?.forEach { it.delete() } }
 
     companion object {
+        private val cache = HashMap<String, Pair<Long, JSONObject>>()
         /** "Último viaje: 23.8 km · 41 min · 12.3 kWh/100 km" (sin consejos: ya no se dan). */
         fun shortText(t: JSONObject): String = buildString {
             append("Último viaje: %.1f km · %d min".format(t.optDouble("km"), t.optInt("minutos")))

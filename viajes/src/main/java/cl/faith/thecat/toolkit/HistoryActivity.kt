@@ -25,6 +25,8 @@ class HistoryActivity : Activity() {
         return if (a != null || b != null) " · ${a ?: "?"} % → ${b ?: "?"} %" else ""
     }
     private lateinit var list: LinearLayout
+    /** Cuántos viajes se dibujan (8-dic: con la Cronología de Google son ~1.400). */
+    private var shownCount = 60
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -93,6 +95,13 @@ class HistoryActivity : Activity() {
         val hour = SimpleDateFormat("HH:mm", Locale.US)
         val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
         for ((i, tu) in trips.zip(uses).withIndex()) {
+            if (i >= shownCount) {
+                list.addView(Button(this).apply {
+                    text = "Mostrar 100 viajes más (quedan ${trips.size - shownCount})"; isAllCaps = false
+                    setOnClickListener { shownCount += 100; render() }
+                })
+                break
+            }
             val (t, use) = tu; val gen = gens[i]
             val ended = TripRoute.ended(t)
             list.addView(LinearLayout(this).apply {
@@ -111,6 +120,7 @@ class HistoryActivity : Activity() {
                         (use?.let { u -> String.format(es, " · %s%.1f kWh · %s%.0f %%", if (u.measured) "" else "≈", u.kwh, if (u.measured) "−" else "≈ −", u.pct) } ?: "") +
                         socRange(t) +
                         // Viaje que mandó Mini Cat desde el teléfono de otra persona
+                        (if (t.optString("origen") == "google") " · 📍 Cronología de Google" else "") +
                         (if (t.optString("origen") == "minicat") " · 🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat") else "")
                 })
                 // 8-dic: kWh gastados (batería) y regenerados (anillo, se recalcula si cambia su escala)

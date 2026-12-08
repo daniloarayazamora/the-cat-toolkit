@@ -402,6 +402,7 @@ object CloudSync {
     private fun origin(c: Context, t: JSONObject): String = when (t.optString("origen", "")) {
         "minicat" -> "Mini Cat" + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" }?.let { " · $it" } ?: "")
         "moto", "" -> Config.ownerName(c) ?: t.optString("origen", "")
+        "google" -> "Cronología de Google"
         else -> t.optString("origen", "")
     }
 
