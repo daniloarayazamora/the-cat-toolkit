@@ -98,6 +98,9 @@ object Drive {
     private var engine: DriveEngine? = null
     private var tts: TextToSpeech? = null
     private var bubble: Bubble? = null
+    /** Barrita del Sidekick y botón de modo: mientras haya viaje, con o sin ventanita (8-dic, pedido del usuario). */
+    private var camBar: CamBar? = null
+    private var modoBtn: ModoBoton? = null
     private var recorder: TripRecorder? = null
     private var location: Location? = null
     private var pressureAlt: Double? = null
@@ -488,7 +491,7 @@ object Drive {
         val recFile = recorder?.currentFile
         recorder?.close(); recorder = null
         learnRoute(recFile)
-        bubble?.hide()
+        bubble?.hide(); camBar?.hide(); modoBtn?.hide()
         KeepAwake.set(app, false)
         tts?.shutdown(); tts = null
         saveCalibration()
@@ -675,7 +678,8 @@ object Drive {
             val e = engine ?: return
             val now = SystemClock.elapsedRealtime()
             val wall = System.currentTimeMillis()
-            val s = e.tick(now, wall, voice(app))
+            val modo = Modo.get(app)
+            val s = e.tick(now, wall, voice(app), limitVoice = modo.avisoExceso)
             state = s
             while (e.speech.isNotEmpty()) speak(e.speech.removeFirst())
             if (e.calibrationDirty) { e.calibrationDirty = false; saveCalibration() }
@@ -685,11 +689,11 @@ object Drive {
             if ((s.speedKmh ?: 0) < SpeedHints.SLOW_KMH) lastSlowMs = now
             val head = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) } ?: 0.0
             hints = runCatching {
-                val road = SpeedHints.onRoad(s.speedKmh, now - lastSlowMs)
+                // Modo (8-dic): Ciudad y Uber sin números; Carretera siempre, con condiciones más suaves
                 when {
-                    !road -> { hintLock.clear(); emptyList() }   // en ciudad no hay números
+                    !modo.recomendaciones -> { hintLock.clear(); emptyList() }
                     horizon == null -> emptyList()               // sin montañita por un momento: se guardan los fijados
-                    else -> hintLock.update(horizonOdoM, SpeedHints.compute(horizon, true, head), head)
+                    else -> hintLock.update(horizonOdoM, SpeedHints.compute(horizon, true, head, easy = true), head)
                 }
             }.getOrDefault(emptyList())
             val loc = location?.takeIf { wall - it.time < 10_000 }
@@ -946,12 +950,34 @@ object Drive {
     private fun updateBubble(s: DriveState) {
         KeepAwake.set(app, active && awakeOn(app))
         val overlay = android.provider.Settings.canDrawOverlays(app)
-        val show = active && bubbleOn(app) && !screenVisible && overlay
-        val why = when { !bubbleOn(app) -> "apagada en Manejo"; !overlay -> "falta permiso Mostrar sobre otras apps"; screenVisible -> "pantalla de Manejo abierta"; else -> "visible" }
+        val modo = Modo.get(app)
+        val show = active && bubbleOn(app) && !screenVisible && overlay && modo.ventana
+        val why = when { !bubbleOn(app) -> "apagada en Manejo"; !overlay -> "falta permiso Mostrar sobre otras apps"; !modo.ventana -> "modo ${modo.nombre}"; screenVisible -> "pantalla de Manejo abierta"; else -> "visible" }
         if (why != lastBubbleWhy) { lastBubbleWhy = why; Events.add("ventanita: $why") }
-        if (!show) { bubble?.hide(); return }
-        val b = bubble ?: Bubble(app).also { bubble = it }
-        b.show(s)
+        if (!show) bubble?.hide()
+        else (bubble ?: Bubble(app) { placeBar() }.also { bubble = it }).show(s)
+        // Barrita del Sidekick y botón de modo: siempre que haya viaje, aunque la ventanita no esté (no en la edición amigos)
+        val extras = active && overlay && !Edition.amigos
+        if (!extras) { camBar?.hide(); modoBtn?.hide(); return }
+        placeBar()
+        (modoBtn ?: ModoBoton(app) { m -> onModo(m) }.also { modoBtn = it }).show()
+    }
+
+    /** La barrita va bajo la ventanita si está; si no, donde estaría la ventanita. */
+    private fun placeBar() {
+        val b = bubble?.takeIf { it.visible }
+        val y = b?.barY ?: prefs(app).getInt("bubble_y", (160 * app.resources.displayMetrics.density).toInt())
+        (camBar ?: CamBar(app).also { camBar = it }).show(y)
+    }
+
+    private fun onModo(m: Modo) {
+        if (voice(app)) { initTts(); speak("Modo ${m.nombre}") }
+    }
+
+    /** Cambió el modo (botón flotante o Manejo): se aplica al tiro. */
+    fun modoChanged() {
+        if (!::app.isInitialized) return
+        main.post { state?.let { updateBubble(it) }; notifyListeners() }
     }
 
     /** Texto corto (botón de la pantalla principal): "↘ BAJA 6.2 %". */

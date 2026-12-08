@@ -23,7 +23,7 @@ import kotlin.math.abs
  * Requiere el permiso "Mostrar sobre otras apps".
  */
 @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
-class Bubble(private val c: Context) {
+class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
     private val wm = c.getSystemService(WindowManager::class.java)
     private val density = c.resources.displayMetrics.density
     private val prefs = Drive.prefs(c)
@@ -61,9 +61,9 @@ class Bubble(private val c: Context) {
         y = prefs.getInt("bubble_y", (160 * density).toInt())
     }
     private var shown = false
-    /** Barrita de la cámara del tablero, justo debajo (no en la edición para amigos). */
-    private val camBar = if (Edition.amigos) null else CamBar(c)
-    private fun placeBar() = camBar?.show(params.y + params.height + (6 * density).toInt())
+    /** Dónde va la barrita del Sidekick: justo debajo (8-dic: la barra ahora es de [Drive] y se ve aunque la ventanita no). */
+    val barY get() = params.y + params.height + (6 * density).toInt()
+    val visible get() = shown
     private var lastTapMs = 0L
     private val openDrive = Runnable {
         lastTapMs = 0L
@@ -83,7 +83,7 @@ class Bubble(private val c: Context) {
                         val maxY = c.resources.displayMetrics.heightPixels - tall
                         params.y = (startY + dy.toInt()).coerceIn(0, maxOf(0, maxY))
                         runCatching { wm.updateViewLayout(view, params) }
-                        placeBar()
+                        onMoved()
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -131,11 +131,9 @@ class Bubble(private val c: Context) {
             runCatching { wm.addView(view, params); shown = true }
                 .onFailure { Events.add("ventanita no se pudo mostrar: ${it.message}") }
         }
-        if (shown) placeBar()
     }
 
     fun hide() {
-        camBar?.hide()
         if (shown) { runCatching { wm.removeView(view) }; shown = false }
     }
 }

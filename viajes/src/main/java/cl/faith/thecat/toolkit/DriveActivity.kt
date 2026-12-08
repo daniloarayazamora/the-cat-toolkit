@@ -34,6 +34,7 @@ class DriveActivity : Activity() {
     private lateinit var bubbleBtn: Button
     private lateinit var awakeBtn: Button
     private lateinit var autoBtn: Button
+    private lateinit var modoBtn: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,6 +60,7 @@ class DriveActivity : Activity() {
         voiceBtn = btn { Drive.setVoice(this, !Drive.voice(this)); render() }
         bubbleBtn = btn { toggleBubble() }
         autoBtn = btn { toggleAuto() }
+        modoBtn = btn { Modo.next(this); render() }
         awakeBtn = btn { Drive.setAwake(this, !Drive.awakeOn(this)); render() }
         val recal = btn {
             AlertDialog.Builder(this).setTitle("Recalibrar la pendiente")
@@ -80,6 +82,7 @@ class DriveActivity : Activity() {
             addView(trip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * d).toInt() })
             addView(status, LinearLayout.LayoutParams(-1, -2))
             addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(modoBtn, LinearLayout.LayoutParams(-1, -2))
             addView(row1); addView(row2)
         }
         root.setOnApplyWindowInsetsListener { v, insets ->
@@ -187,6 +190,7 @@ class DriveActivity : Activity() {
         // En esta pantalla, también sin el permiso de ventanas
         if (Drive.active && Drive.awakeOn(this)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        Modo.get(this).let { m -> modoBtn.text = "Modo: ${m.emoji} ${m.nombre}  (toca para cambiar)" }
         bubbleBtn.text = if (Drive.bubbleOn(this) && Settings.canDrawOverlays(this)) "Ventanita: sí" else "Ventanita: no"
         autoBtn.text = if (Drive.autoOn(this) && Drive.hasBackgroundLocation(this)) "Automático: sí" else "Automático: no"
     }

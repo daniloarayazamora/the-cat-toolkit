@@ -64,22 +64,33 @@ object SpeedHints {
         return (sqrt(2 * net / (RHO * EcoAdvisor.cdA)) * 3.6 - headwindKmh).takeIf { it > 0 }
     }
 
-    fun compute(profile: List<Pair<Double, Double>>?, onRoad: Boolean, headwindKmh: Double = 0.0): List<Hint> {
+    /**
+     * Modo carretera (8-dic, pedido del usuario: "siempre hay recomendaciones, habría que disminuir las condiciones"):
+     * sin esperar ir rápido y parejo, y cuestas desde [EASY_LEN_M] m, [EASY_DEG]° y [EASY_RISE_M] m de desnivel.
+     */
+    const val EASY_LEN_M = 400.0
+    const val EASY_RISE_M = 8.0
+    const val EASY_DEG = 0.7
+    const val EASY_DOWN_KMH = 50
+
+    fun compute(profile: List<Pair<Double, Double>>?, onRoad: Boolean, headwindKmh: Double = 0.0, easy: Boolean = false): List<Hint> {
         if (!onRoad || profile == null) return emptyList()
-        val minPct = Math.tan(Math.toRadians(MIN_DEG)) * 100
-        val slopes = runs(profile).filter { it.kind != 0 }.let(::join)
-            .filter { it.len >= MIN_LEN_M && abs(it.gradePct) >= minPct && abs(it.dh) >= MIN_RISE_M }
+        val minPct = Math.tan(Math.toRadians(if (easy) EASY_DEG else MIN_DEG)) * 100
+        val minLen = if (easy) EASY_LEN_M else MIN_LEN_M
+        val minRise = if (easy) EASY_RISE_M else MIN_RISE_M
+        val slopes = runs(profile, if (easy) EASY_DEG else MIN_DEG).filter { it.kind != 0 }.let(::join)
+            .filter { it.len >= minLen && abs(it.gradePct) >= minPct && abs(it.dh) >= minRise }
         val out = ArrayList<Hint>()
         for ((i, r) in slopes.withIndex()) {
             val nextStart = slopes.getOrNull(i + 1)?.start ?: Double.MAX_VALUE
             val end = minOf(maxOf(r.end, r.start + SECTION_M), nextStart)
             if (out.isNotEmpty() && r.start < out.last().endM) continue
-            hintFor(r, end, headwindKmh)?.let { out += it }
+            hintFor(r, end, headwindKmh, if (easy) EASY_DOWN_KMH else MIN_DOWN_KMH)?.let { out += it }
         }
         return out
     }
 
-    private fun hintFor(r: Run, end: Double, headwindKmh: Double): Hint? = if (r.kind > 0) {
+    private fun hintFor(r: Run, end: Double, headwindKmh: Double, minDown: Int): Hint? = if (r.kind > 0) {
         val v = climbKmh(r.gradePct, headwindKmh)
         if (v >= CRUISE_MAX) null
         // Subida de 1 km o más: crucero a ese número; más corta: deja que baje a ese número sin acelerar
@@ -87,7 +98,7 @@ object SpeedHints {
     } else {
         val v = coastKmh(r.gradePct, headwindKmh)
         when {
-            v == null || v < MIN_DOWN_KMH -> null
+            v == null || v < minDown -> null
             v <= CRUISE_MAX -> Hint(r.start, end, round5(v).coerceAtMost(CRUISE_MAX), cruise = true, up = false)
             else -> Hint(r.start, end, minOf(CAR_MAX, round5(v)), cruise = false, up = false)
         }
@@ -112,11 +123,11 @@ object SpeedHints {
     }
 
     /** Lo que viene (x ≥ 0) en pasos de 50 m, agrupado en subidas (+1), bajadas (−1) y plano (0). */
-    internal fun runs(p: List<Pair<Double, Double>>): List<Run> {
+    internal fun runs(p: List<Pair<Double, Double>>, minDeg: Double = MIN_DEG): List<Run> {
         val ahead = p.filter { it.first >= -STEP_M }
         if (ahead.size < 3) return emptyList()
         val end = ahead.last().first
-        val minPct = Math.tan(Math.toRadians(MIN_DEG)) * 100
+        val minPct = Math.tan(Math.toRadians(minDeg)) * 100
         val steps = ArrayList<Triple<Double, Double, Int>>()   // (x, pendiente %, tipo)
         var x = 0.0
         while (x + STEP_M <= end) {

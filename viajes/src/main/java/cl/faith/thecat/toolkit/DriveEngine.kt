@@ -93,7 +93,7 @@ class DriveEngine(up: Vec?, forward: Vec?, bias: Double, biasSegments: Int, spli
         estimator.up = null; estimator.resetForward(); gradeBias.reset(); forwardKnown = false; calibrationDirty = true
     }
 
-    fun tick(tMs: Long, wallMs: Long, voice: Boolean): DriveState {
+    fun tick(tMs: Long, wallMs: Long, voice: Boolean, limitVoice: Boolean = true): DriveState {
         val v = speedNow(tMs)
         val dt = if (lastTickMs == 0L) 0.0 else ((tMs - lastTickMs).coerceIn(0, 3_000)) / 1000.0
         lastTickMs = tMs
@@ -120,7 +120,7 @@ class DriveEngine(up: Vec?, forward: Vec?, bias: Double, biasSegments: Int, spli
         val prevStart = trip.startMs
         trip.update(wallMs, v, grade, null, soc)
         if (trip.startMs != prevStart || tripId == 0L) { savings.reset(); tripId = wallMs }
-        checkOverLimit(tMs, kmh, voice)
+        checkOverLimit(tMs, kmh, voice && limitVoice)
         if ((kmh ?: 0) >= 3) stoppedSince = 0 else if (stoppedSince == 0L) stoppedSince = tMs
         val ended = stoppedSince > 0 && tMs - stoppedSince > END_AFTER_MS && trip.km() >= 0.3
 
