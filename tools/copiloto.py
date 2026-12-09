@@ -903,6 +903,16 @@ def guiones_a_drive():
             hechos[f] = g.get("version"); guardar(); log(f"guion {f} en Drive")
         except Exception as e: log(f"guion {f} a Drive: {e}"); break
 
+def tele_al_moto(moto):
+    """9-dic: la tele la abre el Moto (Tele.kt): se le pasa una vez la IP y la llave del enlace con la tele LG (privadas,
+    en la carpeta de la app; si el Moto ya tiene la suya, no se toca)."""
+    f = os.path.expanduser("~/.config/thecat/tele.json")
+    if estado.get("tele_en_moto") or not os.path.exists(f): return
+    dest = "/sdcard/Android/data/cl.faith.thecat.toolkit/files/tele.json"
+    if adb("shell", f"ls {dest} 2>/dev/null", s=moto).strip(): estado["tele_en_moto"] = True; guardar(); return
+    r = subprocess.run([ADB, "-s", moto, "push", f, dest], capture_output=True, timeout=60)
+    if r.returncode == 0: estado["tele_en_moto"] = True; guardar(); log("el Moto ya sabe abrir la tele")
+
 def avisar_pc(moto):
     """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto y la llave de escucha.py), si cambió."""
     import escucha
@@ -1085,6 +1095,8 @@ def main():
         subir_resumenes(moto)
         try: avisar_pendientes(moto)
         except Exception as e: log(f"pendientes al Moto: {e}")
+        try: tele_al_moto(moto)
+        except Exception as e: log(f"tele al Moto: {e}")
         try: avisar_pc(moto)
         except Exception as e: log(f"avisar al Moto la IP del PC: {e}")
 

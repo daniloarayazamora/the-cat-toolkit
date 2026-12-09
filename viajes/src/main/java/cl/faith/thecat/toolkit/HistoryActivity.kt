@@ -205,8 +205,8 @@ class HistoryActivity : Activity() {
                     startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k))
                 })
                 fila.addView(chip("📺", NARANJO, relleno = false) {
-                    Toast.makeText(this, "Pidiéndole al PC…", Toast.LENGTH_SHORT).show()
-                    Pc.aLaTele(this, k!!) { r -> Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+                    Toast.makeText(this, "Abriéndolo en la tele…", Toast.LENGTH_SHORT).show()
+                    Tele.mostrar(this, k!!) { r -> Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
                 }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
             }
         }

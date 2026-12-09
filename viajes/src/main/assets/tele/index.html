@@ -10,12 +10,20 @@
   #personaje { position: absolute; left: 2vw; top: 17vh; width: 36vw; height: 44vh; }
   #frase { position: absolute; left: 4vw; top: 62vh; width: 33vw; height: 34vh; font-size: 3.6vh; line-height: 1.3; overflow: hidden; }
   #escena { position: absolute; left: 40vw; top: 5vh; width: 57vw; height: 90vh; border-radius: 1.5vh; background: #161b22; }
+  /* 9-dic: navegación entre resúmenes (servidor del Moto: lista.json existe; servida desde el PC no hay enlaces) */
+  #nav { position: absolute; right: 4vw; bottom: 2vh; display: none; }
+  #fin { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: none; align-items: center; justify-content: center; background: rgba(14,17,22,.88); }
+  .bt { display: inline-block; margin: 0 1.2vw; padding: 2vh 3vw; font-size: 4vh; color: #fff; background: #23303f; border-radius: 1.2vh; text-decoration: none; border: .5vh solid transparent; }
+  .bt:focus { border-color: #E8710A; background: #33465c; outline: none; }
+  #nav .bt { font-size: 2.6vh; padding: 1vh 1.6vw; opacity: .8; }
   #inicio { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 5vh; background: rgba(0,0,0,.6); }
 </style></head>
 <body>
 <div id="cabeza"><div id="titulo"></div><div id="resumen"></div></div>
 <canvas id="personaje"></canvas><div id="frase"></div><canvas id="escena"></canvas>
 <div id="inicio" style="display:none">Presiona OK para reproducir</div>
+<div id="nav"><a class="bt" id="navcat" href="../../">☰ Catálogo</a></div>
+<div id="fin"><div><a class="bt" id="ant" href="#">◀ Anterior</a><a class="bt" id="cat" href="../../">☰ Catálogo</a><a class="bt" id="sig" href="#">Siguiente ▶</a></div></div>
 <script>
 var G = null, escena = 0, inicio = Date.now(), dur = 4000, audio = null, analizador = null, nivel = 0, hablando = false;
 var PERSONAJE = (location.hash.replace("#", "") || "visor");
@@ -410,8 +418,20 @@ function cuadro() { dibujarPersonaje(); dibujarEscena(); requestAnimationFrame(c
 
 // ------------------------------------------------------------------ reproducción
 var ctx = null;
+var LISTA = null;
+function clave() { var m = location.pathname.match(/\/ver\/([^\/]+)\//); return m ? decodeURIComponent(m[1]) : null; }
+function terminar() {
+  if (!LISTA) return;
+  var k = clave(), i = LISTA.indexOf(k), f = document.getElementById("fin");
+  function enlace(id, j) {
+    var a = document.getElementById(id);
+    if (j >= 0 && j < LISTA.length) a.href = "../" + encodeURIComponent(LISTA[j]) + "/" + location.hash; else a.style.display = "none";
+  }
+  enlace("ant", i + 1); enlace("sig", i - 1);            // la lista va de lo más nuevo a lo más antiguo
+  f.style.display = "flex"; document.getElementById("cat").focus();
+}
 function tocar(i) {
-  if (!G || i >= G.escenas.length) { hablando = false; return; }
+  if (!G || i >= G.escenas.length) { hablando = false; if (G) terminar(); return; }
   escena = i; inicio = Date.now(); dur = G.escenas[i].texto.length * 65 + 600;
   document.getElementById("frase").textContent = G.escenas[i].texto; ajustar(document.getElementById("frase"), 3.6, 2.2);
   audio = new Audio("voz_" + i + ".wav");
@@ -427,7 +447,8 @@ function tocar(i) {
   if (pr && pr.catch) pr.catch(function () { document.getElementById("inicio").style.display = "flex"; });
 }
 document.addEventListener("keydown", function (ev) {
-  if (ev.keyCode === 13 || ev.keyCode === 415 || ev.keyCode === 32) { document.getElementById("inicio").style.display = "none"; tocar(0); }
+  var ini = document.getElementById("inicio");
+  if ((ev.keyCode === 13 || ev.keyCode === 415 || ev.keyCode === 32) && ini.style.display !== "none") { ini.style.display = "none"; tocar(0); }
 });
 var xhr = new XMLHttpRequest();
 xhr.open("GET", "guion.json");
@@ -440,4 +461,8 @@ xhr.onload = function () {
   setTimeout(function () { tocar(0); }, 1500);
 };
 xhr.send();
+var xl = new XMLHttpRequest();                             // solo existe cuando sirve el Moto
+xl.open("GET", "../../lista.json");
+xl.onload = function () { if (xl.status === 200) { try { LISTA = JSON.parse(xl.responseText); document.getElementById("nav").style.display = "block"; } catch (e) {} } };
+xl.send();
 </script></body></html>

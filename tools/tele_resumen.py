@@ -31,7 +31,7 @@ def armar(dia):
     g = json.load(open(os.path.join(RESUMENES, f"{dia}.json")))
     d = os.path.join(SALIDA, dia)
     os.makedirs(d, exist_ok=True)
-    shutil.copy(os.path.join(AQUI, "tele_resumen.html"), os.path.join(d, "index.html"))
+    shutil.copy(os.path.join(AQUI, "..", "viajes", "src", "main", "assets", "tele", "index.html"), os.path.join(d, "index.html"))   # la misma página que sirve el Moto
     json.dump(g, open(os.path.join(d, "guion.json"), "w"), ensure_ascii=False)
     for fo in g.get("fondos", {}).values():
         shutil.copy(os.path.join(RESUMENES, fo["archivo"]), d)

@@ -107,6 +107,8 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:24.1.0")
     // Código QR para vincular Mini Cat
     implementation("com.google.zxing:core:3.5.3")
+    // Abrir los resúmenes en la tele LG (websocket del protocolo de la tele)
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")   // org.json real en las pruebas (Android solo trae una versión vacía)
 }

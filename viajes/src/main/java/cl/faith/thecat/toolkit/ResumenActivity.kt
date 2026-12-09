@@ -103,9 +103,13 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
             text = "📺 En la tele"
             setOnClickListener {
                 val k = dias.getOrNull(idx)?.nameWithoutExtension ?: return@setOnClickListener
-                pausar(); subtitulo.text = "Pidiéndole al PC que lo abra en la tele…"
-                Pc.aLaTele(this@ResumenActivity, k) { r -> subtitulo.text = r }
+                pausar(); subtitulo.text = "Abriéndolo en la tele…"
+                Tele.mostrar(this@ResumenActivity, k) { r -> subtitulo.text = r }
             }
+        })
+        botones.addView(Button(this).apply {
+            text = "📺 Catálogo"
+            setOnClickListener { pausar(); subtitulo.text = "Abriendo el catálogo en la tele…"; Tele.mostrar(this@ResumenActivity, null) { r -> subtitulo.text = r } }
         })
         raiz.addView(botones)
         // 9-dic: lo que no se narra (el resumen dura lo que un viaje promedio) queda escrito aquí
