@@ -143,7 +143,7 @@ def redactar(temas, datos, tipo=None):
             for i, f in enumerate(lista):          # se guarda cada frase que pasa sola: se arma con las mejores de cada intento
                 if f and i not in buenas and C.estilo_ok(f) and C.cifras_ok(f, datos) \
                         and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I) \
-                        and not (tipo and re.search(OTROS[tipo], f, re.I)): buenas[i] = f
+                        and not (tipo and re.search(OTROS[tipo], f, re.I)) and C.lugares_ok(f, datos): buenas[i] = f
             if len(buenas) == len(temas): return [buenas[i] for i in range(len(temas))]
             C.log(f"resumen largo: faltan {len(temas) - len(buenas)} frases tras el intento {intento + 1}")
         return None

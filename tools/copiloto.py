@@ -426,8 +426,18 @@ def cifras_ok(t, datos):
 def estilo_ok(t):
     """Sin muletillas ni plural que se apropie de lo que hizo el conductor ('pagamos'), ni comparaciones inventadas."""
     if re.search(r"campe[oó]n|vuelta al mundo|veces la distancia|\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) veces\b", t, re.I): return False
-    if re.search(r"\b(pagamos|consumimos|gastamos|recorrimos|rompimos|ahorramos|cargamos|frenamos|manejamos|estuvimos|seguimos|nos)\b", t, re.I): return False
+    if re.search(r"\b(pagamos|consumimos|gastamos|recorrimos|rompimos|ahorramos|cargamos|frenamos|manejamos|estuvimos|seguimos|hemos|podemos|nos)\b", t, re.I): return False
+    if re.search(r"\((peor|mejor|igual)", t, re.I): return False                          # copió la marca de los datos
     if re.search(r"\b\w+(ríamos|éramos|áramos|iéramos)\b", t, re.I): return False        # "habríamos gastado", "si hubiéramos…"
+    return True
+
+CONOCIDOS = {"chile", "valparaíso", "santiago", "the", "cat", "jac", "sidekick", "moto"}
+
+def lugares_ok(t, datos):
+    """Nombres propios (con mayúscula a mitad de frase) que no aparecen en los datos = comparaciones inventadas."""
+    for w in re.findall(r"(?<![.!?¡¿]\s)(?<!^)\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)", t):
+        if w.lower() not in CONOCIDOS and w not in datos:
+            log(f"nota con un nombre que no está en los datos: {w}"); return False
     return True
 
 def nota_valida(t):
@@ -449,7 +459,7 @@ def nota_ia(hechos):
         datos = hechos_texto(hechos)
         for intento in range(4):                       # el modelo es chico: si se sale del formato o inventa cifras, otra vez
             r_ = pedir_nota(datos)
-            if nota_valida(r_) and cifras_ok(r_, datos): return r_
+            if nota_valida(r_) and cifras_ok(r_, datos) and lugares_ok(r_, datos): return r_
             log(f"nota descartada ({intento + 1}): {r_[:60]}…")
         return r_
     finally:
