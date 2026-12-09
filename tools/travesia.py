@@ -49,105 +49,116 @@ def armar(carpeta, desde, hasta, destino=None):
     return armar_tramos(ts, destino)
 
 
+def ciudad(lugar):
+    """De "barrio, ciudad" queda la ciudad (en un viaje largo importa más que la población)."""
+    return lugar.split(", ")[-1]
+
+
 def armar_tramos(ts, destino=None, sufijo=""):
-    # El destino: donde más horas quedó estacionado el auto entre tramos
-    paradas = [(ts[i + 1]["inicio"] - ts[i]["fin"], i) for i in range(len(ts) - 1)]
-    _, k = max(paradas)
-    dest = (ts[k]["fin_lat"], ts[k]["fin_lon"])
-    def cerca(t, campo): return math.dist((t[campo + "_lat"], t[campo + "_lon"]), dest) < 0.08
-    destino = destino or corto(C.lugar(*dest))
-    ida = ts[:k + 1]; resto = ts[k + 1:]
-    # Las vueltas cortas antes de partir (salir y volver al mismo punto) no son parte de la ida
-    origen = (ida[0]["ini_lat"], ida[0]["ini_lon"])
-    j = max(i for i, t in enumerate(ida) if math.dist((t["ini_lat"], t["ini_lon"]), origen) < 0.05)
-    ida = ida[j:]; ts = [t for t in ts if t["inicio"] >= ida[0]["inicio"]]
-    v0 = next((i for i, t in enumerate(resto) if cerca(t, "ini") and not cerca(t, "fin") and t["km"] > 60), len(resto))
-    alla, vuelta = resto[:v0], resto[v0:]
+    """Contado día por día (8-dic): dónde partiste, por dónde pasaste, dónde cargaste y dónde terminó el día;
+    los días sin viajes, juntos ("el auto descansó en…")."""
+    def dia(ms): return dt.datetime.fromtimestamp(ms / 1000, C.TZ).date()
+    ts = [t for t in ts if t.get("km", 0) >= 3]                # tramos de menos de 3 km no son viajes
+    # Las vueltas cortas antes de partir (salir y volver al mismo punto) no son parte del viaje
+    origen = (ts[0]["ini_lat"], ts[0]["ini_lon"])
+    ultimo_en_origen = max(i for i, t in enumerate(ts) if math.dist((t["ini_lat"], t["ini_lon"]), origen) < 0.05 and i < len(ts) - 1)
+    if any(math.dist((t["fin_lat"], t["fin_lon"]), origen) < 0.05 for t in ts[:ultimo_en_origen]): ts = ts[ultimo_en_origen:]
     lug = {}
-    for t in ts:
-        for c in ("ini", "fin"):
-            p = (round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))
-            if p not in lug: lug[p] = C.lugar(*p)
-    L = lambda t, c: lug[(round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))]
-    # Paradas para cargar: entre dos tramos, de 15 min a 10 h, junto a un cargador público (mapa de OpenStreetMap)
-    cargas, cargas_en = [], set()
+    def L(t, c):
+        p = (round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))
+        if p not in lug: lug[p] = ciudad(C.lugar(*p))
+        return lug[p]
+    casa = L(ts[0], "ini")
+    # Dónde más tiempo quedó el auto (sin contar la casa) y el punto más lejano
+    estadia = {}
+    for a_, b_ in zip(ts, ts[1:]): estadia[L(a_, "fin")] = estadia.get(L(a_, "fin"), 0) + (b_["inicio"] - a_["fin"])
+    estadia.pop(casa, None)
+    lejos = max(ts, key=lambda t: km_entre((t["fin_lat"], t["fin_lon"]), origen))
+    principal = max(estadia, key=estadia.get) if estadia else L(lejos, "fin")
+    pp = next((t for t in ts if L(t, "fin") == principal), lejos); ppos = (pp["fin_lat"], pp["fin_lon"])
+    if not destino:
+        lejos_aparte = L(lejos, "fin") not in (principal, casa) and km_entre((lejos["fin_lat"], lejos["fin_lon"]), ppos) > 100
+        destino = f"{principal} y {L(lejos, 'fin')}" if lejos_aparte else principal
+    # Paradas para cargar: entre dos tramos, de 15 min a 10 h, junto a un cargador público (o una hora o más en ruta)
+    carga = {}
     for a_, b_ in zip(ts, ts[1:]):
         espera = (b_["inicio"] - a_["fin"]) / 60000
-        if not 15 <= espera <= 600 or cerca(a_, "fin"): continue
+        if not 15 <= espera <= 600 or L(a_, "fin") == casa: continue
         cs = C.cargadores_cerca(a_["fin_lat"], a_["fin_lon"], radio=600)
-        if not cs and espera >= 60: cs = [dict(nombre="un cargador")]     # el mapa de cargadores no está completo: una hora o más en ruta = carga
-        if cs: cargas.append(dict(t=a_, espera=espera, cargador=cs[0]["nombre"][:1].upper() + cs[0]["nombre"][1:], lugar=corto(L(a_, "fin")))); cargas_en.add(a_["inicio"])
-    def lista_cargas(desde_ms, hasta_ms):
-        cc = [c for c in cargas if desde_ms <= c["t"]["inicio"] <= hasta_ms]
-        return [f"{c['lugar']} ({_dur(c['espera'])}{'' if c['cargador'].lower() == 'un cargador' else ', en ' + c['cargador']})" for c in cc]
-    km_total = sum(t["km"] for t in ts); km_ida = sum(t["km"] for t in ida); km_vuelta = sum(t["km"] for t in vuelta)
-    min_manejo = sum(t.get("minutos", 0) for t in ida + vuelta)
-    dias = (dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).date()).days + 1
+        en_ruta = km_entre((a_["fin_lat"], a_["fin_lon"]), ppos) > 30 and km_entre((a_["fin_lat"], a_["fin_lon"]), origen) > 30 \
+                  and math.dist((b_["fin_lat"], b_["fin_lon"]), (a_["ini_lat"], a_["ini_lon"])) > 0.05      # no es un paseo de ida y vuelta
+        if not cs and espera >= 60 and en_ruta: cs = [dict(nombre="un cargador")]      # el mapa de cargadores no está completo
+        if cs:
+            n = cs[0]["nombre"]; n = n[:1].upper() + n[1:]
+            carga[a_["inicio"]] = f"{L(a_, 'fin')} ({_dur(espera)}" + ("" if n.lower() == "un cargador" else f", en {n}") + ")"
+    km_total = sum(t["km"] for t in ts)
+    min_manejo = sum(t.get("minutos", 0) for t in ts)
+    d_ini, d_fin = dia(ts[0]["inicio"]), dia(ts[-1]["fin"])
+    dias = (d_fin - d_ini).days + 1
 
     escenas = [dict(texto=random.choice([f"Viaje a {destino}: {kms(km_total)} kilómetros en {dias} días.",
-                                         f"Hoy toca recordar el viaje a {destino}: {kms(km_total)} kilómetros, ida y vuelta."]), visual="intro")]
-    # Ida: por día, con las ciudades de paso
+                                         f"Hoy toca recordar el viaje a {destino}: {kms(km_total)} kilómetros en {dias} días."]), visual="intro")]
     por_dia = {}
-    for t in ida: por_dia.setdefault(dt.datetime.fromtimestamp(t["inicio"] / 1000, C.TZ).date(), []).append(t)
-    partes = []
-    for j, (dd, tt) in enumerate(por_dia.items()):
-        paso = [corto(L(t, "fin")) for t in tt[:-1]]
-        frase = (f"el {fecha(tt[0]['inicio'])} a las {hora(tt[0]['inicio'])} saliste de {corto(L(tt[0], 'ini'))}" if j == 0 else
-                 f"el {fecha(tt[0]['inicio'])} seguiste desde {corto(L(tt[0], 'ini'))}")
-        sin_carga = [corto(L(t, "fin")) for t in tt[:-1] if t["inicio"] not in cargas_en]
-        if sin_carga: frase += ", pasando por " + ", ".join(dict.fromkeys(sin_carga))
-        otro_dia = dt.datetime.fromtimestamp(tt[-1]["fin"] / 1000, C.TZ).date() != dd
-        frase += f", y llegaste a {corto(L(tt[-1], 'fin'))}" + (f" el {C.DIAS[dt.datetime.fromtimestamp(tt[-1]['fin'] / 1000, C.TZ).weekday()]}" if otro_dia else "") + f" a las {hora(tt[-1]['fin'])}"
-        partes.append(frase)
-    escenas.append(dict(texto="La ida: " + "; ".join(partes) + f". En total, {kms(km_ida)} kilómetros.", visual="mapa"))
-    ci = lista_cargas(ida[0]["inicio"], ida[-1]["inicio"])
-    if ci: escenas.append(dict(texto=f"En la ida paraste a cargar {_veces(len(ci))}: " + _y(ci) + ".", visual="mapa"))
-    # Allá
-    noches = (dt.datetime.fromtimestamp(vuelta[0]["inicio"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ida[-1]["fin"] / 1000, C.TZ).date()).days if vuelta else 0
-    f = f"Allá el auto descansó {noches} noches cerca de {corto(L(ida[-1], 'fin'))}"
-    sal = [t for t in alla if not cerca(t, "fin")]
-    if sal:
-        f += "; salió " + ("una vez" if len(sal) == 1 else f"{len(sal)} veces") + ", " + ", ".join(
-            f"el {fecha(t['inicio'])} a {corto(L(t, 'fin'))} ({round(t['km'])} kilómetros)" for t in sal)
-    escenas.append(dict(texto=f + ".", visual="mapa"))
-    # Clima en el destino
+    for t in ts: por_dia.setdefault(dia(t["inicio"]), []).append(t)
+    d = d_ini; donde = casa; quietos = []
+    def cerrar_quietos():
+        if not quietos: return
+        a, b = quietos[0], quietos[-1]
+        cuando = f"el {C.DIAS[a.weekday()]} {a.day}" if a == b else f"del {C.DIAS[a.weekday()]} {a.day} al {C.DIAS[b.weekday()]} {b.day}"
+        escenas.append(dict(texto=f"{cuando[0].upper() + cuando[1:]} el auto descansó en {donde}.", visual="mapa")); quietos.clear()
+    primero = True
+    while d <= d_fin:
+        tt = por_dia.get(d)
+        if not tt:
+            if d != d_ini: quietos.append(d)
+            d += dt.timedelta(days=1); continue
+        cerrar_quietos()
+        km_d = sum(t["km"] for t in tt)
+        ini, fin = L(tt[0], "ini"), L(tt[-1], "fin")
+        cuando = f"El {C.DIAS[d.weekday()]} {d.day}" + (f" de {C.MESES[d.month - 1]}" if primero or d.day == 1 else "")
+        paso = [L(t, "fin") for t in tt[:-1] if t["inicio"] not in carga and L(t, "fin") not in (ini, fin)]
+        cargas_d = [carga[t["inicio"]] for t in tt[:-1] if t["inicio"] in carga]
+        if ini == fin and km_d < 120:
+            destinos = list(dict.fromkeys(L(t, "fin") for t in tt if L(t, "fin") != ini))
+            f = f"{cuando}, una salida de {round(km_d)} kilómetros" + (f" a {_y(destinos)}" if destinos else f" por {ini}") + " y de vuelta"
+        else:
+            f = f"{cuando} saliste de {ini} a las {hora(tt[0]['inicio'])}" if primero else f"{cuando} seguiste desde {ini} a las {hora(tt[0]['inicio'])}"
+            if paso: f += ", pasando por " + _y(list(dict.fromkeys(paso)))
+            otro = dia(tt[-1]["fin"]) != d
+            f += f", y llegaste a {fin}" + (f" el {C.DIAS[dia(tt[-1]['fin']).weekday()]}" if otro else "") + f" a las {hora(tt[-1]['fin'])}"
+            f += f": {kms(km_d)} kilómetros"
+        if cargas_d: f += f". Cargaste en " + _y(cargas_d)
+        escenas.append(dict(texto=f + ".", visual="mapa"))
+        donde = fin; primero = False
+        d += dt.timedelta(days=1)
+    # Clima donde más te quedaste
     try:
-        dias_alla = sorted({dt.datetime.fromtimestamp(ida[-1]["fin"] / 1000, C.TZ).date() + dt.timedelta(days=i) for i in range(max(1, noches))})
-        cl = [clima_dia(*dest, d.isoformat()) for d in dias_alla]
+        cl = [clima_dia(ppos[0], ppos[1], (d_ini + dt.timedelta(days=i)).isoformat()) for i in range(min(dias, 10))]
         mx = max(c[0] for c in cl if c[0] is not None); mn = min(c[1] for c in cl if c[1] is not None)
         cod = [c[2] for c in cl if c[2] is not None]
         nubes = sum(1 for c in cod if c >= 3); sol = sum(1 for c in cod if c <= 1)
-        cielo = "con cielos despejados casi todos los días" if sol >= len(cod) / 2 else "con las nubes de la costa en las mañanas" if nubes >= len(cod) / 2 else "con sol y algunas nubes"
-        escenas.append(dict(texto=f"El tiempo acompañó: entre {round(mn)} y {round(mx)} grados, {cielo}.", visual="mapa"))
+        cielo = "con cielos despejados casi todos los días" if sol >= len(cod) / 2 else "con días nublados" if nubes >= len(cod) / 2 else "con sol y algunas nubes"
+        escenas.append(dict(texto=f"En {principal} hubo entre {round(mn)} y {round(mx)} grados, {cielo}.", visual="mapa"))
     except Exception as e: C.log(f"travesía, clima: {e}")
-    # Vuelta
-    if vuelta:
-        paso = list(dict.fromkeys(corto(L(t, "fin")) for t in vuelta[:-1]))
-        dia_v = {dt.datetime.fromtimestamp(t["inicio"] / 1000, C.TZ).date() for t in vuelta}
-        f = (f"La vuelta fue de un tirón: el {fecha(vuelta[0]['inicio'])}, de {hora(vuelta[0]['inicio'])} a {hora(vuelta[-1]['fin'])}, "
-             if len(dia_v) == 1 else f"La vuelta partió el {fecha(vuelta[0]['inicio'])} a las {hora(vuelta[0]['inicio'])}, ")
-        f += f"{kms(km_vuelta)} kilómetros en {len(vuelta)} tramos"
-        cv = lista_cargas(vuelta[0]["inicio"], vuelta[-1]["inicio"])
-        otras = [corto(L(t, "fin")) for t in vuelta[:-1] if t["inicio"] not in cargas_en]
-        if cv: f += f". Cargaste {_veces(len(cv))}: " + _y(cv)
-        if otras: f += (". Además paraste en " if cv else ", con paradas en ") + _y(list(dict.fromkeys(otras)))
-        escenas.append(dict(texto=f + ".", visual="mapa"))
     # Energía estimada (la Cronología no trae batería: consumo aprendido de la app)
     wh = [t["km"] * t["wh_km"] for t in ts if t.get("wh_km")]
     if len(wh) >= len(ts) * 0.7:
         kwh = sum(wh) / 1000
         escenas.append(dict(texto=f"Con el consumo aprendido, el viaje completo se llevó unos {round(kwh)} kWh, "
                                   f"como {str(round(kwh / 30.2, 1)).replace('.', ',')} baterías llenas.", visual="mapa"))
-    escenas.append(dict(texto=random.choice([f"{kms(km_total)} kilómetros de costa y desierto. Hasta el próximo viaje largo.",
+    if len(escenas) > 9:                                # muchos días: se juntan de a dos para que no sea eterno
+        medio = escenas[1:-2]
+        escenas = escenas[:1] + [dict(texto=a["texto"] + " " + (b["texto"] if b else ""), visual="mapa") for a, b in zip(medio[::2], medio[1::2] + [None])] + escenas[-2:]
+    escenas.append(dict(texto=random.choice([f"{kms(km_total)} kilómetros de ruta. Hasta el próximo viaje largo.",
                                              f"Eso fue {destino}. Que se repita pronto."]), visual="cierre"))
 
     clave = "viaje_" + dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).strftime("%Y%m%d_%H%M") + sufijo
     rutas = [[[round(t["ini_lat"], 4), round(t["ini_lon"], 4)], [round(t["fin_lat"], 4), round(t["fin_lon"], 4)]] for t in ts]
     d0 = dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ); d1 = dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ)
-    titulo = f"Viaje a {destino}, {d0.day} de {C.MESES[d0.month - 1]} al {d1.day} de {C.MESES[d1.month - 1]}"
+    titulo = f"Viaje a {destino}, {d0.day}" + (f" de {C.MESES[d0.month - 1]}" if d0.month != d1.month else "") + f" al {d1.day} de {C.MESES[d1.month - 1]}"
     guion = dict(tipo="viaje", breve=True, travesia=True, clave=clave, inicio_ms=int(ts[0]["inicio"]), fecha=d0.strftime("%Y-%m-%d"),
                  titulo=titulo, version=int(time.time()), resumen=f"{len(ts)} tramos · {kms(km_total)} km · {dias} días",
-                 rutas=rutas, lugares=[[L(t, "ini"), L(t, "fin")] for t in ts],
+                 rutas=rutas, lugares=[[C.lugar(t["ini_lat"], t["ini_lon"]), C.lugar(t["fin_lat"], t["fin_lon"])] for t in ts],
                  bateria=dict(desde=None, hasta=None, gasto=None, regen=None), cuestas=dict(perfil=None, subida=None, bajada=None),
                  foco=dict(tipo="ninguno"), escenas=escenas, eventos_n=0, regen=None, km=round(km_total), minutos=min_manejo, eventos=[])
     caja = C.fondo_mapa([p for r in rutas for p in r], 1080, 870, os.path.join(C.RESUMENES, f"{clave}_mapa.png"), zmax=11)
