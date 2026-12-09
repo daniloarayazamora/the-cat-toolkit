@@ -505,9 +505,9 @@ class EscenaView(c: Context) : View(c) {
             pa.color = Color.argb((64 + 191 * z).toInt(), 250, 200, 60)
             cv.drawPath(Path().apply { moveTo(w / 2 - w1 / 2, y1); lineTo(w / 2 + w1 / 2, y1); lineTo(w / 2 + w2 / 2, y2); lineTo(w / 2 - w2 / 2, y2); close() }, pa)
         }
-        val tit = g.optString("titulo")
-        texto(cv, tit.substring(0, (ease(min(1f, p * 2.2f)) * tit.length).toInt()), w / 2, h * 0.24f, 24f, Color.WHITE, true)
-        if (p > 0.45f) texto(cv, g.optString("resumen"), w / 2, h * 0.36f, 14f, Color.argb((255 * ease((p - 0.45f) * 3)).toInt(), 170, 178, 189))
+        // El título ya está arriba en la pantalla: aquí se escriben las cifras (8-dic: el título salía dos veces)
+        val tit = g.optString("resumen")
+        texto(cv, tit.substring(0, (ease(min(1f, p * 2.2f)) * tit.length).toInt()), w / 2, h * 0.26f, 20f, Color.WHITE, true)
         cv.restore()
     }
 
@@ -673,8 +673,8 @@ class EscenaView(c: Context) : View(c) {
 
     private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {
         val a = (ease(p * 3) * 255).toInt()
-        texto(cv, g.optString("titulo"), width / 2f, height * 0.42f, 26f, Color.argb(a, 255, 255, 255), true)
-        texto(cv, g.optString("resumen"), width / 2f, height * 0.58f, 16f, Color.argb(a, 170, 178, 189))
+        texto(cv, g.optString("resumen"), width / 2f, height * 0.42f, 20f, Color.argb(a, 255, 255, 255), true)
+        texto(cv, "▶ Toca para ver", width / 2f, height * 0.58f, 15f, Color.argb(a, 232, 113, 10))
     }
 
     private val fondos = HashMap<String, android.graphics.Bitmap?>()

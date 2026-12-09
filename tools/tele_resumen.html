@@ -245,9 +245,9 @@ function intro(x, W, H, p) {
     x.fillStyle = "rgba(250,200,60," + (0.25 + 0.75 * z) + ")"; x.beginPath();
     x.moveTo(W / 2 - w1 / 2, y1); x.lineTo(W / 2 + w1 / 2, y1); x.lineTo(W / 2 + w2 / 2, y2); x.lineTo(W / 2 - w2 / 2, y2); x.closePath(); x.fill();
   }
-  var tit = G.titulo, nl = Math.floor(ease(Math.min(1, p * 2.2)) * tit.length);
-  texto(x, tit.substring(0, nl), W / 2, H * 0.24, 76, "#fff", true);
-  if (p > 0.45) texto(x, G.resumen, W / 2, H * 0.34, 40, "rgba(170,178,189," + ease((p - 0.45) * 3) + ")");
+  // el título ya está arriba a la izquierda: aquí se escriben las cifras (8-dic: el título salía dos veces)
+  var tit = G.resumen, nl = Math.floor(ease(Math.min(1, p * 2.2)) * tit.length);
+  texto(x, tit.substring(0, nl), W / 2, H * 0.26, 64, "#fff", true);
 }
 
 // Salida: las cifras del día en tarjetas y una despedida que se apaga
@@ -383,8 +383,7 @@ function cuestas(x, W, H, p, cual) {
 
 function tituloEscena(x, W, H, p) {
   var a = ease(p * 3);
-  texto(x, G.titulo, W / 2, H * 0.45, 80, "rgba(255,255,255," + a + ")", true);
-  texto(x, G.resumen, W / 2, H * 0.58, 44, "rgba(170,178,189," + a + ")");
+  texto(x, G.resumen, W / 2, H * 0.5, 64, "rgba(255,255,255," + a + ")", true);
 }
 
 function dibujarEscena() {
