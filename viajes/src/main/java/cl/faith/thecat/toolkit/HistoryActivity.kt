@@ -171,17 +171,24 @@ class HistoryActivity : Activity() {
                     setOnClickListener { TripRoute.mapsUrl(context, t)?.let { u -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
                 })
                 // 8-dic: el resumen animado de este viaje (lo prepara el copiloto del PC)
-                if (!Edition.amigos) Resumen.claveViaje(context, t.optLong("inicio"))?.let { k ->
+                // Los links van en todos los viajes: si el resumen aún no existe, se le pide al PC que lo prepare ahora
+                if (!Edition.amigos) Resumen.claveViaje(context, t.optLong("inicio")).let { k ->
                     addView(LinearLayout(context).apply {
                         orientation = LinearLayout.HORIZONTAL; setPadding(0, 8, 0, 0)
                         fun link(t: String, accion: () -> Unit) = addView(TextView(context).apply {
                             textSize = 15f; setTextColor(android.graphics.Color.rgb(0xE8, 0x71, 0x0A)); setPadding(0, 0, 48, 0)
                             text = t; setOnClickListener { accion() }
                         })
-                        link("📱 Ver resumen") { startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k)) }
+                        fun avisar(r: String) = android.widget.Toast.makeText(context, r, android.widget.Toast.LENGTH_LONG).show()
+                        link("📱 Ver resumen") {
+                            val k = k ?: Resumen.claveViaje(context, t.optLong("inicio"))      // pudo llegar recién
+                            if (k != null) startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k))
+                            else Pc.generar(context, t.optLong("inicio"), tele = false) { avisar(it) }
+                        }
                         link("📺 En la tele") {
                             android.widget.Toast.makeText(context, "Pidiéndole al PC…", android.widget.Toast.LENGTH_SHORT).show()
-                            Pc.aLaTele(context, k) { r -> android.widget.Toast.makeText(context, r, android.widget.Toast.LENGTH_LONG).show() }
+                            val k = k ?: Resumen.claveViaje(context, t.optLong("inicio"))
+                            if (k != null) Pc.aLaTele(context, k) { avisar(it) } else Pc.generar(context, t.optLong("inicio"), tele = true) { avisar(it) }
                         }
                     })
                 }

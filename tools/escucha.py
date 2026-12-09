@@ -187,6 +187,16 @@ class H(http.server.BaseHTTPRequestHandler):
             if not os.path.exists(os.path.join(C.RESUMENES, clave + ".json")): return self._json(404, {"respuesta": "El PC no tiene ese resumen"})
             threading.Thread(target=lambda: subprocess.run([PY, os.path.join(AQUI, "tele_resumen.py"), clave, personaje], capture_output=True), daemon=True).start()
             return self._json(200, {"respuesta": "Preparando la voz y abriendo la tele…"})
+        if self.path == "/generar":                     # resumen de un viaje que aún no lo tiene (botón en la lista de viajes)
+            ini = int(j.get("inicio_ms") or 0)
+            personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"
+            fn = C.viaje_de(ini)
+            if not fn and ini < 1795489200000:            # antes del 24-nov-2026 el Moto no grababa
+                return self._json(404, {"respuesta": "Ese viaje no tiene el registro del Moto (empezó a grabarse el 24-nov). Si es reciente, se bajará en la próxima pasada."})
+            arg = [sys.executable, os.path.join(AQUI, "copiloto.py"), "--generar", str(ini)] + (["--tele", personaje] if j.get("tele") else [])
+            subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return self._json(200, {"respuesta": "El PC lo está preparando (unos minutos; si está ocupado con otros, espera su turno). Te llega un aviso cuando esté"
+                                                 + (" y se abre en la tele." if j.get("tele") else ".")})
         if self.path == "/pregunta": return self._json(200, responder(j))
         self._json(404, {"respuesta": "?"})
 

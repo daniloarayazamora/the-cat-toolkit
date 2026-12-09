@@ -774,6 +774,31 @@ def subir_resumenes(moto):
         adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso", s=moto)
         estado["resumenes"][f] = g["version"]; guardar(); log(f"resumen {f} en el Moto")
 
+def viaje_de(inicio_ms):
+    """El CSV del Moto que empezó en [inicio_ms] (± 15 min), o None."""
+    mejor = None
+    for fn in os.listdir(os.path.join(A, "moto")):
+        m = re.fullmatch(r"viaje_(\d{8}_\d{4})\.csv", fn)
+        if not m: continue
+        dif = abs(dt.datetime.strptime(m[1], "%Y%m%d_%H%M").replace(tzinfo=TZ).timestamp() * 1000 - inicio_ms)
+        if dif < 15 * 60_000 and (not mejor or dif < mejor[0]): mejor = (dif, fn)
+    return mejor and mejor[1]
+
+def generar(inicio_ms, moto, tele=None):
+    """Pedido desde la lista de viajes del Moto: el resumen de ese viaje ahora (si falta), al Moto y, si se pidió, a la tele."""
+    fn = viaje_de(inicio_ms)
+    if not fn: log(f"generar: no hay registro del Moto para {inicio_ms}"); return
+    clave = fn[:-4]
+    if not os.path.exists(os.path.join(RESUMENES, clave + ".json")):
+        log(f"generar {clave} (pedido desde el Moto)"); notas(fn)
+    if not os.path.exists(os.path.join(RESUMENES, clave + ".json")): log(f"generar {clave}: no salió (viaje muy corto o sin datos)"); return
+    if moto:
+        subir_resumenes(moto)
+        adb("shell", f"am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso --es clave {clave}", s=moto)
+    if tele:
+        subprocess.run([os.path.expanduser("~/.local/share/thecat-venv/bin/python"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "tele_resumen.py"), clave, tele],
+                       capture_output=True, timeout=900)
+
 def main():
     import fcntl
     global _candado
@@ -795,6 +820,8 @@ def main():
         n = sincronizar(g100, f"{G100_DIR}/*/lecturas.csv {G100_DIR}/*/acel.csv {G100_DIR}/*/anillo_seg.csv {G100_DIR}/*/anillo.csv",
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
         if n: log(f"Sidekick: {n} archivo(s) nuevo(s)")
+    if "--generar" in sys.argv: return generar(int(sys.argv[sys.argv.index("--generar") + 1]), moto,
+                                              sys.argv[sys.argv.index("--tele") + 1] if "--tele" in sys.argv else None)
     if moto:
         try: privados(moto)
         except Exception as e: log(f"datos privados del Moto: {e}")
