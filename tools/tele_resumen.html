@@ -4,15 +4,16 @@
 <html lang="es"><head><meta charset="utf-8"><title>The Cat · Resumen del día</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0e1116; color: #fff; font-family: "LG Smart UI", Roboto, Arial, sans-serif; overflow: hidden; }
-  #titulo { position: absolute; left: 4vw; top: 3vh; font-size: 5.2vh; font-weight: bold; }
-  #resumen { position: absolute; left: 4vw; top: 10.5vh; font-size: 3vh; color: #aab2bd; }
+  #cabeza { position: absolute; left: 4vw; top: 3vh; width: 34vw; height: 13vh; overflow: hidden; }
+  #titulo { font-size: 5.2vh; font-weight: bold; line-height: 1.15; }
+  #resumen { font-size: 3vh; color: #aab2bd; margin-top: .6vh; }
   #personaje { position: absolute; left: 2vw; top: 17vh; width: 36vw; height: 44vh; }
-  #frase { position: absolute; left: 4vw; top: 63vh; width: 32vw; font-size: 3.6vh; line-height: 1.35; }
+  #frase { position: absolute; left: 4vw; top: 62vh; width: 33vw; height: 34vh; font-size: 3.6vh; line-height: 1.3; overflow: hidden; }
   #escena { position: absolute; left: 40vw; top: 5vh; width: 57vw; height: 90vh; border-radius: 1.5vh; background: #161b22; }
   #inicio { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 5vh; background: rgba(0,0,0,.6); }
 </style></head>
 <body>
-<div id="titulo"></div><div id="resumen"></div>
+<div id="cabeza"><div id="titulo"></div><div id="resumen"></div></div>
 <canvas id="personaje"></canvas><div id="frase"></div><canvas id="escena"></canvas>
 <div id="inicio" style="display:none">Presiona OK para reproducir</div>
 <script>
@@ -96,7 +97,19 @@ function dibujarPersonaje() {
 // ------------------------------------------------------------------ escenas
 function texto(x, s, px, py, tam, color, negrita, alin) {
   x.fillStyle = color; x.font = (negrita ? "bold " : "") + Math.round(tam) + "px Roboto, Arial, sans-serif";
-  x.textAlign = alin || "center"; x.fillText(s, px, py);
+  x.textAlign = alin || "center";
+  var W = x.canvas.width, m = 24, cabe = alin === "left" ? W - px - m : alin === "right" ? px - m : 2 * Math.min(px, W - px) - 2 * m;
+  var ancho = x.measureText(s).width;
+  if (ancho > cabe && cabe > 0) { x.font = (negrita ? "bold " : "") + Math.max(10, Math.floor(tam * cabe / ancho)) + "px Roboto, Arial, sans-serif"; }
+  x.fillText(s, px, py);
+}
+/** Achica la letra de un bloque hasta que quepa en su caja (no se tapa ni se corta). */
+function ajustar(el, vh, minVh) {
+  for (var t = vh; t >= minVh; t -= 0.2) { el.style.fontSize = t + "vh"; if (el.scrollHeight <= el.clientHeight + 1) return; }
+}
+function ajustarCabeza() {
+  var c = document.getElementById("cabeza"), t = document.getElementById("titulo");
+  for (var v = 5.2; v >= 2.6; v -= 0.2) { t.style.fontSize = v + "vh"; if (c.scrollHeight <= c.clientHeight + 1 && t.scrollWidth <= c.clientWidth + 1) return; }
 }
 function mercY(lat) { return Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)); }
 
@@ -210,7 +223,7 @@ function foco(x, W, H, p) {
     var va = vEn(ini), vb = f.tipo === "frenada" ? f.a : vEn(fin), k = ease((p - 0.6) / 0.3), sf = ini + (fin - ini) * k;
     x.setLineDash([14, 10]); x.strokeStyle = VERDE; x.lineWidth = 6;
     x.beginPath(); x.moveTo(X(ini), Y(va)); x.lineTo(X(sf), Y(va + (vb - va) * (sf - ini) / (fin - ini))); x.stroke(); x.setLineDash([]);
-    texto(x, f.tipo === "frenada" ? "soltando antes: suave" : "acelerando parejo", X(ini), Y(va) - 22, 28, VERDE, true, "left");
+    texto(x, f.tipo === "frenada" ? "soltando antes: suave" : "acelerando parejo", X(ini), Y(va) - 58, 28, VERDE, true, "left");
   }
   var et = f.tipo === "exceso" ? f.de + " km/h sobre el límite" : f.de + " → " + f.a + " km/h en 2 s";
   texto(x, et, r[0] + r[2], r[1] - 14, 32, ROJO, true, "right");
@@ -338,33 +351,34 @@ function record(x, W, H, p) {
   texto(x, "🏆 " + fmt(r.km) + " km · " + r.fecha.split(" ").slice(0, 2).join(" "), W / 2, H * 0.93, 52, "#fff", true);
 }
 
-function cuestas(x, W, H, p) {
+function cuestas(x, W, H, p, cual) {
   var c = G.cuestas; if (!c || !c.perfil || c.perfil.length < 3) return;
-  var pf = c.perfil, r = [40, 70, W - 80, H * 0.6], km1 = Math.max(0.1, pf[pf.length - 1][0]), mx = 1, i;
-  for (i = 0; i < pf.length; i++) mx = Math.max(mx, pf[i][1]);
-  function X(k) { return r[0] + k / km1 * r[2]; }
-  function Y(m) { return r[1] + r[3] - m / mx * r[3]; }
-  var gr = x.createLinearGradient(0, r[1], 0, r[1] + r[3]); gr.addColorStop(0, "rgba(30,136,229,.65)"); gr.addColorStop(1, "rgba(30,136,229,.08)");
-  x.fillStyle = gr; x.beginPath(); x.moveTo(r[0], r[1] + r[3]);
+  var t = c[cual]; if (!t) return;
+  var sube = cual === "subida", col = sube ? "rgb(250,150,40)" : "rgb(80,210,240)";
+  var largo = t.km1 - t.km0, k0 = Math.max(0, t.km0 - Math.max(0.4, largo * 1.5)), k1 = t.km1 + Math.max(0.4, largo * 1.5);
+  var pf = (t.zoom && t.zoom.length > 3) ? t.zoom : c.perfil.filter(function (q) { return q[0] >= k0 && q[0] <= k1; }); if (pf.length < 3) return;
+  k0 = pf[0][0]; k1 = pf[pf.length - 1][0];
+  var mn = 1e9, mx = -1e9, i;
+  for (i = 0; i < pf.length; i++) { mn = Math.min(mn, pf[i][1]); mx = Math.max(mx, pf[i][1]); }
+  var esc = Math.max(mx - mn, 40), r = [60, 200, W - 120, H * 0.48];
+  function X(k) { return r[0] + (k - k0) / (k1 - k0) * r[2]; }
+  function Y(m) { return r[1] + r[3] - (m - mn) / esc * r[3]; }
+  texto(x, sube ? "La subida más empinada" : "La bajada más brava", W / 2, 90, 52, col, true);
+  var gr = x.createLinearGradient(0, r[1], 0, r[1] + r[3]); gr.addColorStop(0, "rgba(30,136,229,.55)"); gr.addColorStop(1, "rgba(30,136,229,.06)");
+  x.fillStyle = gr; x.beginPath(); x.moveTo(X(pf[0][0]), r[1] + r[3]);
   for (i = 0; i < pf.length; i++) x.lineTo(X(pf[i][0]), Y(pf[i][1]));
-  x.lineTo(r[0] + r[2], r[1] + r[3]); x.closePath(); x.fill();
-  texto(x, Math.round(mx) + " m", r[0], r[1] - 18, 26, GRIS, false, "left");
-  function tramo(t, col, desde, hasta, sube) {
-    if (!t) return;
-    var q = ease((p - desde) / (hasta - desde)); if (q <= 0) return;
-    var k0 = t.km0, kf = t.km0 + (t.km1 - t.km0) * q, punta = null;
-    x.strokeStyle = col; x.lineWidth = 14; x.lineCap = "round"; x.beginPath();
-    for (var j = 0; j < pf.length; j++) {
-      if (pf[j][0] < k0 || pf[j][0] > kf) continue;
-      var px = X(pf[j][0]), py = Y(pf[j][1]);
-      if (!punta) x.moveTo(px, py); else x.lineTo(px, py); punta = [px, py];
-    }
-    x.stroke();
-    if (punta) texto(x, "🚗", punta[0], punta[1] - 14, 56, "#fff");
-    texto(x, (sube ? "↗ " : "↘ ") + fmt(t.grados) + "° · " + t.largo_m + " m · " + t.lugar.split(",")[0], sube ? 40 : W - 40, H * (sube ? 0.8 : 0.92), 40, col, true, sube ? "left" : "right");
+  x.lineTo(X(pf[pf.length - 1][0]), r[1] + r[3]); x.closePath(); x.fill();
+  var q = ease(Math.min(1, 0.05 + p * 1.4)), kf = t.km0 + largo * q, punta = null;
+  x.strokeStyle = col; x.lineWidth = 16; x.lineCap = "round"; x.beginPath();
+  for (i = 0; i < pf.length; i++) {
+    if (pf[i][0] < t.km0 || pf[i][0] > kf) continue;
+    var px = X(pf[i][0]), py = Y(pf[i][1]);
+    if (!punta) x.moveTo(px, py); else x.lineTo(px, py); punta = [px, py];
   }
-  tramo(c.subida, "rgb(250,150,40)", 0, 0.55, true);
-  tramo(c.bajada, "rgb(80,210,240)", 0.45, 1, false);
+  x.stroke();
+  if (punta) texto(x, "🚗", punta[0], punta[1] - 16, 64, "#fff");
+  texto(x, fmt(t.grados) + "°", W / 2, H * 0.8, 110, col, true);
+  texto(x, t.largo_m + " m · " + t.desnivel_m + " m de desnivel · " + t.lugar.split(",")[0] + " · " + t.hora, W / 2, H * 0.9, 36, GRIS);
 }
 
 function tituloEscena(x, W, H, p) {
@@ -383,7 +397,8 @@ function dibujarEscena() {
   else if (e.visual === "foco") foco(x, W, H, p);
   else if (e.visual === "intro") intro(x, W, H, p);
   else if (e.visual === "tendencia") tendencia(x, W, H, p);
-  else if (e.visual === "cuestas") cuestas(x, W, H, p);
+  else if (e.visual === "subida" || e.visual === "bajada") cuestas(x, W, H, p, e.visual);
+  else if (e.visual === "cuestas") cuestas(x, W, H, p, "subida");
   else if (e.visual === "costo") costo(x, W, H, p);
   else if (e.visual === "esquinas") esquinas(x, W, H, p);
   else if (e.visual === "salud") salud(x, W, H, p);
@@ -399,7 +414,7 @@ var ctx = null;
 function tocar(i) {
   if (!G || i >= G.escenas.length) { hablando = false; return; }
   escena = i; inicio = Date.now(); dur = G.escenas[i].texto.length * 65 + 600;
-  document.getElementById("frase").textContent = G.escenas[i].texto;
+  document.getElementById("frase").textContent = G.escenas[i].texto; ajustar(document.getElementById("frase"), 3.6, 2.2);
   audio = new Audio("voz_" + i + ".wav");
   try {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -420,7 +435,7 @@ xhr.open("GET", "guion.json");
 xhr.onload = function () {
   G = JSON.parse(xhr.responseText);
   document.getElementById("titulo").textContent = G.titulo;
-  document.getElementById("resumen").textContent = G.resumen;
+  document.getElementById("resumen").textContent = G.resumen; ajustarCabeza();
   ["mapa", "foco"].forEach(function (k) { if (G.fondos && G.fondos[k]) { var im = new Image(); im.src = G.fondos[k].archivo; imgs[k] = im; } });
   requestAnimationFrame(cuadro);
   setTimeout(function () { tocar(0); }, 1500);

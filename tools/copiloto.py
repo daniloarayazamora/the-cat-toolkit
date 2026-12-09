@@ -136,6 +136,10 @@ def cuestas_de(filas, vel, tramo=150):
                                      (math.radians(f["lat"]), math.radians(f["lon"]) * math.cos(math.radians(f["lat"]))))
             if dd < 80:                                # saltos del GPS fuera
                 d += dd; e += (f["pend"] or 0) / 100 * dd
+                if f.get("alt") is not None:           # la pendiente da la forma; la altura GPS corrige la deriva (cada ~400 m)
+                    e += (f["alt"] - e) * min(1.0, dd / 400)
+        elif f["lat"] is not None and prev is None and f.get("alt") is not None:
+            e = f["alt"]
         if f["lat"] is not None: prev = (f["lat"], f["lon"])
         dist.append(d); elev.append(e)
     if d < 1000: return {}
@@ -163,6 +167,11 @@ def cuestas_de(filas, vel, tramo=150):
                       grados=round(abs(math.degrees(math.atan(gi))), 1), largo_m=round(dist[j] - dist[i]), desnivel_m=round(abs(elev[j] - elev[i])),
                       vel=round(sum(vs) / len(vs)) if vs else None, potencia_pct=round(sum(pot) / len(pot)) if len(pot) >= 5 else None,
                       _km0=round(dist[i] / 1000, 3), _km1=round(dist[j] / 1000, 3), _lat=f["lat"], _lon=f["lon"])
+        pad = max(400, (dist[j] - dist[i]) * 1.5); zoom, ult = [], -1e9      # perfil fino (cada ~15 m) alrededor de la cuesta
+        for x in range(len(filas)):
+            if dist[i] - pad <= dist[x] <= dist[j] + pad and dist[x] - ult >= 15:
+                zoom.append([round(dist[x] / 1000, 4), round(elev[x], 1)]); ult = dist[x]
+        out[k]["_zoom"] = zoom
     paso = max(1, len(filas) // 240)
     perfil = [[round(dist[x] / 1000, 3), round(elev[x] - min(elev), 1)] for x in range(0, len(filas), paso)]
     return dict(subida=out.get("subida"), bajada=out.get("bajada"), _perfil=perfil)
@@ -175,7 +184,7 @@ def analizar(path):
         if t is None: continue
         filas.append(dict(t=t, v=v if (prec is not None and prec < 20) else None, vt=vt, lat=num(r.get("lat")), lon=num(r.get("lon")),
                           lim=num(r.get("limite_kmh")), soc=num(r.get("carga_pct")), odo=num(r.get("odometro_km")),
-                          pend=num(r.get("pendiente_pct")), reg=num(r.get("anillo_charge_pct")), pot=num(r.get("anillo_power_pct")),
+                          pend=num(r.get("pendiente_pct")), alt=num(r.get("alt_gps_m")), reg=num(r.get("anillo_charge_pct")), pot=num(r.get("anillo_power_pct")),
                           cru=r.get("crucero") == "1"))
     if len(filas) < 120: return None
     # distancia por GPS
@@ -268,7 +277,7 @@ def hechos_texto(h):
     for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
         c = h.get(k)
         if c: L.append(f"- {nom}: a las {c['hora']} en {c['lugar']}, {c['grados']}° durante {c['largo_m']} m ({c['desnivel_m']} m de desnivel)"
-                       + (f", a {c['vel']} km/h" if c.get("vel") else "") + (f", con el {c['potencia_pct']} % de la potencia" if c.get("potencia_pct") and k == "subida" else "") + ".")
+                       + (f", a {c['vel']} km/h" if c.get("vel") else "") + ".")
     hab = habilidad(h)
     L.append(f"- Habilidad a mejorar: {hab[0]}. Momento: {hab[1]}.")
     return "\n".join(L)
@@ -324,8 +333,15 @@ def cifras_ok(t, datos):
     if malos: log(f"nota con cifras que no están en los datos: {malos}")
     return not malos
 
+def estilo_ok(t):
+    """Sin muletillas ni plural que se apropie de lo que hizo el conductor ('pagamos'), ni comparaciones inventadas."""
+    if re.search(r"campe[oó]n|vuelta al mundo|veces la distancia|\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) veces\b", t, re.I): return False
+    if re.search(r"\b(pagamos|consumimos|gastamos|recorrimos|rompimos|ahorramos|cargamos|frenamos|manejamos|estuvimos|seguimos|nos)\b", t, re.I): return False
+    return True
+
 def nota_valida(t):
     """Descarta notas en primera persona, con saludo o fuera del largo pedido."""
+    if not estilo_ok(t): return False
     if re.search(r"\b(logré|noté|me sorprendió|me gustó|yo|mi análisis|hola|¡ey)\b", t, re.I): return False
     frases = [f for f in re.split(r"(?<=[.!?])\s+", t) if len(f) > 3]
     return 2 <= len(frases) <= 5 and len(t) < 900
@@ -551,8 +567,8 @@ def resumen_dia(dia, viaje=None, texto=None):
     # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
     # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
     for i, f in enumerate(frases):
-        if i > 0 and (d.get("subida") or d.get("bajada")) and re.search(r"subida|bajada|cuesta|cerro|empinad|pendiente|trepa|baj[aó]", f, re.I) \
-                and not (foco.get("hora", "@") in f): vis = "cuestas"
+        if i > 0 and d.get("bajada") and re.search(r"bajada|baj[aó]|descen", f, re.I) and not (foco.get("hora", "@") in f): vis = "bajada"
+        elif i > 0 and d.get("subida") and re.search(r"subida|cuesta|cerro|empinad|pendiente|trep|sub[ií]", f, re.I) and not (foco.get("hora", "@") in f): vis = "subida"
         elif foco["tipo"] != "ninguno" and (foco.get("hora", "@") in f or (i == len(frases) - 1 and i > 0)): vis = "foco"
         elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
         else: vis = "mapa"
@@ -656,6 +672,11 @@ def subir_resumenes(moto):
         estado["resumenes"][f] = g["version"]; guardar(); log(f"resumen {f} en el Moto")
 
 def main():
+    import fcntl
+    global _candado
+    _candado = open(os.path.join(A, ".copiloto.lock"), "w")
+    try: fcntl.flock(_candado, fcntl.LOCK_EX | (0 if len(sys.argv) > 1 else fcntl.LOCK_NB))   # a mano espera; el timer se salta
+    except BlockingIOError: return
     if "--rehacer" in sys.argv: notas(sys.argv[sys.argv.index("--rehacer") + 1]); return
     if "--dia" in sys.argv: resumen_dia(sys.argv[sys.argv.index("--dia") + 1]); return
     if "--viaje" in sys.argv:                          # guion de un viaje con su nota ya escrita

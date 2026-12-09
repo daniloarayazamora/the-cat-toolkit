@@ -115,7 +115,10 @@ SISTEMA_P = ("Eres el copiloto de un auto eléctrico y narras el resumen de un p
              "Tono: un amigo que sabe de autos, cálido y con humor suave; español de Chile natural, tuteando, sin garabatos. "
              "Escribe EXACTAMENTE una frase por tema, en el orden pedido, cada una en su línea empezando con su número (1., 2., …). "
              "Habla de lo que hizo el conductor (tú); casi nunca en primera persona (a lo más un 'hicimos'). "
-             "Usa solo los datos entregados, con sus números tal cual; no inventes ni exageres; no hay datos de lo esperado.")
+             "Usa solo los datos entregados, con sus números tal cual; no inventes ni exageres; no hay datos de lo esperado. "
+             "Nada de comparaciones con distancias o lugares que no estén en los datos, ni apodos como 'campeón'. "
+             "Los gastos, cargas y kilómetros son del conductor: 'pagaste', 'recorriste', nunca 'pagamos' ni 'nos'. "
+             "Varía el comienzo de cada frase y usa imágenes con gracia, sin repetir el mismo chiste.")
 
 
 def redactar(temas, datos):
@@ -127,16 +130,20 @@ def redactar(temas, datos):
             if C.ia_viva(): break
             C.time.sleep(2)
     try:
-        for intento in range(4):
+        buenas = {}
+        for intento in range(5):
             r = json.loads(C.urllib.request.urlopen(C.urllib.request.Request(C.IA_URL + "/v1/chat/completions",
                 json.dumps({"model": "gemma3-4b", "messages": [{"role": "system", "content": SISTEMA_P}, {"role": "user", "content": pedido}],
                             "max_tokens": 120 * len(temas), "temperature": 0.6}).encode(), {"Content-Type": "application/json"}), timeout=1800).read())
             t = r["choices"][0]["message"]["content"]
             frases = {int(m[1]): m[2].strip() for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", t, re.M)}
             lista = [frases.get(i + 1) for i in range(len(temas))]
-            if all(lista) and C.nota_valida(" ".join(lista)) and C.cifras_ok(" ".join(lista), datos): return lista
-            C.log(f"resumen largo descartado ({intento + 1}): {t[:80]}…")
-        return lista if all(lista) else None
+            for i, f in enumerate(lista):          # se guarda cada frase que pasa sola: se arma con las mejores de cada intento
+                if f and i not in buenas and C.estilo_ok(f) and C.cifras_ok(f, datos) \
+                        and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I): buenas[i] = f
+            if len(buenas) == len(temas): return [buenas[i] for i in range(len(temas))]
+            C.log(f"resumen largo: faltan {len(temas) - len(buenas)} frases tras el intento {intento + 1}")
+        return None
     finally:
         if pr: pr.terminate()
 
