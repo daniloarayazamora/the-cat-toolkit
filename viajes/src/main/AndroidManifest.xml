@@ -87,6 +87,9 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Recibe por Bluetooth (red compartida) los resúmenes de viaje del teléfono instalado en el auto" />
         </service>
+        <activity android:name=".ResumenActivity" android:exported="false" android:label="Resumen del día" />
+        <!-- Exportado: el copiloto del PC avisa por adb que dejó un resumen nuevo (solo hace revisar si toca notificar) -->
+        <receiver android:name=".ResumenAviso" android:exported="true" />
         <receiver android:name=".AlarmOff" android:exported="false" />
         <receiver android:name=".ChargePauseEnd" android:exported="false" />
         <receiver android:name=".SidekickUpdateAction" android:exported="false" />

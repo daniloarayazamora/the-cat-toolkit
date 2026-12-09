@@ -30,6 +30,7 @@ class MainActivity : Activity() {
         // Primera vez (y la app no vino configurada): asistente
         if (!Config.wizardDone(this)) { startActivity(Intent(this, WizardActivity::class.java)); finish(); return }
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 1)
+        runCatching { Resumen.programar(this, null) }   // resumen del día a la hora elegida
         // Sin nombre (compilada sin owner.name en local.properties): se pregunta una vez, para la planilla
         if (Config.ownerName(this) == null) {
             val input = android.widget.EditText(this).apply { hint = "Tu nombre" }
@@ -288,6 +289,7 @@ class BootReceiver : BroadcastReceiver() {
         // Al encender el teléfono y al actualizar la app (si no, queda detenida tras instalar una versión nueva)
         if (intent.action == Intent.ACTION_BOOT_COMPLETED || intent.action == Intent.ACTION_MY_PACKAGE_REPLACED) {
             if (!Edition.amigos) ReceiverService.start(context)   // en amigos el servicio solo vive durante un viaje
+            if (!Edition.amigos) runCatching { Resumen.programar(context, null) }
         }
     }
 }

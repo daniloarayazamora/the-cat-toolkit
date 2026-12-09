@@ -19,6 +19,7 @@ import re, shutil, asyncio, csv, datetime as dt, json, math, os, socket, subproc
 
 A = os.path.expanduser("~/thecat-analisis")
 NOTAS = os.path.join(A, "notas")
+ANALISIS, RESUMENES = os.path.join(A, "analisis"), os.path.join(A, "resumenes")
 ESTADO = os.path.join(A, "copiloto_estado.json")
 LOG = os.path.join(A, "copiloto.log")
 # IPs de la casa fuera del repo: ~/.config/thecat/telefonos.json {"g100": "...", "moto": "..."}
@@ -26,12 +27,13 @@ _tel = json.load(open(os.path.expanduser("~/.config/thecat/telefonos.json")))
 G100_IP, MOTO_IP = _tel["g100"], _tel["moto"]
 G100_DIR = "/sdcard/Android/data/cl.faith.thecat.ayudante/files/viajes"
 MOTO_DIR = "/sdcard/Android/data/cl.faith.thecat.toolkit/files/viajes_moto"
+RESUMEN_DIR = "/sdcard/Android/data/cl.faith.thecat.toolkit/files/resumenes"
 ADB = shutil.which("adb") or os.path.expanduser("~/Android/Sdk/platform-tools/adb")   # systemd no trae el PATH de la sesión
 IA_URL, IA_INICIO = "http://127.0.0.1:8341", os.path.expanduser("~/ia/iniciar.sh")
 TZ = dt.timezone(dt.timedelta(hours=-3))      # Chile (verano)
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
-os.makedirs(NOTAS, exist_ok=True)
+for _d in (NOTAS, ANALISIS, RESUMENES): os.makedirs(_d, exist_ok=True)
 estado = json.load(open(ESTADO)) if os.path.exists(ESTADO) else {"bajados": {}, "notas": {}}
 def guardar(): json.dump(estado, open(ESTADO, "w"), ensure_ascii=False, indent=1)
 def log(m):
@@ -152,7 +154,7 @@ def analizar(path):
         dtt = filas[i]["t"] - filas[i - 2]["t"]
         if a is not None and b is not None and 1 <= dtt <= 3 and max(a, b) > 15:
             g = (b - a) / 3.6 / dtt
-            ev = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"), de=round(a), a=round(b), ms2=round(abs(g), 1),
+            ev = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"), de=round(a), a=round(b), ms2=round(abs(g), 1), _i=i,
                       lugar=lugar(filas[i]["lat"], filas[i]["lon"]) if filas[i]["lat"] else "?",
                       pendiente_grados=round(math.degrees(math.atan(filas[i]["pend"] / 100)), 1) if filas[i]["pend"] is not None else None)
             if g <= -3.5: frenadas.append(ev); i += 8; continue
@@ -161,6 +163,22 @@ def analizar(path):
     # Exceso sobre el límite (≥ 10 km/h por encima, en segundos)
     exceso = [(vel[i], f["lim"]) for i, f in enumerate(filas) if vel[i] is not None and f["lim"] and vel[i] >= f["lim"] + 10]
     vmax = max((x for x in vel if x is not None), default=None)
+    def curva(i, antes=20, despues=12):
+        """Velocidad segundo a segundo alrededor de i: [[segundos relativos, km/h], …] (para el dibujo del resumen)."""
+        return [[round(filas[j]["t"] - filas[i]["t"]), round(vel[j], 1)] for j in range(max(0, i - antes), min(len(filas), i + despues + 1)) if vel[j] is not None]
+    for e in frenadas + acel:
+        f = filas[e["_i"]]; e["_lat"], e["_lon"], e["_curva"] = f["lat"], f["lon"], curva(e["_i"])
+    peor = max(((vel[i] - f["lim"], i) for i, f in enumerate(filas) if vel[i] is not None and f["lim"] and vel[i] >= f["lim"] + 10), default=None)
+    exceso_dib = None
+    if peor:
+        i0 = peor[1]; f = filas[i0]
+        exceso_dib = dict(_lat=f["lat"], _lon=f["lon"], hora=dt.datetime.fromtimestamp(f["t"], TZ).strftime("%H:%M"),
+                          lugar=lugar(f["lat"], f["lon"]) if f["lat"] else "?", _curva=curva(i0, 40, 40),
+                          _limite=[[round(filas[j]["t"] - f["t"]), filas[j]["lim"]] for j in range(max(0, i0 - 40), min(len(filas), i0 + 41)) if filas[j]["lim"]])
+    ruta, ult = [], None
+    for f in filas:                                   # un punto cada ~80 m
+        if f["lat"] is None: continue
+        if ult is None or abs(f["lat"] - ult[0]) + abs(f["lon"] - ult[1]) > 0.0008: ruta.append([round(f["lat"], 5), round(f["lon"], 5)]); ult = (f["lat"], f["lon"])
     socs = [f["soc"] for f in filas if f["soc"] is not None]
     reg = [f["reg"] for f in filas if f["reg"] is not None]
     t0, t1 = filas[0]["t"], filas[-1]["t"]
@@ -174,28 +192,38 @@ def analizar(path):
         segundos_sobre_limite_mas_10=len(exceso), peor_exceso=max((round(v - l) for v, l in exceso), default=0),
         bateria_pct=(socs[0], socs[-1]) if socs else None,
         segundos_regenerando=sum(1 for r in reg if r > 3), segundos_con_anillo=len(reg),
-        crucero_pct=round(100 * sum(1 for f in filas if f["cru"]) / len(filas)))
+        crucero_pct=round(100 * sum(1 for f in filas if f["cru"]) / len(filas)),
+        _ruta=ruta, _exceso=exceso_dib, _t0=t0)
+
+def publico(h):
+    """Sin las claves internas (ruta, curvas, posiciones): lo que ve la IA y lo que queda en la nota."""
+    if isinstance(h, dict): return {k: publico(v) for k, v in h.items() if not k.startswith("_")}
+    if isinstance(h, list): return [publico(x) for x in h]
+    return h
 
 # ------------------------------------------------------------------ 4. La IA escribe la nota
-def hechos_texto(h):
-    """Los datos en frases simples y la habilidad elegida por reglas (la IA solo redacta: no elige ni calcula)."""
-    L = [f"- Viaje: {h['fecha']}, de {h['desde']} a {h['hasta']}, {h['km']} km en {h['minutos']} min, velocidad media andando {h['vel_media_andando']} km/h, máxima {h['vel_max']} km/h."]
-    if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
-    if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
-    L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
+def habilidad(h):
+    """(habilidad, momento, foco para dibujar) elegidos por reglas: la IA solo redacta."""
     def ev(e, que):
         pend = f", en una pendiente de {abs(e['pendiente_grados']):.0f}° {'de subida' if e['pendiente_grados'] > 0 else 'de bajada'}" if e.get("pendiente_grados") and abs(e["pendiente_grados"]) >= 1 else ""
         return f"a las {e['hora']} en {e['lugar']}, {que} de {e['de']} a {e['a']} km/h en 2 segundos{pend}"
     if h["frenadas_bruscas"]:
         e = max(h["frenadas_bruscas"], key=lambda x: x["ms2"])
-        hab = "anticipar las detenciones soltando antes el acelerador para que la regeneración frene suave", ev(e, "frenaste")
-    elif h["segundos_sobre_limite_mas_10"] >= 60:
-        hab = "mantener la velocidad bajo el límite (el control crucero ayuda)", f"llegaste a ir {h['peor_exceso']} km/h sobre el límite"
-    elif h["aceleraciones_bruscas"]:
+        return "anticipar las detenciones soltando antes el acelerador para que la regeneración frene suave", ev(e, "frenaste"), dict(e, tipo="frenada")
+    if h["segundos_sobre_limite_mas_10"] >= 60:
+        return "mantener la velocidad bajo el límite (el control crucero ayuda)", f"llegaste a ir {h['peor_exceso']} km/h sobre el límite", dict(h.get("_exceso") or {}, tipo="exceso", de=h["peor_exceso"])
+    if h["aceleraciones_bruscas"]:
         e = max(h["aceleraciones_bruscas"], key=lambda x: x["ms2"])
-        hab = "acelerar progresivo, que gasta menos batería", ev(e, "aceleraste")
-    else:
-        hab = "seguir así: manejo parejo; probar el crucero en tramos largos", "todo el viaje"
+        return "acelerar progresivo, que gasta menos batería", ev(e, "aceleraste"), dict(e, tipo="aceleracion")
+    return "seguir así: manejo parejo; probar el crucero en tramos largos", "todo el viaje", dict(tipo="ninguno")
+
+def hechos_texto(h):
+    """Los datos en frases simples y la habilidad elegida por reglas (la IA solo redacta: no elige ni calcula)."""
+    L = [h["_linea_dia"]] if h.get("_linea_dia") else [f"- Viaje: {h['fecha']}, de {h['desde']} a {h['hasta']}, {h['km']} km en {h['minutos']} min, velocidad media andando {h['vel_media_andando']} km/h, máxima {h['vel_max']} km/h."]
+    if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
+    if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
+    L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
+    hab = habilidad(h)
     L.append(f"- Habilidad a mejorar: {hab[0]}. Momento: {hab[1]}.")
     return "\n".join(L)
 
@@ -209,7 +237,7 @@ SISTEMA = ("Eres el copiloto de un auto eléctrico y escribes, después del viaj
            "Frase 1: el viaje en una imagen o comparación creativa que calce con los datos. Frase 2: algo que hiciste bien, con un número. "
            "Frase 3: la habilidad a mejorar, citando hora y lugar del momento indicado, con un consejo concreto. "
            "Hablas de lo que hizo el conductor (tú, hiciste, frenaste). Casi nunca uses primera persona: a lo más, y solo si el copiloto ayudó, un plural como 'hicimos' o 'logramos'; nunca 'yo' ni verbos en primera persona singular. "
-           "Usa solo los datos entregados, con sus números tal cual; las pendientes van en grados. No exageres ni inventes: una batería sobre 20 % no está 'casi vacía', y no supongas lo que el conductor sintió o pensó.")
+           "Usa solo los datos entregados, con sus números tal cual; las pendientes van en grados. No exageres ni inventes: una batería sobre 20 % no está 'casi vacía', y no supongas lo que el conductor sintió o pensó. No hay datos de lo esperado ni de lo previsto: no digas que algo fue más largo, corto o caro de lo esperado.")
 
 EJEMPLOS = [
     ("- Viaje: martes 3 de diciembre, de Viña del Mar a Concón, 14.2 km en 26 min, velocidad media andando 38 km/h, máxima 71 km/h.\n"
@@ -273,25 +301,161 @@ def a_drive():
     subir(todas, raiz, nombre, "text/plain")
 
 def notas(solo=None):
-    hechas = 0
+    hechas = 0; dias = set()
     for fn in sorted(os.listdir(os.path.join(A, "moto"))):
         if not fn.startswith("viaje_") or (solo and fn != solo) or (not solo and fn in estado["notas"]): continue
         p = os.path.join(A, "moto", fn)
-        if not solo and time.time() - os.path.getmtime(p) < 1800: continue          # puede seguir grabándose
+        if not solo and time.time() - os.path.getmtime(p) < 600: continue           # puede seguir grabándose (el Moto abre otro archivo tras 10 min sin filas)
         if not solo and fn < "viaje_20261209": estado["notas"][fn] = "anterior"; continue   # solo viajes desde que existe el copiloto
         h = analizar(p)
         if not h: estado["notas"][fn] = "corto"; guardar(); continue
+        json.dump(h, open(os.path.join(ANALISIS, fn.replace(".csv", ".json")), "w"), ensure_ascii=False)
+        dias.add(fn[6:14])
         texto = nota_ia(h)
         cab = f"=== {h['fecha']} · {h['desde']} → {h['hasta']} · {h['km']} km, {h['minutos']} min ==="
-        open(os.path.join(NOTAS, fn.replace(".csv", ".txt")), "w").write(cab + "\n" + texto + "\n\nDatos: " + json.dumps(h, ensure_ascii=False) + "\n")
+        open(os.path.join(NOTAS, fn.replace(".csv", ".txt")), "w").write(cab + "\n" + texto + "\n\nDatos: " + json.dumps(publico(h), ensure_ascii=False) + "\n")
         try: a_drive()
         except Exception as e: log(f"Drive: {e}")
         estado["notas"][fn] = dt.datetime.now().isoformat(timespec="minutes"); guardar(); hechas += 1
         log(f"nota de {fn}: {texto[:80]}…")
+    for d in sorted(dias):
+        try: resumen_dia(d)
+        except Exception as e: log(f"resumen del {d}: {e}")
     return hechas
+
+# ------------------------------------------------------------------ 5. Resumen del día: guion animado para el Moto
+MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"]
+
+# Fondo de calles para el mapa del resumen (OpenStreetMap, en oscuro; las teselas quedan en caché)
+TESELAS = os.path.join(A, "teselas")
+
+def _merc(lat, lon, z):
+    n = 256 * 2 ** z
+    return (lon + 180) / 360 * n, (1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2 * n
+
+def _desmerc(x, y, z):
+    n = 256 * 2 ** z
+    return math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / n)))), x / n * 360 - 180
+
+def _tesela(z, x, y):
+    from PIL import Image
+    f = os.path.join(TESELAS, str(z), str(x), f"{y}.png")
+    if not os.path.exists(f):
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        r = urllib.request.urlopen(urllib.request.Request(f"https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+            headers={"User-Agent": "thecat-copiloto/1.0"}), timeout=30).read()
+        open(f, "wb").write(r); time.sleep(0.2)
+    return Image.open(f).convert("RGB")
+
+def fondo_mapa(puntos, ancho, alto, salida, margen=0.12, zmax=17):
+    """PNG de ancho×alto con las calles de la zona de [puntos] (proporción de la vista del Moto). Devuelve la caja
+    [lat_sur, lon_oeste, lat_norte, lon_este] que cubre la imagen (Mercator), o None sin internet."""
+    from PIL import Image, ImageOps, ImageEnhance
+    la = [p[0] for p in puntos]; lo = [p[1] for p in puntos]
+    for z in range(zmax, 2, -1):
+        x0, y1 = _merc(min(la), min(lo), z); x1, y0 = _merc(max(la), max(lo), z)
+        if (x1 - x0) * (1 + 2 * margen) <= ancho and (y1 - y0) * (1 + 2 * margen) <= alto: break
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    px0, py0 = cx - ancho / 2, cy - alto / 2
+    img = Image.new("RGB", (ancho, alto))
+    try:
+        for tx in range(int(px0 // 256), int((px0 + ancho) // 256) + 1):
+            for ty in range(int(py0 // 256), int((py0 + alto) // 256) + 1):
+                img.paste(_tesela(z, tx % 2 ** z, ty), (int(tx * 256 - px0), int(ty * 256 - py0)))
+    except Exception as e:
+        log(f"mapa del resumen sin calles: {e}"); return None
+    # Modo oscuro: invertido, casi sin color y apagado (la ruta azul y los puntos resaltan encima)
+    img = ImageEnhance.Brightness(ImageEnhance.Color(ImageOps.invert(img)).enhance(0.15)).enhance(0.55)
+    img.save(salida, optimize=True)
+    sur, oeste = _desmerc(px0, py0 + alto, z); norte, este = _desmerc(px0 + ancho, py0, z)
+    return [round(sur, 6), round(oeste, 6), round(norte, 6), round(este, 6)]
+
+def juntar_dia(hs):
+    """Los viajes de un día como si fueran uno (mismas claves que analizar), para reutilizar las reglas y el texto."""
+    km = round(sum(h["km"] for h in hs), 1); mins = sum(h["minutos"] for h in hs)
+    socs = [h["bateria_pct"] for h in hs if h.get("bateria_pct")]
+    sin_carga = all(b[0] <= a[1] + 1 for a, b in zip(socs, socs[1:]))
+    d = dict(km=km, minutos=mins, vel_max=max((h["vel_max"] or 0) for h in hs),
+             vel_media_andando=round(sum(h["vel_media_andando"] * h["minutos"] for h in hs) / max(1, mins)),
+             frenadas_bruscas=sum((h["frenadas_bruscas"] for h in hs), []), n_frenadas=sum(h["n_frenadas"] for h in hs),
+             aceleraciones_bruscas=sum((h["aceleraciones_bruscas"] for h in hs), []), n_aceleraciones=sum(h["n_aceleraciones"] for h in hs),
+             segundos_sobre_limite_mas_10=sum(h["segundos_sobre_limite_mas_10"] for h in hs), peor_exceso=max(h["peor_exceso"] for h in hs),
+             bateria_pct=(socs[0][0], socs[-1][1]) if socs and sin_carga else None,
+             gasto_pct=round(sum(max(0, b[0] - b[1]) for b in socs)),
+             segundos_regenerando=sum(h["segundos_regenerando"] for h in hs), segundos_con_anillo=sum(h["segundos_con_anillo"] for h in hs),
+             _exceso=max((h for h in hs if h.get("_exceso")), key=lambda h: h["peor_exceso"], default={}).get("_exceso"))
+    t0 = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
+    d["titulo"] = f"{DIAS[t0.weekday()].capitalize()} {t0.day} de {MESES[t0.month - 1]}"
+    tramos = "; ".join(f"{h['desde']} → {h['hasta']}" for h in hs)
+    n = len(hs)
+    d["_linea_dia"] = (f"- Día: {d['titulo'].lower()}, {n} viaje{'s' if n > 1 else ''} ({tramos}), {km} km en {mins} min en total, "
+                       f"velocidad media andando {d['vel_media_andando']} km/h, máxima {d['vel_max']} km/h.")
+    return d
+
+def resumen_dia(dia):
+    """Junta los viajes del día (AAAAMMDD), la IA escribe la nota y se arma el guion que anima el Moto."""
+    hs = []
+    for f in sorted(os.listdir(ANALISIS)):
+        if f.startswith(f"viaje_{dia}_"): hs.append(json.load(open(os.path.join(ANALISIS, f))))
+    if not hs: return
+    d = juntar_dia(hs)
+    texto = nota_ia(d)
+    frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", texto) if len(f.strip()) > 3]
+    _, _, foco = habilidad(d)
+    foco = {k.lstrip("_"): v for k, v in foco.items() if k not in ("_i",)}
+    reg = round(100 * d["segundos_regenerando"] / d["segundos_con_anillo"]) if d["segundos_con_anillo"] else None
+    n = len(hs)
+    intro = f"Resumen del {d['titulo'].lower()}: {n} viaje{'s' if n > 1 else ''}, {round(d['km'])} kilómetros."
+    escenas = [dict(texto=intro, visual="titulo")]
+    # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
+    # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
+    for i, f in enumerate(frases):
+        if foco["tipo"] != "ninguno" and (foco.get("hora", "@") in f or (i == len(frases) - 1 and i > 0)): vis = "foco"
+        elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
+        else: vis = "mapa"
+        escenas.append(dict(texto=f, visual=vis))
+    guion = dict(fecha=f"{dia[:4]}-{dia[4:6]}-{dia[6:]}", titulo=d["titulo"], version=int(time.time()),
+                 resumen=f"{n} viaje{'s' if n > 1 else ''} · {d['km']} km · {d['minutos']} min",
+                 rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
+                 bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
+                              gasto=d["gasto_pct"], regen=reg),
+                 foco=foco, escenas=escenas,
+                 eventos=[dict(tipo=t, lat=e["_lat"], lon=e["_lon"], hora=e["hora"], de=e["de"], a=e["a"])
+                          for t, k in (("frenada", "frenadas_bruscas"), ("aceleracion", "aceleraciones_bruscas"))
+                          for e in d[k] if e.get("_lat") is not None])
+    # Fondos de calles: el día completo (proporción de la vista, 360×290) y de cerca el momento a mejorar (360×122)
+    fondos = {}
+    todos = [q for h in hs for q in h["_ruta"]]
+    if todos:
+        caja = fondo_mapa(todos, 1080, 870, os.path.join(RESUMENES, f"{dia}_mapa.png"))
+        if caja: fondos["mapa"] = dict(archivo=f"{dia}_mapa.png", caja=caja)
+    if foco.get("lat") is not None:
+        r = 0.004
+        caja = fondo_mapa([(foco["lat"] - r, foco["lon"] - r), (foco["lat"] + r, foco["lon"] + r)], 1080, 366,
+                          os.path.join(RESUMENES, f"{dia}_foco.png"), margen=0.0)
+        if caja: fondos["foco"] = dict(archivo=f"{dia}_foco.png", caja=caja)
+    guion["fondos"] = fondos
+    out = os.path.join(RESUMENES, f"{dia}.json")
+    json.dump(guion, open(out, "w"), ensure_ascii=False)
+    log(f"resumen del {dia} listo ({len(escenas)} escenas)")
+
+def subir_resumenes(moto):
+    """Pasa al Moto los guiones nuevos y le avisa a la app (ella decide cuándo notificar)."""
+    for f in sorted(os.listdir(RESUMENES)):
+        if not f.endswith(".json"): continue
+        g = json.load(open(os.path.join(RESUMENES, f)))
+        if estado.setdefault("resumenes", {}).get(f) == g["version"]: continue
+        adb("shell", f"mkdir -p {RESUMEN_DIR}", s=moto)
+        for fo in g.get("fondos", {}).values():          # las imágenes primero: el guion llega cuando ya están
+            subprocess.run([ADB, "-s", moto, "push", os.path.join(RESUMENES, fo["archivo"]), f"{RESUMEN_DIR}/{fo['archivo']}"], capture_output=True, timeout=120)
+        r = subprocess.run([ADB, "-s", moto, "push", os.path.join(RESUMENES, f), f"{RESUMEN_DIR}/{f}"], capture_output=True, timeout=120)
+        if r.returncode != 0: log(f"no pude pasar {f} al Moto"); continue
+        adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso", s=moto)
+        estado["resumenes"][f] = g["version"]; guardar(); log(f"resumen {f} en el Moto")
 
 def main():
     if "--rehacer" in sys.argv: notas(sys.argv[sys.argv.index("--rehacer") + 1]); return
+    if "--dia" in sys.argv: resumen_dia(sys.argv[sys.argv.index("--dia") + 1]); return
     try: g100, moto = telefonos()
     except Exception as e: log(f"buscando teléfonos: {e}"); g100 = moto = None
     if moto:
@@ -302,6 +466,7 @@ def main():
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
         if n: log(f"Sidekick: {n} archivo(s) nuevo(s)")
     notas()
+    if moto: subir_resumenes(moto)
 
 if __name__ == "__main__":
     main()

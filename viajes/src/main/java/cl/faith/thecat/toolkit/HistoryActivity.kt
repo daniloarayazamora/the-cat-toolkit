@@ -67,6 +67,13 @@ class HistoryActivity : Activity() {
     private fun render() {
         list.removeAllViews()
         list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Viajes" })
+        // Resumen del día animado (8-dic): lo prepara el copiloto del PC; aquí se ve cuando quieras ("lo voy a buscar")
+        if (!Edition.amigos) list.addView(Button(this).apply {
+            val g = Resumen.guiones(this@HistoryActivity).firstOrNull()?.let { Resumen.leer(it) }
+            text = if (g != null) "🐱 Resumen del día: ${g.optString("titulo")}" else "🐱 Resumen del día"
+            isAllCaps = false
+            setOnClickListener { startActivity(Intent(this@HistoryActivity, ResumenActivity::class.java)) }
+        })
         val trips = Store(this).all()
         if (trips.isEmpty()) {
             list.addView(TextView(this).apply {

@@ -1,9 +1,9 @@
 [Unit]
-Description=The Cat copiloto cada 15 min
+Description=The Cat copiloto cada 5 min
 
 [Timer]
 OnBootSec=5min
-OnUnitActiveSec=15min
+OnUnitActiveSec=5min
 Persistent=true
 
 [Install]

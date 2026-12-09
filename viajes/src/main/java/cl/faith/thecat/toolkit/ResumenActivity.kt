@@ -1,0 +1,552 @@
+package cl.faith.thecat.toolkit
+
+import android.app.Activity
+import android.app.TimePickerDialog
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.DashPathEffect
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.Gravity
+import android.view.View
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/**
+ * Resumen del día animado (8-dic, pedido del usuario: "un video de alguien que me habla con ayudas visuales"): no es un
+ * video sino una escena dibujada aquí con los datos del guion del copiloto del PC; la voz es la del teléfono (se genera
+ * al reproducir). Personaje a elección: el gato del ícono, una barra de luces que barre de lado a lado, o el gato con
+ * visor (los ojos son la barra de luces).
+ */
+class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
+    companion object { const val EXTRA_DIA = "dia" }
+
+    private var tts: TextToSpeech? = null
+    private var ttsListo = false
+    private var guion: JSONObject? = null
+    private var dias: List<java.io.File> = emptyList()
+    private var idx = 0
+    private var escena = 0
+    private var reproduciendo = false
+    private lateinit var titulo: TextView
+    private lateinit var sub: TextView
+    private lateinit var subtitulo: TextView
+    private lateinit var personaje: PersonajeView
+    private lateinit var dibujo: EscenaView
+    private lateinit var pausa: Button
+    private lateinit var opciones: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val d = resources.displayMetrics.density
+        val pad = (16 * d).toInt()
+        val raiz = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad); setBackgroundColor(Color.rgb(14, 17, 22)) }
+        val scroll = ScrollView(this).apply { addView(raiz); isFillViewport = true; setBackgroundColor(Color.rgb(14, 17, 22)) }
+        scroll.setOnApplyWindowInsetsListener { v, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val b = insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                v.setPadding(b.left, b.top, b.right, b.bottom)
+            }
+            insets
+        }
+        // Encabezado: ‹ día · título · día ›
+        val cab = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun flecha(t: String, delta: Int) = Button(this).apply {
+            text = t; textSize = 20f; setOnClickListener { cambiarDia(delta) }
+            layoutParams = LinearLayout.LayoutParams((48 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+        }
+        titulo = TextView(this).apply { textSize = 21f; setTypeface(typeface, Typeface.BOLD); setTextColor(Color.WHITE); gravity = Gravity.CENTER }
+        cab.addView(flecha("‹", +1))
+        cab.addView(titulo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        cab.addView(flecha("›", -1))
+        raiz.addView(cab)
+        sub = TextView(this).apply { textSize = 14f; setTextColor(Color.rgb(170, 178, 189)); gravity = Gravity.CENTER }
+        raiz.addView(sub)
+        personaje = PersonajeView(this).apply { tipo = Resumen.personaje(this@ResumenActivity) }
+        raiz.addView(personaje, LinearLayout.LayoutParams.MATCH_PARENT, (150 * d).toInt())
+        dibujo = EscenaView(this)
+        raiz.addView(dibujo, LinearLayout.LayoutParams.MATCH_PARENT, (290 * d).toInt())
+        subtitulo = TextView(this).apply {
+            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, (10 * d).toInt(), 0, (10 * d).toInt())
+            minHeight = (110 * d).toInt()
+        }
+        raiz.addView(subtitulo)
+        val botones = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        pausa = Button(this).apply { text = "▶ Reproducir"; setOnClickListener { if (reproduciendo) pausar() else reproducir(escena) } }
+        botones.addView(pausa)
+        botones.addView(Button(this).apply { text = "↺ Desde el inicio"; setOnClickListener { reproducir(0) } })
+        raiz.addView(botones)
+        opciones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, (14 * d).toInt(), 0, 0) }
+        raiz.addView(opciones)
+        setContentView(scroll)
+        dias = Resumen.guiones(this)
+        idx = intent.getStringExtra(EXTRA_DIA)?.let { dia -> dias.indexOfFirst { it.nameWithoutExtension == dia } }?.takeIf { it >= 0 } ?: 0
+        cargar()
+        armarOpciones()
+        tts = TextToSpeech(this, this)
+    }
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        if (status != TextToSpeech.SUCCESS) { subtitulo.text = "No hay voz disponible en el teléfono."; return }
+        if (t.setLanguage(Locale("es", "CL")) < 0) t.setLanguage(Locale("es"))
+        t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(id: String) { runOnUiThread { mostrar(id.removePrefix("e").toInt()); personaje.hablando = true } }
+            override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { personaje.palabra() }
+            override fun onDone(id: String) {
+                runOnUiThread {
+                    personaje.hablando = false
+                    if (id.removePrefix("e").toInt() >= escenas().length() - 1) { reproduciendo = false; pausa.text = "▶ Reproducir"; escena = 0 }
+                }
+            }
+            @Deprecated("API vieja") override fun onError(id: String) { runOnUiThread { personaje.hablando = false } }
+        })
+        ttsListo = true
+        if (guion != null) reproducir(0)
+    }
+
+    private fun escenas(): JSONArray = guion?.optJSONArray("escenas") ?: JSONArray()
+
+    private fun cargar() {
+        guion = dias.getOrNull(idx)?.let { Resumen.leer(it) }
+        val g = guion
+        if (g == null) {
+            titulo.text = "Resumen del día"
+            sub.text = ""
+            subtitulo.text = "Todavía no hay resúmenes. El copiloto del PC los prepara cuando el Moto está en la casa con la depuración inalámbrica activada."
+            dibujo.guion = null
+            return
+        }
+        titulo.text = g.optString("titulo")
+        sub.text = g.optString("resumen")
+        dibujo.guion = g
+        mostrar(0)
+    }
+
+    private fun cambiarDia(delta: Int) {
+        val n = idx + delta
+        if (n !in dias.indices) return
+        pausar(); idx = n; escena = 0; cargar()
+    }
+
+    private fun mostrar(i: Int) {
+        escena = i
+        val e = escenas().optJSONObject(i) ?: return
+        subtitulo.text = e.optString("texto")
+        dibujo.empezar(e.optString("visual"), e.optString("texto").length * 65L + 600L)
+    }
+
+    private fun reproducir(desde: Int) {
+        val t = tts ?: return
+        if (!ttsListo || guion == null) return
+        t.stop()
+        val es = escenas()
+        for (i in desde until es.length())
+            t.speak(es.getJSONObject(i).optString("texto"), if (i == desde) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "e$i")
+        reproduciendo = true; pausa.text = "⏸ Pausa"
+    }
+
+    private fun pausar() {
+        tts?.stop(); reproduciendo = false; personaje.hablando = false; pausa.text = "▶ Seguir"
+    }
+
+    override fun onPause() { super.onPause(); if (reproduciendo) pausar() }
+    override fun onDestroy() { tts?.shutdown(); super.onDestroy() }
+
+    // ------------------------------------------------------------ opciones (en esta pantalla, no en el menú)
+
+    private fun armarOpciones() {
+        opciones.removeAllViews()
+        val gris = Color.rgb(170, 178, 189)
+        fun fila(etq: String, vararg b: Pair<String, Boolean>, accion: (Int) -> Unit) {
+            opciones.addView(TextView(this).apply { text = etq; textSize = 14f; setTextColor(gris); setPadding(0, 12, 0, 0) })
+            val f = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            b.forEachIndexed { i, (t, sel) ->
+                f.addView(Button(this).apply {
+                    text = if (sel) "● $t" else t; textSize = 13f; isAllCaps = false
+                    setOnClickListener { accion(i) }
+                }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            }
+            opciones.addView(f)
+        }
+        val p = Resumen.prefs(this)
+        val tipo = Resumen.personaje(this)
+        fila("Personaje", "Gato" to (tipo == "gato"), "Luces" to (tipo == "luces"), "Gato con visor" to (tipo == "visor")) { i ->
+            val t = listOf("gato", "luces", "visor")[i]
+            p.edit().putString("personaje", t).apply(); personaje.tipo = t; armarOpciones()
+        }
+        val h = Resumen.hora(this)
+        val hhmm = "%02d:%02d".format(h / 60, h % 60)
+        fila("Aviso del resumen del día (si estás manejando, espera a que termines)",
+            "A las $hhmm" to Resumen.avisar(this), "Lo voy a buscar" to !Resumen.avisar(this)) { i ->
+            if (i == 0) TimePickerDialog(this, { _, hh, mm ->
+                p.edit().putBoolean("avisar", true).putInt("hora", hh * 60 + mm).apply()
+                Resumen.programar(this, null); armarOpciones()
+            }, h / 60, h % 60, true).show()
+            else { p.edit().putBoolean("avisar", false).apply(); Resumen.programar(this, null); armarOpciones() }
+        }
+    }
+}
+
+/** El que habla: el gato del ícono, la barra de luces o el gato con visor. */
+class PersonajeView(c: Context) : View(c) {
+    var tipo = "visor"
+        set(v) { field = v; invalidate() }
+    var hablando = false
+    private var nivel = 0f
+    private var objetivo = 0f
+    private var ultimaPalabra = 0L
+    private var parpadeo = 0L
+    private val pa = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val t0 = System.currentTimeMillis()
+
+    fun palabra() { objetivo = 1f; ultimaPalabra = System.currentTimeMillis() }
+
+    override fun onDraw(cv: Canvas) {
+        val ahora = System.currentTimeMillis()
+        val t = (ahora - t0) / 1000f
+        // Boca/brillo: salta con cada palabra; si la voz no informa palabras, oscila mientras habla
+        if (hablando && ahora - ultimaPalabra > 450) objetivo = max(objetivo, 0.35f + 0.35f * abs(sin(t * 11f)))
+        nivel += (objetivo - nivel) * 0.45f
+        objetivo *= 0.86f
+        if (!hablando) objetivo = 0f
+        if (parpadeo == 0L || ahora > parpadeo + 4200 + (t0 % 1700)) parpadeo = ahora
+        val ojos = ((ahora - parpadeo) / 90f).let { if (it < 1f) 1f - it else if (it < 2f) it - 1f else 1f }.coerceIn(0.08f, 1f)
+        when (tipo) {
+            "luces" -> luces(cv, t)
+            else -> gato(cv, t, ojos, tipo == "visor")
+        }
+        postInvalidateOnAnimation()
+    }
+
+    /** Barrido de luces rojas de lado a lado; más rápido y brillante al hablar. */
+    private fun barrido(cv: Canvas, r: RectF, n: Int, t: Float) {
+        pa.style = Paint.Style.FILL
+        pa.color = Color.rgb(12, 12, 14)
+        cv.drawRoundRect(r, r.height() / 3, r.height() / 3, pa)
+        val vel = if (hablando) 3.4f else 1.9f
+        val pos = (sin(t * vel) + 1f) / 2f * (n - 1)
+        val dir = cos(t * vel)                                 // hacia dónde va: la estela queda atrás
+        val gap = r.width() * 0.012f
+        val w = (r.width() - gap * (n + 1)) / n
+        val brillo = if (hablando) 0.55f + 0.45f * nivel else 0.45f
+        for (j in 0 until n) {
+            val dist = j - pos
+            val atras = if (dir > 0) -dist else dist
+            val k = when {
+                abs(dist) < 0.6f -> 1f
+                atras > 0 -> max(0f, 1f - atras / 3.2f) * 0.7f
+                else -> max(0f, 1f - abs(dist) / 0.9f) * 0.5f
+            } * brillo
+            val x = r.left + gap + j * (w + gap)
+            pa.color = Color.argb(255, (40 + 215 * k).toInt(), (8 + 30 * k * k).toInt(), (6 + 20 * k * k).toInt())
+            cv.drawRoundRect(x, r.top + r.height() * 0.22f, x + w, r.bottom - r.height() * 0.22f, w / 4, w / 4, pa)
+        }
+    }
+
+    private fun luces(cv: Canvas, t: Float) {
+        val w = width.toFloat(); val h = height.toFloat()
+        val bw = min(w * 0.9f, h * 3.4f); val bh = bw / 5.5f
+        barrido(cv, RectF((w - bw) / 2, (h - bh) / 2, (w + bw) / 2, (h + bh) / 2), 10, t)
+    }
+
+    /** El gato del ícono (mismas proporciones, viewport 24×24), con boca y parpadeo. */
+    private fun gato(cv: Canvas, t: Float, ojos: Float, visor: Boolean) {
+        val s = min(width.toFloat(), height.toFloat()) / 24f
+        cv.save()
+        cv.translate(width / 2f - 12 * s, height / 2f - 12 * s + sin(t * 2.2f) * 0.25f * s * (if (hablando) 1.6f else 1f))
+        cv.scale(s, s)
+        pa.style = Paint.Style.FILL
+        pa.color = Color.rgb(0xE8, 0x71, 0x0A); cv.drawCircle(12f, 12f, 10f, pa)
+        pa.color = Color.rgb(0x22, 0x22, 0x22)
+        cv.drawPath(Path().apply { moveTo(6.2f, 11.5f); lineTo(6.6f, 5.2f); lineTo(10.6f, 8.4f); close()
+            moveTo(17.8f, 11.5f); lineTo(17.4f, 5.2f); lineTo(13.4f, 8.4f); close() }, pa)
+        cv.drawOval(5.8f, 8f, 18.2f, 19.2f, pa)
+        pa.color = Color.rgb(0xF4, 0xA2, 0x59)
+        cv.drawPath(Path().apply { moveTo(7.3f, 9.6f); lineTo(7.5f, 6.8f); lineTo(9.3f, 8.3f); close()
+            moveTo(16.7f, 9.6f); lineTo(16.5f, 6.8f); lineTo(14.7f, 8.3f); close() }, pa)
+        if (visor) {
+            cv.restore()
+            // El visor se dibuja en píxeles (la barra necesita detalle)
+            val cx = width / 2f; val cy = height / 2f - 12 * s + 12.9f * s
+            barrido(cv, RectF(cx - 4.6f * s, cy - 1.25f * s, cx + 4.6f * s, cy + 1.25f * s), 8, t)
+            cv.save()
+            cv.translate(width / 2f - 12 * s, height / 2f - 12 * s + sin(t * 2.2f) * 0.25f * s * (if (hablando) 1.6f else 1f))
+            cv.scale(s, s)
+        } else {
+            val mira = sin(t * 0.7f) * 0.15f
+            for (x in floatArrayOf(9.6f, 14.4f)) {
+                pa.color = Color.rgb(0xFF, 0xD5, 0x4F)
+                cv.drawOval(x - 1f, 12.9f - 1.3f * ojos, x + 1f, 12.9f + 1.3f * ojos, pa)
+                pa.color = Color.rgb(0x22, 0x22, 0x22)
+                if (ojos > 0.3f) cv.drawOval(x + mira - 0.22f, 12.9f - 1f * ojos, x + mira + 0.22f, 12.9f + 1f * ojos, pa)
+            }
+        }
+        pa.color = Color.rgb(0xF4, 0x8F, 0xB1)
+        cv.drawPath(Path().apply { moveTo(11.3f, 15.2f); lineTo(12.7f, 15.2f); lineTo(12f, 16f); close() }, pa)
+        // Boca: abierta según el nivel de la voz
+        if (nivel > 0.06f) {
+            pa.color = Color.rgb(0x8E, 0x24, 0x2E)
+            cv.drawOval(12f - 0.55f - 0.3f * nivel, 16.25f, 12f + 0.55f + 0.3f * nivel, 16.45f + 1.25f * nivel, pa)
+        }
+        pa.style = Paint.Style.STROKE; pa.strokeCap = Paint.Cap.ROUND
+        pa.color = Color.WHITE; pa.strokeWidth = 0.3f
+        cv.drawLine(8.2f, 15.6f, 4.6f, 15f, pa); cv.drawLine(8.2f, 16.4f, 4.8f, 16.9f, pa)
+        cv.drawLine(15.8f, 15.6f, 19.4f, 15f, pa); cv.drawLine(15.8f, 16.4f, 19.2f, 16.9f, pa)
+        if (nivel <= 0.06f) {
+            pa.color = Color.rgb(0x99, 0x99, 0x99); pa.strokeWidth = 0.22f
+            cv.drawArc(11.2f, 15.6f, 12f, 16.6f, 20f, 140f, false, pa); cv.drawArc(12f, 15.6f, 12.8f, 16.6f, 20f, 140f, false, pa)
+        }
+        pa.style = Paint.Style.FILL
+        cv.restore()
+    }
+}
+
+/** Las ayudas visuales: título, mapa del día, batería y el momento a mejorar (mapa de cerca + curva de velocidad). */
+class EscenaView(c: Context) : View(c) {
+    var guion: JSONObject? = null
+        set(v) { field = v; fondos.clear(); visual = "titulo"; inicio = System.currentTimeMillis(); invalidate() }
+    private var visual = "titulo"
+    private var inicio = 0L
+    private var dur = 4000L
+    private val pa = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = c.resources.displayMetrics.density
+    private val naranjo = Color.rgb(0xE8, 0x71, 0x0A)
+    private val gris = Color.rgb(170, 178, 189)
+
+    fun empezar(v: String, duracion: Long) { visual = v; inicio = System.currentTimeMillis(); dur = duracion; invalidate() }
+
+    private fun ease(x: Float) = (1 - cos(PI * x.coerceIn(0f, 1f)).toFloat()) / 2
+
+    override fun onDraw(cv: Canvas) {
+        val g = guion ?: return
+        val p = ((System.currentTimeMillis() - inicio).toFloat() / dur).coerceIn(0f, 1f)
+        pa.color = Color.rgb(22, 27, 34); pa.style = Paint.Style.FILL
+        cv.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), 14 * d, 14 * d, pa)
+        when (visual) {
+            "mapa" -> mapa(cv, g, RectF(0f, 0f, width.toFloat(), height.toFloat()), p, "mapa")
+            "bateria" -> bateria(cv, g, p)
+            "foco" -> foco(cv, g, p)
+            else -> tituloEscena(cv, g, p)
+        }
+        if (p < 1f || visual == "foco" || visual == "mapa") postInvalidateOnAnimation()
+    }
+
+    private fun texto(cv: Canvas, s: String, x: Float, y: Float, sp: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
+        pa.style = Paint.Style.FILL; pa.color = color; pa.textSize = sp * d; pa.textAlign = align
+        pa.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        cv.drawText(s, x, y, pa)
+    }
+
+    private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {
+        val a = (ease(p * 3) * 255).toInt()
+        texto(cv, g.optString("titulo"), width / 2f, height * 0.42f, 26f, Color.argb(a, 255, 255, 255), true)
+        texto(cv, g.optString("resumen"), width / 2f, height * 0.58f, 16f, Color.argb(a, 170, 178, 189))
+    }
+
+    private val fondos = HashMap<String, android.graphics.Bitmap?>()
+    private fun fondo(g: JSONObject, cual: String): Pair<android.graphics.Bitmap, JSONArray>? {
+        val f = g.optJSONObject("fondos")?.optJSONObject(cual) ?: return null
+        val archivo = f.optString("archivo")
+        val bmp = fondos.getOrPut(archivo) {
+            runCatching { android.graphics.BitmapFactory.decodeFile(java.io.File(Resumen.carpeta(context), archivo).path) }.getOrNull()
+        } ?: return null
+        return bmp to (f.optJSONArray("caja") ?: return null)
+    }
+
+    private fun mercY(lat: Double) = Math.log(Math.tan(PI / 4 + Math.toRadians(lat) / 2))
+
+    /**
+     * Mapa (Mercator, igual que las calles de fondo que prepara el PC): [cual] = "mapa" (el día, la ruta dibujándose y
+     * los eventos apareciendo donde ocurrieron) o "foco" (de cerca el momento a mejorar). Devuelve la proyección usada.
+     */
+    private fun mapa(cv: Canvas, g: JSONObject, r: RectF, p: Float, cual: String): ((Double, Double) -> Pair<Float, Float>)? {
+        val rutas = g.optJSONArray("rutas") ?: return null
+        var la0 = 90.0; var la1 = -90.0; var lo0 = 180.0; var lo1 = -180.0; var total = 0
+        for (i in 0 until rutas.length()) { val ru = rutas.getJSONArray(i); total += ru.length()
+            for (j in 0 until ru.length()) { val q = ru.getJSONArray(j); la0 = min(la0, q.getDouble(0)); la1 = max(la1, q.getDouble(0)); lo0 = min(lo0, q.getDouble(1)); lo1 = max(lo1, q.getDouble(1)) } }
+        if (total < 2) return null
+        val fo = fondo(g, cual)
+        val foco = g.optJSONObject("foco")
+        if (fo != null) { la0 = fo.second.getDouble(0); lo0 = fo.second.getDouble(1); la1 = fo.second.getDouble(2); lo1 = fo.second.getDouble(3) }
+        else if (cual == "foco" && foco != null) { val c = 0.004; la0 = foco.optDouble("lat") - c; la1 = foco.optDouble("lat") + c; lo0 = foco.optDouble("lon") - c; lo1 = foco.optDouble("lon") + c }
+        // Caja de la imagen dentro de r (con calles: la imagen llena la vista; sin calles: con margen)
+        val m = if (fo != null) 0f else 18 * d
+        val wx = Math.toRadians(lo1 - lo0); val hy = mercY(la1) - mercY(la0)
+        val esc = min((r.width() - 2 * m) / wx.coerceAtLeast(1e-9), (r.height() - 2 * m) / hy.coerceAtLeast(1e-9))
+        val ox = r.centerX() - (wx * esc / 2).toFloat(); val oy = r.centerY() - (hy * esc / 2).toFloat()
+        val proy = { la: Double, lo: Double -> Pair((ox + Math.toRadians(lo - lo0) * esc).toFloat(), (oy + (mercY(la1) - mercY(la)) * esc).toFloat()) }
+        cv.save(); cv.clipRect(r)
+        if (fo != null) {
+            pa.alpha = (255 * ease(min(1f, p * 4 + if (cual == "foco") 1f else 0f))).toInt()
+            cv.drawBitmap(fo.first, null, RectF(ox, oy, ox + (wx * esc).toFloat(), oy + (hy * esc).toFloat()), pa)
+            pa.alpha = 255
+        }
+        pa.style = Paint.Style.STROKE; pa.strokeCap = Paint.Cap.ROUND; pa.strokeJoin = Paint.Join.ROUND
+        val dibujar = if (cual == "foco") total else (ease(min(1f, p * 1.4f)) * total).toInt()
+        var n = 0
+        var punta: Pair<Float, Float>? = null
+        for (i in 0 until rutas.length()) {
+            val ru = rutas.getJSONArray(i); val path = Path()
+            for (j in 0 until ru.length()) {
+                if (n++ > dibujar) break
+                val xy = proy(ru.getJSONArray(j).getDouble(0), ru.getJSONArray(j).getDouble(1))
+                if (j == 0) path.moveTo(xy.first, xy.second) else path.lineTo(xy.first, xy.second)
+                punta = xy
+            }
+            pa.color = Anillo.AZUL; pa.strokeWidth = (if (cual == "foco") 6 else 4) * d; pa.alpha = if (cual == "foco") 170 else 255
+            cv.drawPath(path, pa)
+        }
+        pa.alpha = 255; pa.style = Paint.Style.FILL
+        if (cual == "mapa") {
+            // El auto (punto naranjo) va dibujando el recorrido
+            if (dibujar < total) punta?.let { (x, y) -> pa.color = Color.WHITE; cv.drawCircle(x, y, 7 * d, pa); pa.color = naranjo; cv.drawCircle(x, y, 5 * d, pa) }
+            val r0 = rutas.getJSONArray(0).getJSONArray(0)
+            val (x0, y0) = proy(r0.getDouble(0), r0.getDouble(1))
+            pa.color = Anillo.VERDE; cv.drawCircle(x0, y0, 6 * d, pa)
+            val lug = g.optJSONArray("lugares")
+            lug?.optJSONArray(0)?.optString(0)?.let { texto(cv, it.substringBefore(","), x0, y0 - 10 * d, 12f, Color.WHITE, true) }
+            // Eventos: aparecen cuando el auto pasa por ahí (orden del recorrido ≈ orden de la hora)
+            val ev = g.optJSONArray("eventos")
+            if (ev != null) for (k in 0 until ev.length()) {
+                val e = ev.getJSONObject(k)
+                val aparece = (k + 1f) / (ev.length() + 1f)
+                val q = ((min(1f, p * 1.4f) - aparece) / 0.08f).coerceIn(0f, 1f)
+                if (q <= 0f) continue
+                val (x, y) = proy(e.optDouble("lat"), e.optDouble("lon"))
+                val col = if (e.optString("tipo") == "frenada") Color.rgb(230, 70, 60) else Color.rgb(250, 190, 50)
+                val rad = (4 + 5 * q + 3 * sin(q * PI.toFloat())) * d
+                pa.color = Color.WHITE; cv.drawCircle(x, y, rad + 2 * d, pa); pa.color = col; cv.drawCircle(x, y, rad, pa)
+                if (q >= 1f) texto(cv, e.optString("hora"), x + 10 * d, y + 4 * d, 11f, Color.WHITE, true, Paint.Align.LEFT)
+            }
+            if (dibujar >= total) {
+                val ul = rutas.getJSONArray(rutas.length() - 1); val q = ul.getJSONArray(ul.length() - 1)
+                val (x1, y1) = proy(q.getDouble(0), q.getDouble(1))
+                pa.color = naranjo; cv.drawCircle(x1, y1, 6 * d, pa)
+                val fin = lug?.optJSONArray(lug.length() - 1)?.optString(1)
+                if (fin != null && abs(x1 - x0) + abs(y1 - y0) > 40 * d) texto(cv, fin.substringBefore(","), x1, y1 + 20 * d, 12f, Color.WHITE, true)
+            }
+        }
+        cv.restore()
+        return proy
+    }
+
+    private fun bateria(cv: Canvas, g: JSONObject, p: Float) {
+        val b = g.optJSONObject("bateria") ?: return
+        val desde = if (b.isNull("desde")) null else b.optDouble("desde")
+        val hasta = if (b.isNull("hasta")) null else b.optDouble("hasta")
+        val w = width * 0.62f; val h = height * 0.26f; val x = (width - w) / 2; val y = height * 0.12f
+        pa.style = Paint.Style.STROKE; pa.strokeWidth = 3 * d; pa.color = Color.WHITE
+        cv.drawRoundRect(x, y, x + w, y + h, 8 * d, 8 * d, pa)
+        pa.style = Paint.Style.FILL; cv.drawRoundRect(x + w, y + h * 0.3f, x + w + 8 * d, y + h * 0.7f, 2 * d, 2 * d, pa)
+        val v = if (desde != null && hasta != null) desde + (hasta - desde) * ease(p) else 100 - b.optDouble("gasto", 0.0) * ease(p)
+        pa.color = when { v > 50 -> Anillo.VERDE; v > 20 -> Color.rgb(250, 200, 60); else -> Color.rgb(230, 70, 60) }
+        cv.drawRoundRect(x + 5 * d, y + 5 * d, x + 5 * d + (w - 10 * d) * (v / 100).toFloat(), y + h - 5 * d, 5 * d, 5 * d, pa)
+        texto(cv, "${v.toInt()} %", width / 2f, y + h / 2 + 9 * d, 26f, Color.WHITE, true)
+        val linea = if (desde != null && hasta != null) "${desde.toInt()} % → ${hasta.toInt()} %" else "Gastaste ${b.optInt("gasto")} %"
+        texto(cv, linea, width / 2f, y + h + 28 * d, 16f, gris)
+        if (!b.isNull("regen")) {
+            val rg = b.optInt("regen"); val yy = height * 0.72f
+            pa.color = Color.argb(50, 128, 128, 128); cv.drawRoundRect(x, yy, x + w, yy + 16 * d, 8 * d, 8 * d, pa)
+            pa.color = Anillo.VERDE; cv.drawRoundRect(x, yy, x + w * rg / 100f * ease(p), yy + 16 * d, 8 * d, 8 * d, pa)
+            texto(cv, "♻ Recuperando energía el ${(rg * ease(p)).toInt()} % del tiempo", width / 2f, yy + 40 * d, 14f, Color.WHITE)
+        }
+    }
+
+    /** El momento a mejorar: de cerca en el mapa (punto que late) y la curva de velocidad, con la versión suave. */
+    private fun foco(cv: Canvas, g: JSONObject, p: Float) {
+        val f = g.optJSONObject("foco") ?: return tituloEscena(cv, g, p)
+        val tipo = f.optString("tipo")
+        val arriba = RectF(0f, 0f, width.toFloat(), height * 0.42f)
+        if (f.has("lat") && !f.isNull("lat")) {
+            val proy = mapa(cv, g, arriba, 1f, "foco")
+            proy?.invoke(f.optDouble("lat"), f.optDouble("lon"))?.let { (x, y) ->
+                val lat = ((System.currentTimeMillis() % 1200) / 1200f)
+                pa.style = Paint.Style.STROKE; pa.strokeWidth = 3 * d; pa.color = Color.argb((255 * (1 - lat)).toInt(), 230, 70, 60)
+                cv.drawCircle(x, y, (8 + 22 * lat) * d, pa)
+                pa.style = Paint.Style.FILL; pa.color = Color.rgb(230, 70, 60); cv.drawCircle(x, y, 7 * d, pa)
+            }
+        }
+        texto(cv, "${f.optString("hora")} · ${f.optString("lugar").substringBefore(",")}", 12 * d, arriba.bottom - 8 * d, 13f, Color.WHITE, true, Paint.Align.LEFT)
+        val curva = f.optJSONArray("curva") ?: return
+        if (curva.length() < 3) return
+        val r = RectF(34 * d, height * 0.5f, width - 12 * d, height - 34 * d)
+        val s0 = curva.getJSONArray(0).getDouble(0); val s1 = curva.getJSONArray(curva.length() - 1).getDouble(0)
+        var vmax = 0.0
+        for (i in 0 until curva.length()) vmax = max(vmax, curva.getJSONArray(i).getDouble(1))
+        f.optJSONArray("limite")?.let { for (i in 0 until it.length()) vmax = max(vmax, it.getJSONArray(i).getDouble(1)) }
+        vmax = (vmax / 10 + 1).toInt() * 10.0
+        fun X(s: Double) = (r.left + (s - s0) / (s1 - s0).coerceAtLeast(1.0) * r.width()).toFloat()
+        fun Y(v: Double) = (r.bottom - v / vmax * r.height()).toFloat()
+        // Ejes
+        pa.style = Paint.Style.STROKE; pa.strokeWidth = 1 * d; pa.color = Color.argb(80, 170, 178, 189)
+        cv.drawLine(r.left, r.bottom, r.right, r.bottom, pa)
+        for (v in 0..vmax.toInt() step 20) { cv.drawLine(r.left, Y(v.toDouble()), r.right, Y(v.toDouble()), pa) }
+        for (v in 0..vmax.toInt() step 20) texto(cv, "$v", r.left - 6 * d, Y(v.toDouble()) + 4 * d, 10f, gris, align = Paint.Align.RIGHT)
+        texto(cv, "km/h", r.left, r.top - 6 * d, 10f, gris, align = Paint.Align.RIGHT)
+        // Límite (exceso)
+        f.optJSONArray("limite")?.let { li ->
+            if (li.length() > 1) {
+                val path = Path()
+                for (i in 0 until li.length()) { val q = li.getJSONArray(i); if (i == 0) path.moveTo(X(q.getDouble(0)), Y(q.getDouble(1))) else path.lineTo(X(q.getDouble(0)), Y(q.getDouble(1))) }
+                pa.color = Color.WHITE; pa.strokeWidth = 2 * d; pa.pathEffect = DashPathEffect(floatArrayOf(8 * d, 6 * d), 0f)
+                cv.drawPath(path, pa); pa.pathEffect = null
+            }
+        }
+        fun limEn(s: Double): Double? {
+            val li = f.optJSONArray("limite") ?: return null
+            var best: JSONArray? = null
+            for (i in 0 until li.length()) { val q = li.getJSONArray(i); if (best == null || abs(q.getDouble(0) - s) < abs(best.getDouble(0) - s)) best = q }
+            return best?.getDouble(1)
+        }
+        // La curva real, dibujándose; el tramo brusco (o sobre el límite) en rojo
+        val hasta = s0 + (s1 - s0) * ease(min(1f, p * 1.6f))
+        pa.strokeWidth = 4 * d; pa.strokeCap = Paint.Cap.ROUND
+        for (i in 1 until curva.length()) {
+            val a = curva.getJSONArray(i - 1); val b = curva.getJSONArray(i)
+            if (b.getDouble(0) > hasta) break
+            val brusco = (tipo == "frenada" || tipo == "aceleracion") && b.getDouble(0) in -2.0..0.0
+            val sobre = tipo == "exceso" && limEn(b.getDouble(0))?.let { b.getDouble(1) >= it + 10 } == true
+            pa.color = if (brusco || sobre) Color.rgb(230, 70, 60) else Anillo.AZUL
+            pa.strokeWidth = (if (brusco) 6 else 4) * d
+            cv.drawLine(X(a.getDouble(0)), Y(a.getDouble(1)), X(b.getDouble(0)), Y(b.getDouble(1)), pa)
+        }
+        // La versión suave (después de mostrar la real)
+        if (p > 0.6f && (tipo == "frenada" || tipo == "aceleracion")) {
+            fun vEn(s: Double): Double { var best = curva.getJSONArray(0); for (i in 0 until curva.length()) if (abs(curva.getJSONArray(i).getDouble(0) - s) < abs(best.getDouble(0) - s)) best = curva.getJSONArray(i); return best.getDouble(1) }
+            val ini = if (tipo == "frenada") -10.0 else -2.0
+            val fin = if (tipo == "frenada") 0.0 else min(s1, 8.0)
+            val va = vEn(ini); val vb = if (tipo == "frenada") f.optDouble("a") else vEn(fin)
+            val k = ease((p - 0.6f) / 0.3f)
+            pa.color = Anillo.VERDE; pa.strokeWidth = 3 * d; pa.pathEffect = DashPathEffect(floatArrayOf(7 * d, 5 * d), 0f)
+            val sFin = ini + (fin - ini) * k
+            cv.drawLine(X(ini), Y(va), X(sFin), Y(va + (vb - va) * (sFin - ini) / (fin - ini)), pa); pa.pathEffect = null
+            texto(cv, if (tipo == "frenada") "soltando antes: suave" else "acelerando parejo", X(ini), Y(va) - 10 * d, 12f, Anillo.VERDE, true, Paint.Align.LEFT)
+        }
+        val etiqueta = when (tipo) {
+            "frenada" -> "${f.optInt("de")} → ${f.optInt("a")} km/h en 2 s"
+            "aceleracion" -> "${f.optInt("de")} → ${f.optInt("a")} km/h en 2 s"
+            "exceso" -> "${f.optInt("de")} km/h sobre el límite"
+            else -> ""
+        }
+        texto(cv, etiqueta, r.right, r.top - 6 * d, 13f, Color.rgb(230, 70, 60), true, Paint.Align.RIGHT)
+    }
+}
