@@ -24,7 +24,7 @@ class TripSummaryActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad / 2) }
         box.addView(TextView(this).apply {
             textSize = 22f; setTypeface(typeface, Typeface.BOLD)
-            text = "🐱 Resumen del viaje"
+            text = "Detalle del viaje"
         })
         if (trip == null) {
             box.addView(TextView(this).apply { textSize = 16f; text = "No hay viajes guardados." })
@@ -39,6 +39,13 @@ class TripSummaryActivity : Activity() {
                 text = Store.longText(trip)
             })
         }
+        // El mapa del recorrido (8-dic: salió de la lista de viajes para despejarla)
+        if (trip != null && (TripRoute.file(this, trip.optLong("id")).exists() ||
+                (Places.latLon(trip, "ini_lat", "ini_lon") != null && Places.latLon(trip, "fin_lat", "fin_lon") != null)))
+            box.addView(Button(this).apply {
+                text = "🗺 Ver recorrido en Maps"; isAllCaps = false
+                setOnClickListener { TripRoute.mapsUrl(this@TripSummaryActivity, trip)?.let { u -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
+            })
         val buttons = LinearLayout(this).apply { setPadding(0, pad / 2, 0, 0) }
         buttons.addView(Button(this).apply {
             text = "Ver viajes"; isAllCaps = false

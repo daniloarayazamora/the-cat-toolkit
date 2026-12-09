@@ -3,35 +3,46 @@ package cl.faith.thecat.toolkit
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.util.TypedValue
-import android.widget.Button
+import android.view.Gravity
+import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** Viajes: un renglón por viaje (fecha, horas, duración, km, consumo en kWh y %); al tocarlo se abre el detalle. */
+/**
+ * Viajes (rediseño 8-dic): totales en tres cifras, viajes agrupados por día y una tarjeta limpia por viaje
+ * (horas, km, duración, energía y una barra). El resumen animado de cada viaje tiene un ícono de estado que
+ * muestra su ciclo: 🐱 Pedir → ⏳ Preparando → ▶ Nuevo → ▶ Visto. El detalle (y el mapa) se abre al tocar la tarjeta.
+ */
 class HistoryActivity : Activity() {
     private val es = Locale("es", "CL")
+    private val d by lazy { resources.displayMetrics.density }
+    private fun px(v: Int) = (v * d).toInt()
     private fun duration(min: Int) = if (min >= 60) "${min / 60} h ${min % 60} min" else "$min min"
-    private fun socRange(t: org.json.JSONObject): String {
-        val a = t.opt("soc_salida")?.takeIf { it != org.json.JSONObject.NULL }
-        val b = t.opt("soc_llegada")?.takeIf { it != org.json.JSONObject.NULL }
-        return if (a != null || b != null) " · ${a ?: "?"} % → ${b ?: "?"} %" else ""
-    }
     private lateinit var list: LinearLayout
-    /** Cuántos viajes se dibujan (8-dic: con la Cronología de Google son ~1.400). */
+    /** Cuántos viajes se dibujan (con la Cronología de Google son ~1.400). */
     private var shownCount = 60
+
+    private val NARANJO = Color.rgb(0xE8, 0x71, 0x0A)
+    private val AMBAR = Color.rgb(0xF2, 0xB1, 0x34)
+    private val GRIS = Color.rgb(0x8B, 0x94, 0x9E)
+    private val ROJO = Color.rgb(0xE5, 0x53, 0x4B)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val pad = (16 * resources.displayMetrics.density).toInt()
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(px(14), px(14), px(14), px(24)) }
         val scroll = ScrollView(this).apply { addView(list) }
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
@@ -45,170 +56,222 @@ class HistoryActivity : Activity() {
 
     override fun onResume() {
         super.onResume(); render()
+        Resumen.alLlegar = { render() }                    // llegó un resumen: el ícono cambia solo
         // Viajes de antes: ruta completa y anillo desde el registro por segundo del Moto (una vez por viaje)
         Thread { if (runCatching { TripRoute.completar(this, Store(this)) }.getOrDefault(0) > 0) runOnUiThread { render() } }.start()
     }
 
-    /** Barras como el anillo: azul lo gastado (diferencia de batería), verde lo regenerado (medido en el anillo). */
-    private class Barras(c: android.content.Context, val gasto: Double, val gen: Double, val max: Double) : android.view.View(c) {
+    override fun onPause() { super.onPause(); Resumen.alLlegar = null }
+
+    /** Dos barras finas como el anillo: azul lo gastado (batería), verde lo regenerado (anillo). */
+    private class Barras(c: android.content.Context, val gasto: Double, val gen: Double, val max: Double) : View(c) {
         private val pa = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
         private val d = c.resources.displayMetrics.density
         override fun onDraw(cv: android.graphics.Canvas) {
-            val h = (height - 3 * d) / 2; val r = h / 2
-            pa.color = android.graphics.Color.argb(40, 128, 128, 128)
-            cv.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, pa); cv.drawRoundRect(0f, h + 3 * d, width.toFloat(), 2 * h + 3 * d, r, r, pa)
+            val h = (height - 2 * d) / 2; val r = h / 2
+            pa.color = Color.argb(35, 128, 128, 128)
+            cv.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, pa); cv.drawRoundRect(0f, h + 2 * d, width.toFloat(), 2 * h + 2 * d, r, r, pa)
             pa.color = Anillo.AZUL
             if (gasto > 0) cv.drawRoundRect(0f, 0f, maxOf(h, (width * gasto / max).toFloat()), h, r, r, pa)
             pa.color = Anillo.VERDE
-            if (gen > 0) cv.drawRoundRect(0f, h + 3 * d, maxOf(h, (width * gen / max).toFloat()), 2 * h + 3 * d, r, r, pa)
+            if (gen > 0) cv.drawRoundRect(0f, h + 2 * d, maxOf(h, (width * gen / max).toFloat()), 2 * h + 2 * d, r, r, pa)
         }
     }
 
-    private fun render() {
-        list.removeAllViews()
-        list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Viajes" })
-        // Resumen del día animado (8-dic): lo prepara el copiloto del PC; aquí se ve cuando quieras ("lo voy a buscar")
-        if (!Edition.amigos) list.addView(Button(this).apply {
-            text = "🐱 Resúmenes: viaje · día · semana · mes · año"
-            isAllCaps = false
-            setOnClickListener { startActivity(Intent(this@HistoryActivity, ResumenActivity::class.java)) }
+    private fun fondo(color: Int, radio: Float = 14f, borde: Int? = null) = GradientDrawable().apply {
+        setColor(color); cornerRadius = radio * d
+        borde?.let { setStroke(px(1), it) }
+    }
+
+    private fun texto(t: CharSequence, sp: Float, color: Int? = null, bold: Boolean = false) = TextView(this).apply {
+        text = t; textSize = sp; color?.let { setTextColor(it) }; if (bold) setTypeface(typeface, Typeface.BOLD)
+    }
+
+    // ------------------------------------------------------------ cabecera
+
+    private fun cabecera(trips: List<JSONObject>, uses: List<TripUse?>) {
+        val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fila.addView(texto("Viajes", 24f, bold = true), LinearLayout.LayoutParams(0, -2, 1f))
+        // Atajos compactos (antes eran dos botones anchos)
+        if (!Edition.amigos) fila.addView(chip("🐱 Resúmenes", NARANJO, relleno = false) {
+            startActivity(Intent(this, ResumenActivity::class.java))
         })
-        // ¿Dónde dejé el auto? (8-dic): donde terminó el último viaje, en Maps
         Store(this).all().firstOrNull { Places.latLon(it, "fin_lat", "fin_lon") != null }?.let { t ->
             val (la, lo) = Places.latLon(t, "fin_lat", "fin_lon")!!
-            list.addView(Button(this).apply {
-                text = "📍 ¿Dónde dejé el auto? (" + SimpleDateFormat("EEE d HH:mm", es).format(Date(t.optLong("fin"))) + ")"
-                isAllCaps = false
-                setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$la,$lo?q=$la,$lo(Aquí quedó el auto)"))) }
-            })
+            fila.addView(chip("📍 El auto", GRIS, relleno = false) {
+                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$la,$lo?q=$la,$lo(Aquí quedó el auto)")))
+            }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
         }
-        Resumen.indiceViajes = null
-        val trips = Store(this).all()
-        if (trips.isEmpty()) {
-            list.addView(TextView(this).apply {
-                textSize = 15f; setPadding(0, 24, 0, 0)
-                text = "Todavía no hay viajes.\n\nCon el modo manejo activo, aquí aparece cada viaje."
-            })
-            return
-        }
-        val uses = trips.map { TripUseCalc.of(it) }
-        // Los de la Cronología de Google se listan pero no suman (8-dic, pedido del usuario)
+        list.addView(fila)
+
         val own = trips.indices.filter { !Store.imported(trips[it]) }
         val km = own.sumOf { trips[it].optDouble("km", 0.0) }
-        val min = own.sumOf { trips[it].optInt("minutos") }
         val kwh = own.sumOf { uses[it]?.kwh ?: 0.0 }
-        val gens = trips.map { Anillo.generado(it) }
+        val min = own.sumOf { trips[it].optInt("minutos") }
+        val cifras = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, px(12), 0, px(4)) }
+        fun cifra(v: String, et: String) = cifras.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = fondo(Color.argb(28, 128, 128, 128))
+            setPadding(px(6), px(10), px(6), px(10))
+            addView(texto(v, 19f, bold = true).apply { gravity = Gravity.CENTER })
+            addView(texto(et, 12f, GRIS).apply { gravity = Gravity.CENTER })
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(px(3), 0, px(3), 0) })
+        cifra("${own.size}", "viajes")
+        cifra(String.format(es, "%.0f km", km), duration(min))
+        cifra(String.format(es, "%.0f kWh", kwh), if (km > 0) String.format(es, "%.0f Wh/km", kwh * 1000 / km) else "consumo")
+        list.addView(cifras)
         val nImp = trips.size - own.size
-        if (nImp > 0) list.addView(TextView(this).apply {
-            textSize = 13f; alpha = 0.7f; setPadding(0, 0, 0, 8)
-            text = String.format(es, "Además %d viajes de la Cronología de Google (%.0f km): solo como registro, no suman en totales ni gastos.",
-                nImp, trips.filter { Store.imported(it) }.sumOf { it.optDouble("km", 0.0) })
-        })
+        if (nImp > 0) list.addView(texto("+ $nImp viajes de la Cronología de Google (solo registro, no suman)", 12f, GRIS).apply { setPadding(px(4), px(4), 0, 0) })
+    }
+
+    /** Pastilla tocable (atajos y estado del resumen). */
+    private fun chip(t: String, color: Int, relleno: Boolean, accion: () -> Unit) = TextView(this).apply {
+        text = t; textSize = 13f; setTypeface(typeface, Typeface.BOLD)
+        setTextColor(if (relleno) Color.WHITE else color)
+        background = if (relleno) fondo(color, 16f) else fondo(Color.TRANSPARENT, 16f, color)
+        setPadding(px(11), px(6), px(11), px(6))
+        setOnClickListener { accion() }
+    }
+
+    // ------------------------------------------------------------ estado del resumen de un viaje
+
+    private fun estadoResumen(t: JSONObject): View? {
+        if (Edition.amigos || !TripRoute.ended(t) || Store.imported(t) || t.optString("origen") == "minicat") return null
+        val ini = t.optLong("inicio")
+        val k = Resumen.claveViaje(this, ini)
+        val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        fun pedir(tele: Boolean) {
+            Resumen.marcarPedido(this, ini); render()
+            Pc.generar(this, ini, tele) { r ->
+                // Si el PC no contesta, el pedido no quedó: se vuelve a "Pedir"
+                if (r.startsWith("El PC no responde") || r.startsWith("El PC todavía") || r.startsWith("Ese viaje"))
+                    Resumen.prefs(this).edit().remove("pedido_$ini").apply()
+                Toast.makeText(this, r, Toast.LENGTH_LONG).show(); render()
+            }
+        }
+        when (Resumen.estado(this, ini, k)) {
+            Resumen.Estado.NO_APLICA -> return null
+            Resumen.Estado.SIN_PEDIR -> fila.addView(chip("🐱 Pedir resumen", GRIS, relleno = false) {
+                AlertDialog.Builder(this).setTitle("Resumen de este viaje")
+                    .setMessage("El PC lo prepara en unos minutos (en el Wi-Fi de la casa). Te llega un aviso cuando esté listo.")
+                    .setPositiveButton("📱 Para el teléfono") { _, _ -> pedir(false) }
+                    .setNeutralButton("📺 Y abrirlo en la tele") { _, _ -> pedir(true) }
+                    .setNegativeButton("Cancelar", null).show()
+            })
+            Resumen.Estado.PREPARANDO -> {
+                val desde = SimpleDateFormat("HH:mm", es).format(Date(Resumen.pedidoMs(this, ini)))
+                fila.addView(chip("⏳ Preparando…", AMBAR, relleno = false) {
+                    Toast.makeText(this, "Pedido a las $desde. El PC lo está preparando; te avisa cuando esté.", Toast.LENGTH_LONG).show()
+                })
+                fila.addView(texto("  pedido $desde", 12f, GRIS))
+            }
+            Resumen.Estado.NO_LLEGO -> fila.addView(chip("⚠ No llegó · pedir de nuevo", ROJO, relleno = false) { pedir(false) })
+            Resumen.Estado.NUEVO, Resumen.Estado.VISTO -> {
+                val nuevo = Resumen.estado(this, ini, k) == Resumen.Estado.NUEVO
+                fila.addView(chip(if (nuevo) "▶ Resumen nuevo" else "▶ Ver resumen", NARANJO, relleno = nuevo) {
+                    startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k))
+                })
+                fila.addView(chip("📺", NARANJO, relleno = false) {
+                    Toast.makeText(this, "Pidiéndole al PC…", Toast.LENGTH_SHORT).show()
+                    Pc.aLaTele(this, k!!) { r -> Toast.makeText(this, r, Toast.LENGTH_LONG).show() }
+                }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+            }
+        }
+        return fila
+    }
+
+    // ------------------------------------------------------------ lista
+
+    private fun render() {
+        list.removeAllViews()
+        Resumen.indiceViajes = null
+        val trips = Store(this).all()
+        val uses = trips.map { TripUseCalc.of(it) }
+        cabecera(trips, uses)
+        if (trips.isEmpty()) {
+            list.addView(texto("\nTodavía no hay viajes.\n\nCon el modo manejo activo, aquí aparece cada viaje.", 15f))
+            return
+        }
+        val gens = trips.map { Anillo.generado(it) }
         val maxBar = maxOf(0.1, uses.maxOfOrNull { it?.kwh ?: 0.0 } ?: 0.0, gens.maxOfOrNull { it ?: 0.0 } ?: 0.0)
-        if (gens.any { it != null }) list.addView(TextView(this).apply {
-            textSize = 14f; alpha = 0.8f; setPadding(0, 0, 0, 8)
-            text = String.format(es, "Regenerado en los viajes con anillo: %.1f kWh", gens.sumOf { it ?: 0.0 })
-        })
-        list.addView(TextView(this).apply {
-            textSize = 14f; alpha = 0.8f; setPadding(0, 8, 0, 16)
-            text = String.format(es, "%d viajes · %.0f km · %s · %.1f kWh (%.0f %% de batería)%s",
-                own.size, km, duration(min), kwh, kwh / Charger.BATTERY_KWH * 100,
-                if (km > 0) String.format(es, " · %.0f Wh/km", kwh * 1000 / km) else "")
-        })
-        val day = SimpleDateFormat("EEE d MMM", es)
+        val diaFmt = SimpleDateFormat("EEEE d 'de' MMMM", es)
         val hour = SimpleDateFormat("HH:mm", Locale.US)
+        val diaClave = SimpleDateFormat("yyyyMMdd", Locale.US)
         val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
+        val diasConResumen = Resumen.guiones(this, "dia").map { it.nameWithoutExtension.removePrefix("dia_") }.toSet()
+        var diaActual = ""
         for ((i, tu) in trips.zip(uses).withIndex()) {
             if (i >= shownCount) {
-                list.addView(Button(this).apply {
-                    text = "Mostrar 100 viajes más (quedan ${trips.size - shownCount})"; isAllCaps = false
-                    setOnClickListener { shownCount += 100; render() }
-                })
+                list.addView(chip("Mostrar 100 viajes más (quedan ${trips.size - shownCount})", GRIS, relleno = false) { shownCount += 100; render() },
+                    LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(14); gravity = Gravity.CENTER_HORIZONTAL })
                 break
             }
             val (t, use) = tu; val gen = gens[i]
-            val ended = TripRoute.ended(t)
-            list.addView(LinearLayout(this).apply {
+            val ini = t.optLong("inicio"); val ended = TripRoute.ended(t)
+
+            // Encabezado del día (con su resumen del día, si existe)
+            val dk = diaClave.format(Date(ini))
+            if (dk != diaActual) {
+                diaActual = dk
+                val delDia = trips.filter { diaClave.format(Date(it.optLong("inicio"))) == dk && !Store.imported(it) }
+                val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(px(4), px(20), 0, px(6)) }
+                val hoy = diaClave.format(Date()); val ayer = diaClave.format(Calendar.getInstance().apply { add(Calendar.DATE, -1) }.time)
+                val nombre = when (dk) { hoy -> "Hoy"; ayer -> "Ayer"; else -> diaFmt.format(Date(ini)).replaceFirstChar { it.uppercase() } }
+                fila.addView(LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    addView(texto(nombre, 15f, bold = true))
+                    if (delDia.size > 1) addView(texto(String.format(es, "%d viajes · %.0f km", delDia.size, delDia.sumOf { it.optDouble("km", 0.0) }), 12f, GRIS))
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+                if (!Edition.amigos && dk in diasConResumen) fila.addView(chip("▶ Día", NARANJO, relleno = false) {
+                    startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, "dia_$dk"))
+                })
+                list.addView(fila)
+            }
+
+            // Tarjeta del viaje
+            val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(8, 20, 8, 20)
-                setBackgroundResource(ripple)
+                background = fondo(Color.argb(24, 128, 128, 128))
+                foreground = getDrawable(ripple)
+                setPadding(px(14), px(12), px(14), px(12))
                 isClickable = true
-                addView(TextView(context).apply {
-                    textSize = 17f; setTypeface(typeface, Typeface.BOLD)
-                    text = day.format(Date(t.optLong("inicio"))).replaceFirstChar { it.uppercase() } + "  " +
-                        hour.format(Date(t.optLong("inicio"))) + " – " + (if (ended) hour.format(Date(t.optLong("fin"))) else "en curso")
-                })
-                addView(TextView(context).apply {
-                    textSize = 14f; alpha = 0.8f
-                    text = String.format(es, "%s · %.1f km", duration(t.optInt("minutos")), t.optDouble("km")) +
-                        (use?.let { u -> String.format(es, " · %s%.1f kWh · %s%.0f %%", if (u.measured) "" else "≈", u.kwh, if (u.measured) "−" else "≈ −", u.pct) } ?: "") +
-                        socRange(t) +
-                        // Viaje que mandó Mini Cat desde el teléfono de otra persona
-                        (if (t.optString("origen") == "google") " · 📍 Cronología de Google" else "") +
-                        (if (t.optString("origen") == "minicat") " · 🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat") else "")
-                })
-                // 8-dic: kWh gastados (batería) y regenerados (anillo, se recalcula si cambia su escala)
-                if (use != null || gen != null) {
-                    val sb = android.text.SpannableStringBuilder()
-                    fun dot(col: Int) { val a = sb.length; sb.append("● "); sb.setSpan(android.text.style.ForegroundColorSpan(col), a, a + 1, 0) }
-                    dot(Anillo.AZUL); sb.append(use?.let { String.format(es, "gastado %s%.1f kWh", if (it.measured) "" else "≈", it.kwh) } ?: "gastado ?")
-                    sb.append("   "); dot(Anillo.VERDE)
-                    // 8-dic (pedido del usuario): cuenta lo que se vio del anillo, sin advertir cuánto faltó
-                    sb.append(gen?.let { g -> String.format(es, "generado %.1f kWh", g) } ?: "generado: sin anillo")
-                    addView(TextView(context).apply { textSize = 14f; setPadding(0, 6, 0, 4); text = sb })
-                    addView(Barras(context, use?.kwh ?: 0.0, gen ?: 0.0, maxBar), LinearLayout.LayoutParams(-1, (19 * resources.displayMetrics.density).toInt()))
-                }
-                if (t.has("temp_c")) addView(TextView(context).apply {
-                    textSize = 14f; alpha = 0.8f
-                    text = Weather.short(t.getDouble("temp_c"), t.optDouble("viento_frente_kmh").takeIf { !it.isNaN() }) +
-                        (if (t.has("viento_frente_kmh")) " (promedio)" else "")
-                })
-                val hasRoute = TripRoute.file(context, t.optLong("id")).exists()
-                if (hasRoute || (Places.latLon(t, "ini_lat", "ini_lon") != null && Places.latLon(t, "fin_lat", "fin_lon") != null)) addView(TextView(context).apply {
-                    textSize = 15f; setTextColor(android.graphics.Color.rgb(90, 160, 255)); setPadding(0, 6, 0, 0)
-                    text = "🗺 Ver recorrido en Maps"
-                    // Con la ruta guardada, el link pasa por 8 puntos del camino real (sirve también en las vueltas)
-                    setOnClickListener { TripRoute.mapsUrl(context, t)?.let { u -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
-                })
-                // 8-dic: el resumen animado de este viaje (lo prepara el copiloto del PC)
-                // Los links van en todos los viajes: si el resumen aún no existe, se le pide al PC que lo prepare ahora
-                if (!Edition.amigos) Resumen.claveViaje(context, t.optLong("inicio")).let { k ->
-                    addView(LinearLayout(context).apply {
-                        orientation = LinearLayout.HORIZONTAL; setPadding(0, 8, 0, 0)
-                        fun link(t: String, accion: () -> Unit) = addView(TextView(context).apply {
-                            textSize = 15f; setTextColor(android.graphics.Color.rgb(0xE8, 0x71, 0x0A)); setPadding(0, 0, 48, 0)
-                            text = t; setOnClickListener { accion() }
-                        })
-                        fun avisar(r: String) = android.widget.Toast.makeText(context, r, android.widget.Toast.LENGTH_LONG).show()
-                        link("📱 Ver resumen") {
-                            val k = k ?: Resumen.claveViaje(context, t.optLong("inicio"))      // pudo llegar recién
-                            if (k != null) startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k))
-                            else Pc.generar(context, t.optLong("inicio"), tele = false) { avisar(it) }
-                        }
-                        link("📺 En la tele") {
-                            android.widget.Toast.makeText(context, "Pidiéndole al PC…", android.widget.Toast.LENGTH_SHORT).show()
-                            val k = k ?: Resumen.claveViaje(context, t.optLong("inicio"))
-                            if (k != null) Pc.aLaTele(context, k) { avisar(it) } else Pc.generar(context, t.optLong("inicio"), tele = true) { avisar(it) }
-                        }
-                    })
-                }
                 setOnClickListener {
-                    startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java)
-                        .putExtra(TripSummaryActivity.EXTRA_ID, t.optLong("id")))
+                    startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java).putExtra(TripSummaryActivity.EXTRA_ID, t.optLong("id")))
                 }
+            }
+            // Fila 1: horas a la izquierda, km a la derecha
+            card.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+                addView(texto(hour.format(Date(ini)) + " → " + (if (ended) hour.format(Date(t.optLong("fin"))) else "en curso"), 17f, bold = true),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(texto(String.format(es, "%.1f km", t.optDouble("km")), 17f, bold = true))
             })
+            // Fila 2: duración, energía y batería en una sola línea gris
+            val partes = mutableListOf(duration(t.optInt("minutos")))
+            use?.let { u -> partes += String.format(es, "%s%.1f kWh", if (u.measured) "" else "≈", u.kwh) }
+            gen?.let { g -> partes += String.format(es, "♻ %.1f kWh", g) }
+            val a = t.opt("soc_salida")?.takeIf { it != JSONObject.NULL }; val b = t.opt("soc_llegada")?.takeIf { it != JSONObject.NULL }
+            if (a != null || b != null) partes += "${a ?: "?"} → ${b ?: "?"} %"
+            if (t.has("temp_c")) partes += String.format(es, "%.0f °C", t.getDouble("temp_c"))
+            when (t.optString("origen")) {
+                "google" -> partes += "📍 Cronología"
+                "minicat" -> partes += "🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat")
+            }
+            card.addView(texto(partes.joinToString(" · "), 13f, GRIS).apply { setPadding(0, px(3), 0, 0) })
+            if (use != null || gen != null)
+                card.addView(Barras(this, use?.kwh ?: 0.0, gen ?: 0.0, maxBar), LinearLayout.LayoutParams(-1, px(9)).apply { topMargin = px(8) })
+            estadoResumen(t)?.let { card.addView(it, LinearLayout.LayoutParams(-2, -2).apply { topMargin = px(10) }) }
+            list.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = px(8) })
         }
-        list.addView(Button(this).apply {
-            text = "Borrar historial"; isAllCaps = false
+
+        // Pie: leyenda y borrar (discreto, al final)
+        list.addView(texto("● azul gastado · ● verde regenerado (anillo) · ≈ estimado con los km", 12f, GRIS).apply { setPadding(px(4), px(16), 0, px(8)) })
+        list.addView(texto("Borrar historial", 13f, ROJO).apply {
+            setPadding(px(4), px(8), px(4), px(8))
             setOnClickListener {
                 AlertDialog.Builder(this@HistoryActivity).setMessage("¿Borrar todos los viajes guardados?")
                     .setPositiveButton("Borrar") { _, _ -> Store(this@HistoryActivity).clear(); render() }
                     .setNegativeButton("Cancelar", null).show()
             }
-        })
-        list.addView(TextView(this).apply {
-            textSize = 12f; alpha = 0.7f
-            text = "\n≈ = estimado con los km y el consumo aprendido. Sin ≈ = medido con el % de salida y de llegada."
         })
     }
 }

@@ -189,6 +189,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
 
     private fun mostrar(i: Int) {
         escena = i
+        dias.getOrNull(idx)?.let { Resumen.marcarVisto(this, it.nameWithoutExtension) }
         val e = escenas().optJSONObject(i) ?: return
         subtitulo.text = e.optString("texto")
         dibujo.empezar(e.optString("visual"), e.optString("texto").length * 65L + 600L)

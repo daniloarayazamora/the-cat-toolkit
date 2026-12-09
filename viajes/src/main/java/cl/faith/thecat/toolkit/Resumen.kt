@@ -28,6 +28,30 @@ object Resumen {
     /** Minutos desde medianoche (por omisión 21:00). */
     fun hora(c: Context) = prefs(c).getInt("hora", 21 * 60)
     /** gato · luces · visor */
+    // ------------------------------------------------------------ estado del resumen de cada viaje (pantalla de viajes)
+    enum class Estado { NO_APLICA, SIN_PEDIR, PREPARANDO, NO_LLEGO, NUEVO, VISTO }
+
+    /** Antes del 24-nov-2026 el Moto no grababa el registro por segundo: esos viajes no pueden tener resumen. */
+    const val DESDE_MS = 1795489200000L
+
+    fun marcarVisto(c: Context, clave: String) = prefs(c).edit().putBoolean("visto_$clave", true).apply()
+    fun marcarPedido(c: Context, inicioMs: Long) = prefs(c).edit().putLong("pedido_$inicioMs", System.currentTimeMillis()).apply()
+    fun pedidoMs(c: Context, inicioMs: Long) = prefs(c).getLong("pedido_$inicioMs", 0L)
+
+    fun estado(c: Context, inicioMs: Long, clave: String?): Estado {
+        if (clave != null) return if (prefs(c).getBoolean("visto_$clave", false)) Estado.VISTO else Estado.NUEVO
+        if (inicioMs < DESDE_MS) return Estado.NO_APLICA
+        val p = pedidoMs(c, inicioMs)
+        return when {
+            p == 0L -> Estado.SIN_PEDIR
+            System.currentTimeMillis() - p < 40 * 60_000L -> Estado.PREPARANDO
+            else -> Estado.NO_LLEGO
+        }
+    }
+
+    /** La pantalla de viajes se redibuja cuando llega un guion (lo llama [ResumenAviso]). */
+    @Volatile var alLlegar: (() -> Unit)? = null
+
     fun personaje(c: Context) = prefs(c).getString("personaje", "visor")!!
 
     /** La crea la app (si la crea adb queda de "shell" y la app no puede leerla). */
@@ -127,6 +151,7 @@ class ResumenAviso : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (Edition.amigos) return
         Resumen.indiceViajes = null                       // pudo llegar un guion nuevo
+        Resumen.alLlegar?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f() } }
         val clave = i.getStringExtra("clave") ?: i.getStringExtra("dia")
         runCatching { if (clave != null) Resumen.avisarYa(c, clave) else Resumen.revisar(c) }
     }
