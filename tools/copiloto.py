@@ -993,6 +993,11 @@ def resumen_breve(clave, b):
     entrada = random.choice([f"Un viaje cortito: {km_t} kilómetros en {mins} minutos.", f"Resumen breve de este viaje, de {d0} a {d1}.",
                              f"Viaje corto, pero viaje al fin: {km_t} kilómetros."]) if d0 != d1 else \
               random.choice([f"Una vuelta por {d0}: {km_t} kilómetros en {mins} minutos.", f"Resumen breve: una vuelta corta por {d0}."])
+    largo = km >= 40                                   # 9-dic: el breve también sale para viajes largos sin registro (Cronología)
+    if largo:
+        dur = f"{mins // 60} hora{'s' if mins >= 120 else ''} y {mins % 60} minutos" if mins >= 60 else f"{mins} minutos"
+        entrada = random.choice([f"Viaje largo: {km_t} kilómetros, de {d0} a {d1}.", f"De {d0} a {d1}: {km_t} kilómetros en {dur}.",
+                                 f"{km_t} kilómetros en eléctrico, de {d0} a {d1}."])
     escenas = [dict(texto=entrada, visual="intro")]
     f = f"Saliste de {d0} a las {t0:%H:%M} y llegaste a {d1} a las {t1:%H:%M}." if d0 != d1 else f"Fueron {mins} minutos dando vueltas por {d0}, entre las {t0:%H:%M} y las {t1:%H:%M}."
     m = re.search(r"Clima: (-?\d+) °C, ([^.,]+)", ex)
@@ -1006,7 +1011,8 @@ def resumen_breve(clave, b):
         escenas.append(dict(texto=f"La batería pasó de {bat[0]:.0f} a {bat[1]:.0f} por ciento.", visual="bateria"))
     m = re.search(r"vez número (\d+) entre .*? (\d+) min(, y esta vez fue la más (rápida|lenta))?", ex)
     if m: escenas.append(dict(texto=f"Ruta conocida: es la vez número {m[1]}. De costumbre tardas {m[2]} minutos" + (f", y esta fue la más {m[4]}." if m[3] else f"; esta vez fueron {mins}."), visual="mapa"))
-    escenas.append(dict(texto=random.choice(["Eso es todo: un viaje corto no da para más. Hasta la próxima.", "Resumen breve terminado. Nos vemos en el próximo viaje.",
+    if largo: escenas.append(dict(texto=random.choice(["Viaje largo y sin drama. Hasta la próxima.", "Eso fue todo el camino. Nos vemos en el próximo viaje."]), visual="cierre"))
+    else: escenas.append(dict(texto=random.choice(["Eso es todo: un viaje corto no da para más. Hasta la próxima.", "Resumen breve terminado. Nos vemos en el próximo viaje.",
                                              "Corto y preciso. Hasta la próxima."]), visual="cierre"))
     guion = dict(tipo="viaje", breve=True, clave=clave, inicio_ms=int(b["t0"] * 1000), fecha=f"{t0:%Y-%m-%d}",
                  titulo=f"Viaje del {DIAS[t0.weekday()]} {t0.day} de {MESES[t0.month - 1]}, {t0:%H:%M}", version=int(time.time()),
@@ -1040,7 +1046,7 @@ def unidos(moto):
                 for d in (os.path.join(A, "moto", fn),):
                     if os.path.exists(d): os.remove(d)
                 estado["bajados"].pop(f"{MOTO_DIR}/{fn}", None)
-            for f in (os.path.join(NOTAS, k + ".txt"), os.path.join(ANALISIS, k + ".json")): 
+            for f in (os.path.join(NOTAS, k + ".txt"), os.path.join(ANALISIS, k + ".json")):
                 if os.path.exists(f): os.remove(f)
             for f in os.listdir(RESUMENES):
                 if f.startswith(k) and (f[len(k):len(k) + 1] in (".", "_")):

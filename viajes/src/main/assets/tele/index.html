@@ -264,7 +264,7 @@ function cierre(x, W, H, p) {
   fichas.push([mins >= 60 ? Math.floor(mins / 60) + " h " + (mins % 60) + " min" : mins + " min", "al volante"]);
   if (G.regen != null) fichas.push(["♻ " + G.regen + " %", "recuperando energía"]);
   else if (b.gasto != null) fichas.push([b.gasto + " %", "de batería"]);
-  fichas.push([(G.eventos_n || 0) === 0 ? "0" : "" + G.eventos_n, (G.eventos_n || 0) === 1 ? "evento brusco" : "eventos bruscos"]);
+  if (!G.breve) fichas.push([(G.eventos_n || 0) === 0 ? "0" : "" + G.eventos_n, (G.eventos_n || 0) === 1 ? "evento brusco" : "eventos bruscos"]);
   var n = fichas.length, fw = W * 0.4, fh = H * 0.17, gx = W * 0.06, x0 = (W - 2 * fw - gx) / 2, y0 = H * 0.12;
   var apaga = 1;                                      // la despedida queda en pantalla (8-dic)
   x.globalAlpha = apaga;

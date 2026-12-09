@@ -540,7 +540,7 @@ class EscenaView(c: Context) : View(c) {
             (if (mins >= 60) "${mins / 60} h ${mins % 60} min" else "$mins min") to "al volante")
         if (!g.isNull("regen") && g.has("regen")) fichas.add("♻ ${g.optInt("regen")} %" to "recuperando energía")
         else g.optJSONObject("bateria")?.let { fichas.add("${it.optInt("gasto")} %" to "de batería") }
-        val ev = g.optInt("eventos_n"); fichas.add("$ev" to if (ev == 1) "evento brusco" else "eventos bruscos")
+        val ev = g.optInt("eventos_n"); if (!g.optBoolean("breve")) fichas.add("$ev" to if (ev == 1) "evento brusco" else "eventos bruscos")
         val w = width.toFloat(); val h = height.toFloat()
         val fw = w * 0.42f; val fh = h * 0.2f; val gx = w * 0.05f; val x0 = (w - 2 * fw - gx) / 2; val y0 = h * 0.08f
         val apaga = 1f                                   // la despedida queda en pantalla (8-dic)
