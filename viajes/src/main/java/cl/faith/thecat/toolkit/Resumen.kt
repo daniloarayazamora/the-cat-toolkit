@@ -30,7 +30,8 @@ object Resumen {
     /** gato · luces · visor */
     fun personaje(c: Context) = prefs(c).getString("personaje", "visor")!!
 
-    fun carpeta(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "resumenes")
+    /** La crea la app (si la crea adb queda de "shell" y la app no puede leerla). */
+    fun carpeta(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "resumenes").also { it.mkdirs() }
     fun guiones(c: Context): List<File> = carpeta(c).listFiles { f -> f.name.endsWith(".json") }?.sortedByDescending { it.name } ?: emptyList()
     fun leer(f: File): JSONObject? = runCatching { JSONObject(f.readText()) }.getOrNull()
 

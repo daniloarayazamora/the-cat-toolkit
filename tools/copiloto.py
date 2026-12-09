@@ -445,7 +445,8 @@ def subir_resumenes(moto):
         if not f.endswith(".json"): continue
         g = json.load(open(os.path.join(RESUMENES, f)))
         if estado.setdefault("resumenes", {}).get(f) == g["version"]: continue
-        adb("shell", f"mkdir -p {RESUMEN_DIR}", s=moto)
+        # La carpeta la crea la app al recibir el aviso (si la crea adb, la app no puede leerla)
+        adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso", s=moto); time.sleep(3)
         for fo in g.get("fondos", {}).values():          # las imágenes primero: el guion llega cuando ya están
             subprocess.run([ADB, "-s", moto, "push", os.path.join(RESUMENES, fo["archivo"]), f"{RESUMEN_DIR}/{fo['archivo']}"], capture_output=True, timeout=120)
         r = subprocess.run([ADB, "-s", moto, "push", os.path.join(RESUMENES, f), f"{RESUMEN_DIR}/{f}"], capture_output=True, timeout=120)
