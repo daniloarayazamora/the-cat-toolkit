@@ -19,10 +19,23 @@ AQUI = os.path.dirname(os.path.abspath(__file__))
 PUERTO = 8342
 
 
+FEMENINOS = {"carga", "frenada", "vez", "hora", "noche", "subida", "bajada", "semana", "aceleración", "parada", "vuelta", "cuesta", "curva", "persona"}
+DECENAS = {2: "veinti", 3: "treinta y ", 4: "cuarenta y ", 5: "cincuenta y ", 6: "sesenta y ", 7: "setenta y ", 8: "ochenta y ", 9: "noventa y "}
+
+def _uno(m):
+    """1, 21, 31… delante de una palabra: "un viaje", "una hora", "veintiún kilómetros" (la voz decía "uno viaje")."""
+    n, w = int(m[1]), m[2]
+    if n % 10 != 1 or n == 11: return m[0]
+    fem = w in FEMENINOS or (w.endswith("s") and w[:-1] in FEMENINOS) or (w.endswith("es") and w[:-2] in FEMENINOS)
+    if n == 1: return ("una " if fem else "un ") + w
+    return DECENAS[n // 10] + ("una" if fem else ("ún" if n == 21 else "un")) + " " + w
+
+
 def para_voz(t):
     """Lo que la voz lee mejor escrito: unidades y horas."""
     t = re.sub(r"\$\s?(\d{1,3}(?:[.\s]\d{3})+|\d+)", lambda m: re.sub(r"[.\s]", "", m[1]) + " pesos", t)   # "$28.875" se leía en dólares
     t = re.sub(r"(\d{1,2}):(\d{2})", lambda m: f"{int(m[1])} {m[2]}" if m[2] != "00" else f"{int(m[1])} en punto", t)
+    t = re.sub(r"(?<![\d.,])(\d{1,2}) ([a-záéíóúñ]+)", _uno, t)          # 9-dic: "1 viaje" se leía "uno viaje"
     t = t.replace("km/h", "kilómetros por hora").replace(" km", " kilómetros").replace("%", " por ciento").replace("°", " grados")
     return t
 

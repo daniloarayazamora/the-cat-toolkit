@@ -831,7 +831,8 @@ def resumen_dia(dia, viaje=None, texto=None):
     clave = viaje or f"dia_{dia}"
     guion = dict(tipo="viaje" if viaje else "dia", clave=clave, inicio_ms=int(hs[0]["_t0"] * 1000),
                  fecha=f"{dia[:4]}-{dia[4:6]}-{dia[6:]}", titulo=d["titulo"], version=int(time.time()),
-                 resumen=f"{n} viaje{'s' if n > 1 else ''} · {d['km']} km · {d['minutos']} min",
+                 resumen=(f"{d['km']} km · " + (f"{d['minutos'] // 60} h {d['minutos'] % 60} min" if d['minutos'] >= 60 else f"{d['minutos']} min")) if viaje
+                         else f"{'Un viaje' if n == 1 else f'{n} viajes'} · {d['km']} km · {d['minutos']} min",   # 9-dic: no "1 viaje" (se leía "uno viaje")
                  rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
                  bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
                               gasto=d["gasto_pct"], regen=reg),

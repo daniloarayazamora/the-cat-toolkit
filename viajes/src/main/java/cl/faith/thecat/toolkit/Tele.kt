@@ -215,9 +215,21 @@ object Tele {
     }
 
     /** Lo que la voz lee mejor escrito (lo mismo que hacía el PC para Piper). */
+    private val FEM = setOf("carga", "frenada", "vez", "hora", "noche", "subida", "bajada", "semana", "aceleración", "parada", "vuelta", "cuesta", "curva", "persona")
+
     private fun paraVoz(t: String): String {
         var s = Regex("""\$\s?(\d{1,3}(?:[.\s]\d{3})+|\d+)""").replace(t) { it.groupValues[1].replace(Regex("[.\\s]"), "") + " pesos" }
         s = Regex("""(\d{1,2}):(\d{2})""").replace(s) { m -> if (m.groupValues[2] == "00") "${m.groupValues[1].toInt()} en punto" else "${m.groupValues[1].toInt()} ${m.groupValues[2]}" }
+        // 9-dic: "1 viaje" se leía "uno viaje": un/una y veintiún/treinta y un…
+        s = Regex("""(?<![\d.,])(\d{1,2}) ([a-záéíóúñ]+)""").replace(s) { m ->
+            val n = m.groupValues[1].toInt(); val w = m.groupValues[2]
+            if (n % 10 != 1 || n == 11) m.value else {
+                val fem = w in FEM || w.removeSuffix("s") in FEM || w.removeSuffix("es") in FEM
+                if (n == 1) (if (fem) "una " else "un ") + w
+                else listOf("", "", "veinti", "treinta y ", "cuarenta y ", "cincuenta y ", "sesenta y ", "setenta y ", "ochenta y ", "noventa y ")[n / 10] +
+                    (if (fem) "una" else if (n == 21) "ún" else "un") + " " + w
+            }
+        }
         return s.replace("km/h", "kilómetros por hora").replace(" km", " kilómetros").replace("%", " por ciento").replace("°", " grados")
     }
 
