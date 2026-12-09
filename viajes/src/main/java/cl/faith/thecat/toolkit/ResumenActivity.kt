@@ -187,6 +187,9 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         pausar(); idx = n; escena = 0; cargar()
     }
 
+    /** Lo que se lee en voz alta: los montos en pesos ("$28.875" se leía como dólares). En pantalla queda igual. */
+    private fun paraVoz(t: String) = Regex("""\$\s?(\d{1,3}(?:[.\s]\d{3})+|\d+)""").replace(t) { it.groupValues[1].replace(".", "").replace(" ", "") + " pesos" }
+
     private fun mostrar(i: Int) {
         escena = i
         dias.getOrNull(idx)?.let { Resumen.marcarVisto(this, it.nameWithoutExtension) }
@@ -201,7 +204,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         t.stop()
         val es = escenas()
         for (i in desde until es.length())
-            t.speak(es.getJSONObject(i).optString("texto"), if (i == desde) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "e$i")
+            t.speak(paraVoz(es.getJSONObject(i).optString("texto")), if (i == desde) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "e$i")
         reproduciendo = true; pausa.text = "⏸ Pausa"
     }
 
@@ -269,7 +272,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         Pc.pedir(this, "/pregunta", datos, esperaS = 300) { r ->
             val txt = r.optString("respuesta")
             respuesta.text = txt
-            tts?.speak(txt, TextToSpeech.QUEUE_FLUSH, null, "respuesta")
+            tts?.speak(paraVoz(txt), TextToSpeech.QUEUE_FLUSH, null, "respuesta")
             r.optJSONObject("plan")?.let { pl ->
                 val meta = pl.optInt("meta"); val pausa = pl.optInt("pausa_min"); val ini = pl.optString("inicio")
                 aplicar.text = "Aplicar: cargar hasta $meta % desde las $ini"

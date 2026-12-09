@@ -21,6 +21,7 @@ PUERTO = 8342
 
 def para_voz(t):
     """Lo que la voz lee mejor escrito: unidades y horas."""
+    t = re.sub(r"\$\s?(\d{1,3}(?:[.\s]\d{3})+|\d+)", lambda m: re.sub(r"[.\s]", "", m[1]) + " pesos", t)   # "$28.875" se leía en dólares
     t = re.sub(r"(\d{1,2}):(\d{2})", lambda m: f"{int(m[1])} {m[2]}" if m[2] != "00" else f"{int(m[1])} en punto", t)
     t = t.replace("km/h", "kilómetros por hora").replace(" km", " kilómetros").replace("%", " por ciento").replace("°", " grados")
     return t
