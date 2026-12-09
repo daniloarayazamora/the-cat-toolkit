@@ -376,15 +376,19 @@ function cuestas(x, W, H, p, cual) {
   x.fillStyle = gr; x.beginPath(); x.moveTo(X(pf[0][0]), r[1] + r[3]);
   for (i = 0; i < pf.length; i++) x.lineTo(X(pf[i][0]), Y(pf[i][1]));
   x.lineTo(X(pf[pf.length - 1][0]), r[1] + r[3]); x.closePath(); x.fill();
-  var q = ease(Math.min(1, 0.05 + p * 1.4)), kf = t.km0 + largo * q, punta = null;
+  var q = ease(Math.min(1, 0.05 + p * 1.4)), kf = t.km0 + largo * q, punta = null, antes = null;
   x.strokeStyle = col; x.lineWidth = 16; x.lineCap = "round"; x.beginPath();
   for (i = 0; i < pf.length; i++) {
     if (pf[i][0] < t.km0 || pf[i][0] > kf) continue;
     var px = X(pf[i][0]), py = Y(pf[i][1]);
-    if (!punta) x.moveTo(px, py); else x.lineTo(px, py); punta = [px, py];
+    if (!punta) x.moveTo(px, py); else x.lineTo(px, py); antes = punta; punta = [px, py];
   }
   x.stroke();
-  if (punta) texto(x, "🚗", punta[0], punta[1] - 16, 64, "#fff");
+  // 9-dic: el emoji 🚗 mira a la izquierda; el auto avanza hacia la derecha: se da vuelta y se inclina con la cuesta
+  if (punta) {
+    var ang = antes ? Math.atan2(punta[1] - antes[1], punta[0] - antes[0]) : 0;
+    x.save(); x.translate(punta[0], punta[1]); x.rotate(ang); x.scale(-1, 1); texto(x, "🚗", 0, -16, 64, "#fff"); x.restore();
+  }
   texto(x, fmt(t.grados) + "°", W / 2, H * 0.8, 110, col, true);
   texto(x, t.largo_m + " m · " + t.desnivel_m + " m de desnivel · " + t.lugar.split(",")[0] + " · " + t.hora, W / 2, H * 0.9, 36, GRIS);
 }

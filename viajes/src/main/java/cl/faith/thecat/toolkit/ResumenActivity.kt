@@ -25,6 +25,7 @@ import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
@@ -99,7 +100,10 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         pausa = Button(this).apply { text = "▶ Reproducir"; setOnClickListener { if (reproduciendo) pausar() else reproducir(escena) } }
         botones.addView(pausa)
         botones.addView(Button(this).apply { text = "↺ Inicio"; setOnClickListener { reproducir(0) } })
-        botones.addView(Button(this).apply {
+        raiz.addView(botones)
+        // 9-dic: los de la tele en su propia fila (en una sola no cabían: "Catálogo" salía en vertical)
+        val botonesTele = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
+        botonesTele.addView(Button(this).apply {
             text = "📺 En la tele"
             setOnClickListener {
                 val k = dias.getOrNull(idx)?.nameWithoutExtension ?: return@setOnClickListener
@@ -107,11 +111,11 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
                 Tele.mostrar(this@ResumenActivity, k) { r -> subtitulo.text = r }
             }
         })
-        botones.addView(Button(this).apply {
+        botonesTele.addView(Button(this).apply {
             text = "📺 Catálogo"
             setOnClickListener { pausar(); subtitulo.text = "Abriendo el catálogo en la tele…"; Tele.mostrar(this@ResumenActivity, null) { r -> subtitulo.text = r } }
         })
-        raiz.addView(botones)
+        raiz.addView(botonesTele)
         // 9-dic: lo que no se narra (el resumen dura lo que un viaje promedio) queda escrito aquí
         detalle = TextView(this).apply {
             textSize = 14f; setTextColor(Color.rgb(200, 206, 214)); setPadding((4 * d).toInt(), (12 * d).toInt(), (4 * d).toInt(), 0)
@@ -677,13 +681,17 @@ class EscenaView(c: Context) : View(c) {
         pa.shader = android.graphics.LinearGradient(0f, r.top, 0f, r.bottom, Color.argb(140, 30, 136, 229), Color.argb(15, 30, 136, 229), android.graphics.Shader.TileMode.CLAMP)
         cv.drawPath(area, pa); pa.shader = null
         val kf = km0 + largo * ease(min(1f, 0.05f + p * 1.4f))
-        val path = Path(); var punta: Pair<Float, Float>? = null
+        val path = Path(); var punta: Pair<Float, Float>? = null; var antes: Pair<Float, Float>? = null
         pf.filter { it.getDouble(0) in km0..kf }.forEach {
-            val xy = X(it.getDouble(0)) to Y(it.getDouble(1)); if (punta == null) path.moveTo(xy.first, xy.second) else path.lineTo(xy.first, xy.second); punta = xy
+            val xy = X(it.getDouble(0)) to Y(it.getDouble(1)); if (punta == null) path.moveTo(xy.first, xy.second) else path.lineTo(xy.first, xy.second); antes = punta; punta = xy
         }
         pa.style = Paint.Style.STROKE; pa.strokeWidth = 6 * d; pa.strokeCap = Paint.Cap.ROUND; pa.color = col
         cv.drawPath(path, pa); pa.style = Paint.Style.FILL
-        punta?.let { (x, y) -> texto(cv, "🚗", x, y - 6 * d, 22f, Color.WHITE) }
+        // 9-dic: el emoji 🚗 mira a la izquierda y el auto avanza hacia la derecha: se da vuelta y se inclina con la cuesta
+        punta?.let { (x, y) ->
+            val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
+            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.scale(-1f, 1f); texto(cv, "🚗", 0f, -6 * d, 22f, Color.WHITE); cv.restore()
+        }
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)
     }
