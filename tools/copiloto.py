@@ -1022,6 +1022,51 @@ def resumen_breve(clave, b):
     log(f"resumen breve {clave} listo ({len(escenas)} escenas)")
     return clave
 
+def unidos(moto):
+    """Viajes unidos en el Moto (9-dic: mantener apretado un viaje → unir con el siguiente). El Moto ya juntó los registros
+    por segundo en el archivo del primero y anota la unión en viajes_moto/unidos.json. Aquí se borra lo de los tramos
+    sueltos (copias, notas, análisis, guiones aquí y en Drive) y se marca el viaje completo para volver a analizarlo."""
+    try: lista = json.loads(adb("shell", f"cat {MOTO_DIR}/unidos.json", s=moto) or "[]")
+    except ValueError: return
+    hechos = estado.setdefault("unidos", [])
+    nuevos = [u for u in lista if u.get("t") not in hechos and u.get("en")]
+    if not nuevos: return
+    borrar_drive = []
+    for u in nuevos:
+        en, abs_ = u["en"], u.get("absorbidos") or []
+        for fn in [en] + abs_:
+            k = fn[:-4]
+            if fn in abs_:
+                for d in (os.path.join(A, "moto", fn),):
+                    if os.path.exists(d): os.remove(d)
+                estado["bajados"].pop(f"{MOTO_DIR}/{fn}", None)
+            for f in (os.path.join(NOTAS, k + ".txt"), os.path.join(ANALISIS, k + ".json")): 
+                if os.path.exists(f): os.remove(f)
+            for f in os.listdir(RESUMENES):
+                if f.startswith(k) and (f[len(k):len(k) + 1] in (".", "_")):
+                    os.remove(os.path.join(RESUMENES, f)); estado.get("resumenes", {}).pop(f, None)
+                    if estado.get("guiones_drive", {}).pop(f, None) is not None: borrar_drive.append(f)
+            estado["notas"].pop(fn, None)
+        # el registro del viaje completo cambió: se vuelve a bajar (si no lo bajó ya esta pasada)
+        estado["bajados"].pop(f"{MOTO_DIR}/{en}", None)
+        hechos.append(u["t"]); log(f"viajes unidos en el Moto: {en} + {', '.join(abs_) or '(sin registro aparte)'}")
+    guardar()
+    n = sincronizar(moto, f"{MOTO_DIR}/viaje_*.csv", lambda r: os.path.join(A, "moto", os.path.basename(r)))
+    for u in nuevos:                                   # recién bajado: no esperar los 10 min de "puede seguir grabándose"
+        p = os.path.join(A, "moto", u["en"])
+        if os.path.exists(p): os.utime(p, (time.time() - 3600, time.time() - 3600))
+    if borrar_drive:
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            from drive_analisis import listar, papelera
+            gid = estado.get("carpeta_guiones")
+            if gid:
+                for x in listar(gid):
+                    if x.get("nombre") in borrar_drive: papelera(x["id"])
+        except Exception as e: log(f"guiones unidos en Drive: {e}")
+    try: a_drive()
+    except Exception as e: log(f"Drive: {e}")
+
 def viaje_de(inicio_ms):
     """El CSV del Moto que empezó en [inicio_ms] (± 15 min), o None."""
     mejor = None
@@ -1082,6 +1127,9 @@ def main():
     if "--generar" in sys.argv: return generar(int(sys.argv[sys.argv.index("--generar") + 1]), moto,
                                               sys.argv[sys.argv.index("--tele") + 1] if "--tele" in sys.argv else None,
                                               sys.argv[sys.argv.index("--datos") + 1] if "--datos" in sys.argv else None)
+    if moto:
+        try: unidos(moto)
+        except Exception as e: log(f"viajes unidos: {e}")
     if moto:
         try: privados(moto)
         except Exception as e: log(f"datos privados del Moto: {e}")

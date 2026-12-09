@@ -215,6 +215,33 @@ class HistoryActivity : Activity() {
 
     // ------------------------------------------------------------ lista
 
+    /** Ofrece unir [t] con el viaje que viene después (si se puede) y lo hace fuera de la pantalla. */
+    private fun ofrecerUnir(trips: List<JSONObject>, t: JSONObject) {
+        val hour = SimpleDateFormat("HH:mm", Locale.US)
+        val sig = Unir.siguiente(trips, t)
+        fun desc(v: JSONObject) = String.format(es, "%s → %s · %.1f km", hour.format(Date(v.optLong("inicio"))), hour.format(Date(v.optLong("fin"))), v.optDouble("km"))
+        val msg = when {
+            sig == null -> "No hay un viaje después de este para unir."
+            !Unir.sePuede(t, sig) -> "Este viaje o el siguiente sigue en curso, o no es del Moto (Cronología, Mini Cat): no se pueden unir."
+            else -> null
+        }
+        if (msg != null) { AlertDialog.Builder(this).setMessage(msg).setPositiveButton("OK", null).show(); return }
+        val pausa = ((sig!!.optLong("inicio") - t.optLong("fin")) / 60_000).coerceAtLeast(0)
+        AlertDialog.Builder(this).setTitle("¿Unir con el viaje siguiente?")
+            .setMessage(String.format(es, "%s\n%s\n\nQuedan como un solo viaje de %.1f km (con una pausa de %d min). El PC rehace la nota y el resumen del viaje completo.",
+                desc(t), desc(sig), t.optDouble("km") + sig.optDouble("km"), pausa))
+            .setPositiveButton("Unir") { _, _ ->
+                Thread {
+                    val u = runCatching { Unir.unir(this, t, sig) }.getOrNull()
+                    runOnUiThread {
+                        if (u == null) AlertDialog.Builder(this).setMessage("No se pudo unir.").setPositiveButton("OK", null).show()
+                        render()
+                    }
+                }.start()
+            }
+            .setNegativeButton("Cancelar", null).show()
+    }
+
     private fun render() {
         list.removeAllViews()
         Resumen.indiceViajes = null; Resumen.cola = null
@@ -278,6 +305,8 @@ class HistoryActivity : Activity() {
                 setOnClickListener {
                     startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java).putExtra(TripSummaryActivity.EXTRA_ID, t.optLong("id")))
                 }
+                // 9-dic: mantener apretado → unir con el viaje siguiente (una ida y vuelta partida en varios)
+                setOnLongClickListener { ofrecerUnir(trips, t); true }
             }
             // Fila 1: horas a la izquierda, km a la derecha
             card.addView(LinearLayout(this).apply {
@@ -293,6 +322,7 @@ class HistoryActivity : Activity() {
             val a = t.opt("soc_salida")?.takeIf { it != JSONObject.NULL }; val b = t.opt("soc_llegada")?.takeIf { it != JSONObject.NULL }
             if (a != null || b != null) partes += "${a ?: "?"} → ${b ?: "?"} %"
             if (t.has("temp_c")) partes += String.format(es, "%.0f °C", t.getDouble("temp_c"))
+            t.optJSONArray("unidos")?.let { partes += "🔗 ${it.length() + 1} tramos" }
             when (t.optString("origen")) {
                 "google" -> partes += "📍 Cronología"
                 "minicat" -> partes += "🚗 " + (t.optString("conductor", "").takeIf { it.isNotEmpty() && it != "null" } ?: "Mini Cat")
