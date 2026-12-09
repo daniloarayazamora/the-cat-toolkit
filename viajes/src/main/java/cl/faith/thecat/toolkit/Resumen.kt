@@ -64,6 +64,14 @@ object Resumen {
         programar(c, null)
     }
 
+    /** Avisar ya el resumen de [dia] (prueba desde el PC: am broadcast … --es dia AAAAMMDD), salvo manejando. */
+    fun avisarYa(c: Context, dia: String) {
+        val f = File(carpeta(c), "$dia.json")
+        val g = (if (f.exists()) leer(f) else null) ?: return
+        if (manejando(c)) { Events.init(c); Events.add("resumen del $dia: no se avisa, estás manejando"); return }
+        notificar(c, g, dia)
+    }
+
     private fun notificar(c: Context, g: JSONObject, dia: String) {
         val nm = c.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CH) == null)
@@ -97,6 +105,7 @@ object Resumen {
 class ResumenAviso : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (Edition.amigos) return
-        runCatching { Resumen.revisar(c) }
+        val dia = i.getStringExtra("dia")
+        runCatching { if (dia != null) Resumen.avisarYa(c, dia) else Resumen.revisar(c) }
     }
 }
