@@ -107,7 +107,15 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         val t = tts ?: return
         if (status != TextToSpeech.SUCCESS) { subtitulo.text = "No hay voz disponible en el teléfono."; return }
-        if (t.setLanguage(Locale("es", "CL")) < 0) t.setLanguage(Locale("es"))
+        // Voz en español sí o sí (8-dic: sonaba en inglés): una voz instalada de español, ojalá latinoamericana
+        val prefer = listOf("es-CL", "es-US", "es-MX", "es-419", "es-AR", "es-CO", "es-ES")
+        val voces = runCatching { t.voices }.getOrNull().orEmpty()
+            .filter { it.locale.language == "es" && !it.features.orEmpty().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) }
+        val voz = voces.sortedWith(compareBy({ it.isNetworkConnectionRequired }, { prefer.indexOf(it.locale.toLanguageTag()).let { i -> if (i < 0) 99 else i } }, { -it.quality })).firstOrNull()
+        if (voz != null) t.voice = voz
+        else prefer.firstOrNull { t.setLanguage(Locale.forLanguageTag(it)) >= TextToSpeech.LANG_AVAILABLE }
+        Events.init(this); Events.add("resumen: voz ${t.voice?.name ?: "?"} (${t.voice?.locale?.toLanguageTag() ?: "?"}), ${voces.size} voces de español")
+        if (t.voice?.locale?.language != "es") subtitulo.text = "El teléfono no tiene voz en español instalada: Ajustes → Sistema → Idiomas → Salida de texto a voz → Instalar datos de voz → Español."
         t.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) { runOnUiThread { mostrar(id.removePrefix("e").toInt()); personaje.hablando = true } }
             override fun onRangeStart(id: String, start: Int, end: Int, frame: Int) { personaje.palabra() }
