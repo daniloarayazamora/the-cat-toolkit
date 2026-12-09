@@ -465,6 +465,27 @@ def juntar_dia(hs):
 def _horas(mins):
     return f"{mins} minutos" if mins < 60 else (f"una hora y {mins - 60} minutos" if mins < 120 else f"{mins // 60} horas y {mins % 60} minutos")
 
+MANT = os.path.expanduser("~/.config/thecat/mantenciones.json")
+
+def mantencion_pendiente():
+    """La mantención más próxima según el odómetro (~/.config/thecat/mantenciones.json: nombre, cada_km, ultimo_km).
+    Solo las que tienen su último km anotado; devuelve una frase si faltan ≤ 500 km o ya pasó."""
+    if not os.path.exists(MANT):
+        json.dump([{"nombre": "la revisión de JAC", "cada_km": 10000, "ultimo_km": None},
+                   {"nombre": "la rotación de neumáticos", "cada_km": 10000, "ultimo_km": None},
+                   {"nombre": "revisar la batería de 12 V", "cada_km": 20000, "ultimo_km": None}], open(MANT, "w"), ensure_ascii=False, indent=1)
+    odo = None
+    for fn in sorted(os.listdir(os.path.join(A, "moto")), reverse=True)[:5]:
+        for r in csv.DictReader(open(os.path.join(A, "moto", fn))):
+            v = num(r.get("odometro_km"))
+            if v: odo = max(odo or 0, v)
+        if odo: break
+    if not odo: return None
+    prox = sorted((m["ultimo_km"] + m["cada_km"] - odo, m["nombre"]) for m in json.load(open(MANT)) if m.get("ultimo_km"))
+    if not prox or prox[0][0] > 500: return None
+    faltan, nombre = prox[0]
+    return f"Ojo: ya toca {nombre}, te pasaste por {round(-faltan)} kilómetros." if faltan < 0 else f"Ojo: en {round(faltan)} kilómetros toca {nombre}."
+
 def frases_borde(d, n, reg, foco, fin_hora, dia_sem):
     km = round(d["km"]); viajes = f"{n} viaje{'s' if n > 1 else ''}"; dia = d["titulo"].lower()
     finde = dia_sem in (5, 6); tranquilo = foco["tipo"] == "ninguno"
@@ -536,6 +557,10 @@ def resumen_dia(dia, viaje=None, texto=None):
         elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
         else: vis = "mapa"
         escenas.append(dict(texto=f, visual=vis))
+    try:
+        m_ = mantencion_pendiente()
+        if m_ and not viaje: salida = m_ + " " + salida
+    except Exception as e: log(f"mantenciones: {e}")
     escenas.append(dict(texto=salida, visual="cierre"))
     clave = viaje or f"dia_{dia}"
     guion = dict(tipo="viaje" if viaje else "dia", clave=clave, inicio_ms=int(hs[0]["_t0"] * 1000),
