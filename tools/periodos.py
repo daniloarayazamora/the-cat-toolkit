@@ -121,7 +121,9 @@ SISTEMA_P = ("Eres el copiloto de un auto eléctrico y narras el resumen de un p
              "Varía el comienzo de cada frase y usa imágenes con gracia, sin repetir el mismo chiste.")
 
 
-def redactar(temas, datos):
+OTROS = {"semana": r"\best[ea] (mes|año)\b", "mes": r"\best[ea] (semana|año)\b", "anio": r"\best[ea] (semana|mes)\b"}
+
+def redactar(temas, datos, tipo=None):
     pedido = "Temas, en orden:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(temas)) + "\n\nDatos:\n" + datos
     viva = C.ia_viva(); pr = None
     if not viva:
@@ -140,7 +142,8 @@ def redactar(temas, datos):
             lista = [frases.get(i + 1) for i in range(len(temas))]
             for i, f in enumerate(lista):          # se guarda cada frase que pasa sola: se arma con las mejores de cada intento
                 if f and i not in buenas and C.estilo_ok(f) and C.cifras_ok(f, datos) \
-                        and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I): buenas[i] = f
+                        and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I) \
+                        and not (tipo and re.search(OTROS[tipo], f, re.I)): buenas[i] = f
             if len(buenas) == len(temas): return [buenas[i] for i in range(len(temas))]
             C.log(f"resumen largo: faltan {len(temas) - len(buenas)} frases tras el intento {intento + 1}")
         return None
@@ -192,7 +195,7 @@ def resumen(tipo, clave):
     largo = max(hs, key=lambda h: h["km"])
     datos.append(f"- Viaje más largo de este {nombre} (solo de este {nombre}, no de la historia del auto): {largo['fecha']}, de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
     temas.append(f"el viaje más largo del {nombre} (es el más largo del {nombre}, no un récord del auto)"); visuales.append("record")
-    frases = redactar(temas, "\n".join(datos))
+    frases = redactar(temas, "\n".join(datos), tipo)
     if not frases: C.log(f"resumen {tipo} {clave}: la IA no logró el formato"); return None
     rutas = ruta_liviana(hs, {"semana": 0.0015, "mes": 0.003, "anio": 0.006}[tipo])
     entrada = C.random.choice([f"Llegó el resumen de tu {nombre}: {round(m['km'])} kilómetros en {m['viajes']} viajes.",

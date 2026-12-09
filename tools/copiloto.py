@@ -413,9 +413,13 @@ def cifras_ok(t, datos):
     U = r"\s*(min|km/h|kilómetros por hora|km|kilómetros|%|por ciento|°|grados)?"
     def norm(u): return {"kilómetros por hora": "km/h", "kilómetros": "km", "por ciento": "%", "grados": "°", "minutos": "min"}.get(u, u)
     def nums(x): return [(float(n.replace(",", ".")), norm(u or "")) for n, u in re.findall(r"(\d+(?:[.,]\d+)?)" + U, x.replace("minutos", "min"))]
+    def pesos(x): return [int(re.sub(r"[.,\s]", "", m)) for m in re.findall(r"\$\s?(\d{1,3}(?:[.,\s]\d{3})+|\d+)", x)]
+    pv = pesos(datos)
+    malos = [(n, "$") for n in pesos(t) if not any(abs(n - v) <= max(1, v * 0.03) for v in pv)]     # montos: tal cual o redondeados (±3 %)
+    t = re.sub(r"\$\s?[\d.,]+", "", t); datos = re.sub(r"\$\s?[\d.,]+", "", datos)
     validos = nums(datos)
     def cerca(n, v): return abs(n - v) <= 0.5 or abs(n - round(v)) < 0.01
-    malos = [(n, u) for n, u in nums(t) if n > 2 and not any(cerca(n, v) and (not u or not w or u == w) for v, w in validos)]
+    malos += [(n, u) for n, u in nums(t) if n > 2 and not any(cerca(n, v) and (not u or not w or u == w) for v, w in validos)]
     if malos: log(f"nota con cifras que no están en los datos: {malos}")
     return not malos
 
@@ -423,6 +427,7 @@ def estilo_ok(t):
     """Sin muletillas ni plural que se apropie de lo que hizo el conductor ('pagamos'), ni comparaciones inventadas."""
     if re.search(r"campe[oó]n|vuelta al mundo|veces la distancia|\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) veces\b", t, re.I): return False
     if re.search(r"\b(pagamos|consumimos|gastamos|recorrimos|rompimos|ahorramos|cargamos|frenamos|manejamos|estuvimos|seguimos|nos)\b", t, re.I): return False
+    if re.search(r"\b\w+(ríamos|éramos|áramos|iéramos)\b", t, re.I): return False        # "habríamos gastado", "si hubiéramos…"
     return True
 
 def nota_valida(t):
