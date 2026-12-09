@@ -164,12 +164,13 @@ def resumen(tipo, clave):
                 act=m, ant=mp)
     if mp and (m["frenadas100"] is not None or m["regen"] is not None):
         partes = []
-        if m["frenadas100"] is not None and mp["frenadas100"] is not None: partes.append(f"frenadas bruscas cada 100 km: {mp['frenadas100']} el {nombre} anterior y {m['frenadas100']} este")
-        if m["regen"] is not None and mp["regen"] is not None: partes.append(f"regeneración: {mp['regen']} % antes y {m['regen']} % ahora")
-        if m["kwh100"] is not None and mp["kwh100"] is not None: partes.append(f"consumo: {mp['kwh100']} kWh cada 100 km antes y {m['kwh100']} ahora")
+        if m["frenadas100"] is not None and mp["frenadas100"] is not None: partes.append(f"frenadas bruscas cada 100 km: {mp['frenadas100']} el {nombre} anterior y {m['frenadas100']} este"
+                                                                                       + (" (peor: más frenadas)" if m["frenadas100"] > mp["frenadas100"] else " (mejor: menos frenadas)" if m["frenadas100"] < mp["frenadas100"] else " (igual)"))
+        if m["regen"] is not None and mp["regen"] is not None: partes.append(f"regeneración: {mp['regen']} % antes y {m['regen']} % ahora" + (" (mejor)" if m["regen"] > mp["regen"] else " (peor)" if m["regen"] < mp["regen"] else ""))
+        if m["kwh100"] is not None and mp["kwh100"] is not None: partes.append(f"consumo: {mp['kwh100']} kWh cada 100 km antes y {m['kwh100']} ahora" + (" (peor: más consumo)" if m["kwh100"] > mp["kwh100"] else " (mejor: menos consumo)" if m["kwh100"] < mp["kwh100"] else ""))
         if partes:
             datos.append("- Comparado con el " + nombre + " anterior: " + "; ".join(partes) + ".")
-            temas.append("cómo te fue comparado con el periodo anterior (mejor o peor, con los números)"); visuales.append("tendencia")
+            temas.append("cómo te fue comparado con el periodo anterior: di si mejoró o empeoró tal como lo indican los datos entre paréntesis, con los números"); visuales.append("tendencia")
     cs = cargas(ini, fin); co = costos(); costo = None
     if cs:
         kwh = round(sum(c["kwh"] for c in cs), 1); pesos = round(kwh * co["tarifa_kwh"])
@@ -189,8 +190,8 @@ def resumen(tipo, clave):
         datos.append(f"- Capacidad estimada de la batería en la última carga completa: {ult} kWh (de unos {NOMINAL_KWH} kWh de fábrica).")
         temas.append("la salud de la batería, con calma y sin alarmar"); visuales.append("salud")
     largo = max(hs, key=lambda h: h["km"])
-    datos.append(f"- Viaje más largo: {largo['fecha']}, de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
-    temas.append("el récord del periodo (el viaje más largo)"); visuales.append("record")
+    datos.append(f"- Viaje más largo de este {nombre} (solo de este {nombre}, no de la historia del auto): {largo['fecha']}, de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
+    temas.append(f"el viaje más largo del {nombre} (es el más largo del {nombre}, no un récord del auto)"); visuales.append("record")
     frases = redactar(temas, "\n".join(datos))
     if not frases: C.log(f"resumen {tipo} {clave}: la IA no logró el formato"); return None
     rutas = ruta_liviana(hs, {"semana": 0.0015, "mes": 0.003, "anio": 0.006}[tipo])
