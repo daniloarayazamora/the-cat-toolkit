@@ -418,22 +418,23 @@ function dibujarEscena() {
   else tituloEscena(x, W, H, p);
 }
 
-/** Autito propio (9-dic, en vez del emoji): mira hacia +x (hacia donde avanza), apoyado sobre la línea (grosor/2 = medio). */
+/** Autito propio: el e-JS1 de The Cat (crema con techo negro, crossover chico: capó corto y cabina alta). Mira hacia
+ *  +x (hacia donde avanza), con las ruedas sobre la línea (medio = mitad del grosor de la línea). */
 function autito(x, px, py, ang, L, medio) {
-  var r = L * 0.12, base = -medio, cuerpoAlto = L * 0.2, techo = L * 0.16;
-  x.save(); x.translate(px, py); x.rotate(ang);
-  x.fillStyle = "#E8710A";                                   // carrocería
-  x.beginPath(); x.moveTo(-L / 2, base - r * 0.7); x.lineTo(-L / 2, base - r * 0.7 - cuerpoAlto + 6);
-  x.quadraticCurveTo(-L / 2, base - r * 0.7 - cuerpoAlto, -L / 2 + 8, base - r * 0.7 - cuerpoAlto);
-  x.lineTo(L / 2 - 14, base - r * 0.7 - cuerpoAlto); x.quadraticCurveTo(L / 2, base - r * 0.7 - cuerpoAlto + 4, L / 2, base - r * 0.7 - 6);
-  x.lineTo(L / 2, base - r * 0.7); x.closePath(); x.fill();
-  var y0 = base - r * 0.7 - cuerpoAlto;                       // cabina, más atrás que adelante (el frente es el capó)
-  x.beginPath(); x.moveTo(-L * 0.36, y0); x.lineTo(-L * 0.26, y0 - techo); x.lineTo(L * 0.1, y0 - techo); x.lineTo(L * 0.24, y0); x.closePath(); x.fill();
-  x.fillStyle = "#bfe3ff";                                    // ventanas
-  x.beginPath(); x.moveTo(-L * 0.3, y0 - 3); x.lineTo(-L * 0.23, y0 - techo + 5); x.lineTo(-L * 0.07, y0 - techo + 5); x.lineTo(-L * 0.07, y0 - 3); x.closePath(); x.fill();
-  x.beginPath(); x.moveTo(-L * 0.03, y0 - 3); x.lineTo(-L * 0.03, y0 - techo + 5); x.lineTo(L * 0.08, y0 - techo + 5); x.lineTo(L * 0.18, y0 - 3); x.closePath(); x.fill();
-  x.fillStyle = "#ffe066"; x.fillRect(L / 2 - 7, y0 + 6, 7, 8);   // foco delantero
-  x.fillStyle = "#e0433a"; x.fillRect(-L / 2, y0 + 6, 5, 8);      // luz trasera
+  var r = L * 0.13, base = -medio * 0.15, piso = base - r * 0.65, alto = L * 0.2, cab = L * 0.2, y0 = piso - alto;
+  x.save(); x.translate(px, py); x.rotate(ang); x.translate(-L * 0.3, 0);   // la rueda delantera en la punta del camino
+  x.fillStyle = "#efe4cc";                                    // carrocería crema
+  x.beginPath(); x.moveTo(-L / 2, piso); x.lineTo(-L / 2, y0 + 5); x.quadraticCurveTo(-L / 2, y0, -L / 2 + 6, y0);
+  x.lineTo(L / 2 - 10, y0 + 2); x.quadraticCurveTo(L / 2, y0 + 5, L / 2, y0 + 12); x.lineTo(L / 2, piso); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(-L * 0.46, y0); x.lineTo(-L * 0.42, y0 - cab); x.lineTo(L * 0.14, y0 - cab); x.lineTo(L * 0.32, y0 + 2); x.closePath(); x.fill();
+  x.fillStyle = "#1b1b1b";                                    // techo negro
+  x.beginPath(); x.moveTo(-L * 0.435, y0 - cab + 10); x.lineTo(-L * 0.42, y0 - cab); x.lineTo(L * 0.14, y0 - cab); x.lineTo(L * 0.19, y0 - cab + 10); x.closePath(); x.fill();
+  x.fillStyle = "#2b3a47";                                    // vidrios oscuros
+  x.beginPath(); x.moveTo(-L * 0.4, y0 - 3); x.lineTo(-L * 0.39, y0 - cab + 13); x.lineTo(-L * 0.12, y0 - cab + 13); x.lineTo(-L * 0.12, y0 - 3); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(-L * 0.08, y0 - 3); x.lineTo(-L * 0.08, y0 - cab + 13); x.lineTo(L * 0.13, y0 - cab + 13); x.lineTo(L * 0.26, y0 - 1); x.closePath(); x.fill();
+  x.fillStyle = "#3a3a3a"; x.fillRect(-L / 2, piso - 7, L, 7);   // franja negra baja (pisaderas y parachoques)
+  x.fillStyle = "#ffe066"; x.fillRect(L / 2 - 7, y0 + 8, 7, 7);  // foco delantero
+  x.fillStyle = "#e0433a"; x.fillRect(-L / 2, y0 + 6, 5, 9);     // luz trasera
   [-L * 0.3, L * 0.3].forEach(function (cx) {                 // ruedas, tocando la línea
     x.fillStyle = "#1b1b1b"; x.beginPath(); x.arc(cx, base - r, r, 0, 2 * Math.PI); x.fill();
     x.fillStyle = "#9aa3ad"; x.beginPath(); x.arc(cx, base - r, r * 0.45, 0, 2 * Math.PI); x.fill();

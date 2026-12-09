@@ -690,24 +690,28 @@ class EscenaView(c: Context) : View(c) {
         // 9-dic: autito propio, mirando hacia donde avanza e inclinado con la cuesta
         punta?.let { (x, y) ->
             val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
-            cv.save(); cv.translate(x, y); cv.rotate(ang); autito(cv, 38 * d, 3 * d); cv.restore()
+            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.translate(-38 * d * 0.3f, 0f); autito(cv, 38 * d, 3 * d); cv.restore()   // la rueda delantera en la punta
         }
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)
     }
 
-    /** Autito propio (9-dic, en vez del emoji): mira hacia +x (hacia donde avanza), con las ruedas sobre la línea. */
+    /** Autito propio: el e-JS1 de The Cat (crema con techo negro, crossover chico: capó corto y cabina alta). Mira hacia
+     *  +x (hacia donde avanza), con las ruedas sobre la línea. */
     private fun autito(cv: Canvas, L: Float, medio: Float) {
-        val r = L * 0.12f; val base = -medio; val alto = L * 0.2f; val techo = L * 0.16f
-        val y0 = base - r * 0.7f - alto
-        pa.style = Paint.Style.FILL; pa.color = Color.rgb(232, 113, 10)
-        cv.drawRoundRect(RectF(-L / 2, y0, L / 2, base - r * 0.7f), 5 * d, 5 * d, pa)
-        cv.drawPath(Path().apply { moveTo(-L * 0.36f, y0); lineTo(-L * 0.26f, y0 - techo); lineTo(L * 0.1f, y0 - techo); lineTo(L * 0.24f, y0); close() }, pa)
-        pa.color = Color.rgb(191, 227, 255)
-        cv.drawPath(Path().apply { moveTo(-L * 0.3f, y0 - d); lineTo(-L * 0.23f, y0 - techo + 2 * d); lineTo(-L * 0.07f, y0 - techo + 2 * d); lineTo(-L * 0.07f, y0 - d); close() }, pa)
-        cv.drawPath(Path().apply { moveTo(-L * 0.03f, y0 - d); lineTo(-L * 0.03f, y0 - techo + 2 * d); lineTo(L * 0.08f, y0 - techo + 2 * d); lineTo(L * 0.18f, y0 - d); close() }, pa)
-        pa.color = Color.rgb(255, 224, 102); cv.drawRect(L / 2 - 3 * d, y0 + 2 * d, L / 2, y0 + 5 * d, pa)    // foco delantero
-        pa.color = Color.rgb(224, 67, 58); cv.drawRect(-L / 2, y0 + 2 * d, -L / 2 + 2 * d, y0 + 5 * d, pa)  // luz trasera
+        val r = L * 0.13f; val base = -medio * 0.15f; val piso = base - r * 0.65f; val alto = L * 0.2f; val cab = L * 0.2f; val y0 = piso - alto
+        fun poli(vararg p: Float) = Path().apply { moveTo(p[0], p[1]); var i = 2; while (i < p.size) { lineTo(p[i], p[i + 1]); i += 2 }; close() }
+        pa.style = Paint.Style.FILL; pa.color = Color.rgb(239, 228, 204)                                   // crema
+        cv.drawRoundRect(RectF(-L / 2, y0, L / 2, piso), 3 * d, 3 * d, pa)
+        cv.drawPath(poli(-L * 0.46f, y0, -L * 0.42f, y0 - cab, L * 0.14f, y0 - cab, L * 0.32f, y0 + d), pa)
+        pa.color = Color.rgb(27, 27, 27)                                                                    // techo negro
+        cv.drawPath(poli(-L * 0.435f, y0 - cab + 3.5f * d, -L * 0.42f, y0 - cab, L * 0.14f, y0 - cab, L * 0.19f, y0 - cab + 3.5f * d), pa)
+        pa.color = Color.rgb(43, 58, 71)                                                                    // vidrios
+        cv.drawPath(poli(-L * 0.4f, y0 - d, -L * 0.39f, y0 - cab + 4.5f * d, -L * 0.12f, y0 - cab + 4.5f * d, -L * 0.12f, y0 - d), pa)
+        cv.drawPath(poli(-L * 0.08f, y0 - d, -L * 0.08f, y0 - cab + 4.5f * d, L * 0.13f, y0 - cab + 4.5f * d, L * 0.26f, y0), pa)
+        pa.color = Color.rgb(58, 58, 58); cv.drawRect(-L / 2, piso - 2.5f * d, L / 2, piso, pa)            // franja baja
+        pa.color = Color.rgb(255, 224, 102); cv.drawRect(L / 2 - 3 * d, y0 + 3 * d, L / 2, y0 + 5.5f * d, pa) // foco delantero
+        pa.color = Color.rgb(224, 67, 58); cv.drawRect(-L / 2, y0 + 2 * d, -L / 2 + 2 * d, y0 + 5.5f * d, pa) // luz trasera
         for (cx in listOf(-L * 0.3f, L * 0.3f)) {
             pa.color = Color.rgb(27, 27, 27); cv.drawCircle(cx, base - r, r, pa)
             pa.color = Color.rgb(154, 163, 173); cv.drawCircle(cx, base - r, r * 0.45f, pa)
