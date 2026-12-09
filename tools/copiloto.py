@@ -441,6 +441,34 @@ EJEMPLOS = [
      "Eso sí, en algún momento ibas 18 km/h sobre el límite; deja el crucero fijo en la velocidad permitida y el pie descansa mientras el auto hace el trabajo."),
 ]
 
+# 9-dic (elegido por el usuario: "versión 1" de la prueba): las notas las escribe Claude (Haiku 5.5, por la API), con el
+# tono juguetón de antes; Claude no se pone superlativo, así que no hace falta prohibirlo. Si la API falla (sin créditos,
+# sesión vencida, sin internet), se vuelve a Gemma en el PC con el tono sobrio de [SISTEMA].
+CLAUDE_MODELO = "claude-haiku-5-5"
+SISTEMA_CLAUDE = (SISTEMA
+    .replace("Tono: un amigo cálido, con humor suave, experto en mecánica y autos eléctricos; sin superlativos ni exclamaciones, y como máximo una comparación sencilla en toda la nota; ",
+             "Tono: un amigo que sabe de autos, cálido, con humor suave y una imagen ingeniosa; ")
+    .replace("Frase 1: el viaje en pocas palabras (aquí puede ir la única comparación, sencilla y que calce con los datos).",
+             "Frase 1: el viaje en una imagen o comparación creativa que calce con los datos.")
+    .replace("(por ejemplo: 'esa subida costó', 'esa bajada dio susto'). Humor suave, nada de frases de manual.",
+             "con imaginación (por ejemplo: 'esa subida costó', 'esa bajada dio susto', comparaciones con Valparaíso, ascensores o montañas rusas). "
+             "Sé creativo y juguetón: imágenes inesperadas, nada de frases de manual."))
+assert "juguetón" in SISTEMA_CLAUDE and "imagen ingeniosa" in SISTEMA_CLAUDE   # si alguien cambia SISTEMA, que se note aquí
+
+_claude = None
+def pedir_nota_claude(datos):
+    """Nota con Claude por la API (usa la sesión de `ant auth login` del PC). Sin pensamiento: responde directo y cuesta ~4 veces menos."""
+    global _claude
+    import anthropic
+    if _claude is None: _claude = anthropic.Anthropic(max_retries=2, timeout=60)
+    msgs = []
+    for d, n in EJEMPLOS: msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
+    msgs.append({"role": "user", "content": datos})
+    r = _claude.messages.create(model=CLAUDE_MODELO, max_tokens=600, system=SISTEMA_CLAUDE, messages=msgs,
+                                thinking={"type": "disabled"})
+    log(f"Claude: {r.usage.input_tokens} tokens de entrada, {r.usage.output_tokens} de salida")
+    return "".join(b.text for b in r.content if b.type == "text").strip()
+
 def pedir_nota(datos):
     msgs = [{"role": "system", "content": SISTEMA}]
     for d, n in EJEMPLOS: msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
@@ -492,6 +520,19 @@ def nota_valida(t):
     return 2 <= len(frases) <= 5 and len(t) < 900
 
 def nota_ia(hechos):
+    datos = hechos_texto(hechos)
+    try:
+        r_ = None
+        for intento in range(3):
+            r_ = pedir_nota_claude(datos)
+            if nota_valida(r_) and cifras_ok(r_, datos) and lugares_ok(r_, datos): return r_
+            log(f"nota de Claude descartada ({intento + 1}): {r_[:60]}…")
+        if r_: return r_
+    except Exception as e:
+        log(f"Claude no disponible ({type(e).__name__}: {str(e)[:120]}): la nota la escribe Gemma")
+    return nota_gemma(hechos)
+
+def nota_gemma(hechos):
     prendida_por_mi = None
     if not ia_viva():
         prendida_por_mi = subprocess.Popen([IA_INICIO], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
