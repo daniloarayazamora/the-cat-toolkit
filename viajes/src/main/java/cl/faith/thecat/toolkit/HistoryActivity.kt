@@ -135,7 +135,8 @@ class HistoryActivity : Activity() {
     // ------------------------------------------------------------ estado del resumen de un viaje
 
     private fun estadoResumen(t: JSONObject): View? {
-        if (Edition.amigos || !TripRoute.ended(t) || Store.imported(t) || t.optString("origen") == "minicat") return null
+        // Los de la Cronología de Google y Mini Cat también: breve (inicio, fin, horas y km), o el de un viaje largo armado en el PC
+        if (Edition.amigos || !TripRoute.ended(t)) return null
         val ini = t.optLong("inicio")
         val k = Resumen.claveViaje(this, ini)
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }

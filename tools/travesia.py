@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""
+Resumen de un viaje de varios días (8-dic, "mi viaje a Punta de Choros"): junta los tramos guardados en la app
+(también los de la Cronología de Google, que solo traen inicio, fin, horas y km) y arma un guion por reglas, sin IA:
+la ida, la estadía y la vuelta, con el clima de esos días. Sale como guion de viaje con la clave del primer tramo,
+así aparece en esa tarjeta de la lista de viajes.
+
+Uso: travesia.py CARPETA_VIAJES DESDE HASTA "Nombre del destino"
+     (CARPETA_VIAJES = files/viajes de la app, copiada con run-as; DESDE/HASTA = AAAA-MM-DD)
+"""
+import datetime as dt, glob, json, math, os, random, sys, time, urllib.parse, urllib.request
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import copiloto as C
+
+
+def tramos(carpeta, desde, hasta):
+    a = dt.datetime.fromisoformat(desde).replace(tzinfo=C.TZ); b = dt.datetime.fromisoformat(hasta).replace(tzinfo=C.TZ) + dt.timedelta(days=1)
+    out = []
+    for f in glob.glob(os.path.join(carpeta, "*.json")):
+        t = json.load(open(f))
+        ini = dt.datetime.fromtimestamp(t["inicio"] / 1000, C.TZ)
+        if a <= ini < b and t.get("km", 0) >= 3 and t.get("ini_lat") and t.get("fin_lat"): out.append(t)
+    return sorted(out, key=lambda t: t["inicio"])
+
+
+def clima_dia(lat, lon, dia):
+    """Máxima y mínima del día (archivo histórico de Open-Meteo; solo la zona redondeada a ~10 km)."""
+    q = urllib.parse.urlencode(dict(latitude=round(lat, 1), longitude=round(lon, 1), start_date=dia, end_date=dia,
+                                    daily="temperature_2m_max,temperature_2m_min,weather_code", timezone="America/Santiago"))
+    r = json.loads(urllib.request.urlopen(urllib.request.Request("https://archive-api.open-meteo.com/v1/archive?" + q,
+                                                                 headers={"User-Agent": "thecat-copiloto/1.0"}), timeout=30).read())
+    d = r["daily"]
+    return d["temperature_2m_max"][0], d["temperature_2m_min"][0], d["weather_code"][0]
+
+
+def corto(lugar): return lugar.split(",")[0]
+def kms(x): return f"{round(x):,}".replace(",", ".")
+def hora(ms): return dt.datetime.fromtimestamp(ms / 1000, C.TZ).strftime("%H:%M")
+def fecha(ms):
+    d = dt.datetime.fromtimestamp(ms / 1000, C.TZ); return f"{C.DIAS[d.weekday()]} {d.day} de {C.MESES[d.month - 1]}"
+
+
+def armar(carpeta, desde, hasta, destino):
+    ts = tramos(carpeta, desde, hasta)
+    if not ts: sys.exit("sin tramos en esas fechas")
+    # El destino: donde más horas quedó estacionado el auto entre tramos
+    paradas = [(ts[i + 1]["inicio"] - ts[i]["fin"], i) for i in range(len(ts) - 1)]
+    _, k = max(paradas)
+    dest = (ts[k]["fin_lat"], ts[k]["fin_lon"])
+    def cerca(t, campo): return math.dist((t[campo + "_lat"], t[campo + "_lon"]), dest) < 0.08
+    ida = ts[:k + 1]; resto = ts[k + 1:]
+    # Las vueltas cortas antes de partir (salir y volver al mismo punto) no son parte de la ida
+    origen = (ida[0]["ini_lat"], ida[0]["ini_lon"])
+    j = max(i for i, t in enumerate(ida) if math.dist((t["ini_lat"], t["ini_lon"]), origen) < 0.05)
+    ida = ida[j:]; ts = [t for t in ts if t["inicio"] >= ida[0]["inicio"]]
+    v0 = next((i for i, t in enumerate(resto) if cerca(t, "ini") and not cerca(t, "fin") and t["km"] > 60), len(resto))
+    alla, vuelta = resto[:v0], resto[v0:]
+    lug = {}
+    for t in ts:
+        for c in ("ini", "fin"):
+            p = (round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))
+            if p not in lug: lug[p] = C.lugar(*p)
+    L = lambda t, c: lug[(round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))]
+    km_total = sum(t["km"] for t in ts); km_ida = sum(t["km"] for t in ida); km_vuelta = sum(t["km"] for t in vuelta)
+    min_manejo = sum(t.get("minutos", 0) for t in ida + vuelta)
+    dias = (dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).date()).days + 1
+
+    escenas = [dict(texto=random.choice([f"Viaje a {destino}: {kms(km_total)} kilómetros en {dias} días.",
+                                         f"Hoy toca recordar el viaje a {destino}: {kms(km_total)} kilómetros, ida y vuelta."]), visual="intro")]
+    # Ida: por día, con las ciudades de paso
+    por_dia = {}
+    for t in ida: por_dia.setdefault(dt.datetime.fromtimestamp(t["inicio"] / 1000, C.TZ).date(), []).append(t)
+    partes = []
+    for j, (dd, tt) in enumerate(por_dia.items()):
+        paso = [corto(L(t, "fin")) for t in tt[:-1]]
+        frase = (f"el {fecha(tt[0]['inicio'])} a las {hora(tt[0]['inicio'])} saliste de {corto(L(tt[0], 'ini'))}" if j == 0 else
+                 f"el {fecha(tt[0]['inicio'])} seguiste desde {corto(L(tt[0], 'ini'))}")
+        if paso: frase += ", pasando por " + ", ".join(dict.fromkeys(paso))
+        largo = tt[-1].get("minutos", 0) > 8 * 60          # la Cronología juntó el tramo con la noche
+        frase += f", y dormiste en {corto(L(tt[-1], 'fin'))}" if largo else f", y llegaste a {corto(L(tt[-1], 'fin'))} a las {hora(tt[-1]['fin'])}"
+        partes.append(frase)
+    escenas.append(dict(texto="La ida: " + "; ".join(partes) + f". En total, {kms(km_ida)} kilómetros.", visual="mapa"))
+    # Allá
+    noches = (dt.datetime.fromtimestamp(vuelta[0]["inicio"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ida[-1]["fin"] / 1000, C.TZ).date()).days if vuelta else 0
+    f = f"Allá el auto descansó {noches} noches cerca de {corto(L(ida[-1], 'fin'))}"
+    sal = [t for t in alla if not cerca(t, "fin")]
+    if sal:
+        f += "; salió " + ("una vez" if len(sal) == 1 else f"{len(sal)} veces") + ", " + ", ".join(
+            f"el {fecha(t['inicio'])} a {corto(L(t, 'fin'))} ({round(t['km'])} kilómetros)" for t in sal)
+    escenas.append(dict(texto=f + ".", visual="mapa"))
+    # Clima en el destino
+    try:
+        dias_alla = sorted({dt.datetime.fromtimestamp(ida[-1]["fin"] / 1000, C.TZ).date() + dt.timedelta(days=i) for i in range(max(1, noches))})
+        cl = [clima_dia(*dest, d.isoformat()) for d in dias_alla]
+        mx = max(c[0] for c in cl if c[0] is not None); mn = min(c[1] for c in cl if c[1] is not None)
+        cod = [c[2] for c in cl if c[2] is not None]
+        nubes = sum(1 for c in cod if c >= 3); sol = sum(1 for c in cod if c <= 1)
+        cielo = "con cielos despejados casi todos los días" if sol >= len(cod) / 2 else "con las nubes de la costa en las mañanas" if nubes >= len(cod) / 2 else "con sol y algunas nubes"
+        escenas.append(dict(texto=f"El tiempo acompañó: entre {round(mn)} y {round(mx)} grados, {cielo}.", visual="mapa"))
+    except Exception as e: C.log(f"travesía, clima: {e}")
+    # Vuelta
+    if vuelta:
+        paso = list(dict.fromkeys(corto(L(t, "fin")) for t in vuelta[:-1]))
+        dia_v = {dt.datetime.fromtimestamp(t["inicio"] / 1000, C.TZ).date() for t in vuelta}
+        f = (f"La vuelta fue de un tirón: el {fecha(vuelta[0]['inicio'])}, de {hora(vuelta[0]['inicio'])} a {hora(vuelta[-1]['fin'])}, "
+             if len(dia_v) == 1 else f"La vuelta partió el {fecha(vuelta[0]['inicio'])} a las {hora(vuelta[0]['inicio'])}, ")
+        f += f"{kms(km_vuelta)} kilómetros en {len(vuelta)} tramos"
+        if paso: f += ", con paradas en " + ", ".join(paso[:-1]) + (" y " if len(paso) > 1 else "") + paso[-1]
+        escenas.append(dict(texto=f + ".", visual="mapa"))
+    # Energía estimada (la Cronología no trae batería: consumo aprendido de la app)
+    wh = [t["km"] * t["wh_km"] for t in ts if t.get("wh_km")]
+    if len(wh) >= len(ts) * 0.7:
+        kwh = sum(wh) / 1000
+        escenas.append(dict(texto=f"Con el consumo aprendido, el viaje completo se llevó unos {round(kwh)} kWh, "
+                                  f"como {str(round(kwh / 30.2, 1)).replace('.', ',')} baterías llenas.", visual="mapa"))
+    escenas.append(dict(texto=random.choice([f"{kms(km_total)} kilómetros de costa y desierto. Hasta el próximo viaje largo.",
+                                             f"Eso fue {destino}. Que se repita pronto."]), visual="cierre"))
+
+    clave = "viaje_" + dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).strftime("%Y%m%d_%H%M")
+    rutas = [[[round(t["ini_lat"], 4), round(t["ini_lon"], 4)], [round(t["fin_lat"], 4), round(t["fin_lon"], 4)]] for t in ts]
+    d0 = dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ); d1 = dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ)
+    titulo = f"Viaje a {destino}, {d0.day} de {C.MESES[d0.month - 1]} al {d1.day} de {C.MESES[d1.month - 1]}"
+    guion = dict(tipo="viaje", breve=True, travesia=True, clave=clave, inicio_ms=int(ts[0]["inicio"]), fecha=d0.strftime("%Y-%m-%d"),
+                 titulo=titulo, version=int(time.time()), resumen=f"{len(ts)} tramos · {kms(km_total)} km · {dias} días",
+                 rutas=rutas, lugares=[[L(t, "ini"), L(t, "fin")] for t in ts],
+                 bateria=dict(desde=None, hasta=None, gasto=None, regen=None), cuestas=dict(perfil=None, subida=None, bajada=None),
+                 foco=dict(tipo="ninguno"), escenas=escenas, eventos_n=0, regen=None, km=round(km_total), minutos=min_manejo, eventos=[])
+    caja = C.fondo_mapa([p for r in rutas for p in r], 1080, 870, os.path.join(C.RESUMENES, f"{clave}_mapa.png"), zmax=11)
+    guion["fondos"] = {"mapa": dict(archivo=f"{clave}_mapa.png", caja=caja)} if caja else {}
+    json.dump(guion, open(os.path.join(C.RESUMENES, f"{clave}.json"), "w"), ensure_ascii=False)
+    C.log(f"travesía {titulo} lista ({len(escenas)} escenas)")
+    return clave, guion
+
+
+if __name__ == "__main__":
+    clave, g = armar(*sys.argv[1:5])
+    print(clave)
+    for e in g["escenas"]: print(e["visual"], "|", e["texto"])

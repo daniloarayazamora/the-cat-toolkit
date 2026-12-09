@@ -878,7 +878,7 @@ def viaje_de(inicio_ms):
 def generar(inicio_ms, moto, tele=None, datos=None):
     """Pedido desde la lista de viajes del Moto: el resumen de ese viaje ahora (si falta), al Moto y, si se pidió, a la tele.
     Sin registro del Moto (viajes antes del 24-nov), [datos] trae lo que la app guardó del viaje: sale un resumen breve."""
-    fn = viaje_de(inicio_ms)
+    fn = None if datos else viaje_de(inicio_ms)
     if fn: clave = fn[:-4]
     else: clave = "viaje_" + dt.datetime.fromtimestamp(inicio_ms / 1000, TZ).strftime("%Y%m%d_%H%M")
     if not os.path.exists(os.path.join(RESUMENES, clave + ".json")):

@@ -45,6 +45,8 @@ object Resumen {
     const val KM_MIN = 2.0
     const val KM_BREVE = 0.3
     fun breve(inicioMs: Long, km: Double) = inicioMs < DESDE_MS || km < KM_MIN
+    /** Los que no tienen registro del Moto mandan lo que guardó la app (también los de la Cronología y Mini Cat). */
+    fun sinRegistro(t: JSONObject) = t.optLong("inicio") < DESDE_MS || Store.imported(t) || t.optString("origen") == "minicat"
 
     fun estado(c: Context, inicioMs: Long, clave: String?, km: Double = 99.0): Estado {
         if (clave != null) return if (prefs(c).getBoolean("visto_$clave", false)) Estado.VISTO else Estado.NUEVO

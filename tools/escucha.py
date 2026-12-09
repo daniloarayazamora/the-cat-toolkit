@@ -190,14 +190,14 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/generar":                     # resumen de un viaje que aún no lo tiene (botón en la lista de viajes)
             ini = int(j.get("inicio_ms") or 0)
             personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"
-            fn = C.viaje_de(ini); arg_datos = []
+            v = j.get("viaje") or {}
+            fn = C.viaje_de(ini) if not v else None; arg_datos = []      # con datos de la app: viaje sin registro del Moto
             if fn and time.time() - os.path.getmtime(os.path.join(C.A, "moto", fn)) > 900:
                 bb = C.base_csv(os.path.join(C.A, "moto", fn))
                 if not bb or bb["km"] < C.KM_BREVE:
                     return self._json(200, {"no_aplica": True, "respuesta": "Ese registro no tiene resumen: el auto casi no se movió."})
             if not fn:
-                v = j.get("viaje") or {}
-                if ini >= 1795489200000 and not v.get("ruta"): pass      # reciente: el registro se baja del Moto en la pasada
+                if ini >= 1795489200000 and not v: pass      # reciente: el registro se baja del Moto en la pasada
                 elif v.get("ruta") or v.get("ini_lat"):
                     d = os.path.join(C.A, "moto_privado", "pedidos"); os.makedirs(d, exist_ok=True)   # tiene ubicaciones: solo en este PC
                     f = os.path.join(d, f"{ini}.json"); json.dump(v, open(f, "w")); arg_datos = ["--datos", f]

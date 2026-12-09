@@ -38,7 +38,7 @@ object Pc {
     fun generar(c: Context, inicioMs: Long, tele: Boolean, viaje: JSONObject? = null, listo: (JSONObject) -> Unit) {
         val datos = JSONObject().put("inicio_ms", inicioMs).put("tele", tele).put("personaje", Resumen.personaje(c))
         // Viajes de antes del registro del Moto: lo que la app guardó (horas, km, batería y el recorrido) para un resumen breve
-        if (viaje != null && inicioMs < Resumen.DESDE_MS) {
+        if (viaje != null && Resumen.sinRegistro(viaje)) {
             val v = JSONObject()
             for (k in listOf("inicio", "fin", "km", "minutos", "soc_salida", "soc_llegada", "ini_lat", "ini_lon", "fin_lat", "fin_lon", "temp_c"))
                 viaje.opt(k)?.takeIf { it != JSONObject.NULL }?.let { v.put(k, it) }
