@@ -191,8 +191,10 @@ def analizar(path):
     km = 0.0; prev = None
     for f in filas:
         if f["lat"] is not None and f["lon"] is not None:
-            if prev: km += 6371 * math.dist((math.radians(prev[0]), math.radians(prev[1]) * math.cos(math.radians(prev[0]))),
-                                            (math.radians(f["lat"]), math.radians(f["lon"]) * math.cos(math.radians(f["lat"]))))
+            # 9-dic: la longitud se escala con la latitud MEDIA del paso (antes cada punto con la suya: al ir al norte o al sur
+            # se sumaba un falso desplazamiento este-oeste; Valparaíso → Santiago daba 148,6 km en vez de 127)
+            if prev: km += 6371 * math.hypot(math.radians(f["lat"] - prev[0]),
+                                             math.radians(f["lon"] - prev[1]) * math.cos(math.radians((f["lat"] + prev[0]) / 2)))
             prev = (f["lat"], f["lon"])
     if km < 2: return None
     vel = [f["v"] if f["v"] is not None else f["vt"] for f in filas]

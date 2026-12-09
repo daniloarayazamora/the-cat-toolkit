@@ -198,7 +198,7 @@ def resumen(tipo, clave):
             if k == "regen": rel = abs(m[k] - mp[k]) / 50          # puntos de regeneración: 10 puntos ≈ 20 %
             mejor = (m[k] < mp[k]) == menos_es_mejor
             marca = " (igual)" if m[k] == mp[k] else (" (mejor)" if mejor else " (peor)")
-            partes.append(f"{nom}: {mp[k]}{unidad} el {nombre} anterior y {m[k]}{unidad} este{marca}")
+            partes.append(f"{nom}: {mp[k]}{unidad} {'la' if nombre == 'semana' else 'el'} {nombre} anterior y {m[k]}{unidad} {'esta' if nombre == 'semana' else 'este'}{marca}")
             cambio = max(cambio, rel)
         if partes:
             linea = "Comparado con el " + nombre + " anterior: " + "; ".join(partes) + "."
@@ -247,7 +247,7 @@ def resumen(tipo, clave):
     rutas = ruta_liviana(hs, {"semana": 0.0015, "mes": 0.003, "anio": 0.006}[tipo])
     entrada = C.random.choice([f"Llegó el resumen de tu {nombre}: {round(m['km'])} kilómetros en {m['viajes']} viajes.",
                                f"Repasemos tu {nombre}: {m['viajes']} viajes y {round(m['km'])} kilómetros.",
-                               f"{round(m['km'])} kilómetros este {nombre}. Ponte cómodo, que aquí va el resumen."])
+                               f"{round(m['km'])} kilómetros {'esta' if nombre == 'semana' else 'este'} {nombre}. Ponte cómodo, que aquí va el resumen."])
     salida = C.random.choice([f"Eso fue tu {nombre}. A seguir sumando kilómetros.", "Fin del resumen. Nos vemos en el próximo.",
                               f"Hasta aquí tu {nombre} en The Cat. Buen trabajo."])
     escenas = [dict(texto=entrada, visual="intro")] + [dict(texto=f, visual=v) for f, v in zip(frases, visuales)] + [dict(texto=salida, visual="cierre")]
