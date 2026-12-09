@@ -430,25 +430,48 @@ function terminar() {
   enlace("ant", i + 1); enlace("sig", i - 1);            // la lista va de lo más nuevo a lo más antiguo
   f.style.display = "flex"; document.getElementById("cat").focus();
 }
+// 9-dic: una sola secuencia a la vez (cada llamada vieja queda sin efecto) y la escena arranca recién cuando su voz
+// empieza a sonar; si la tele bloquea el audio, se espera el OK y se sigue desde esa misma escena (antes partía de cero)
+var gen = 0, pendiente = 0;
 function tocar(i) {
+  var g = ++gen;
+  if (audio) { try { audio.onended = audio.onerror = null; audio.pause(); } catch (e) {} }
   if (!G || i >= G.escenas.length) { hablando = false; if (G) terminar(); return; }
-  escena = i; inicio = Date.now(); dur = G.escenas[i].texto.length * 65 + 600;
-  document.getElementById("frase").textContent = G.escenas[i].texto; ajustar(document.getElementById("frase"), 3.6, 2.2);
+  var d = G.escenas[i].texto.length * 65 + 600, arrancada = false;
+  function empezar() {
+    if (g !== gen || arrancada) return; arrancada = true;
+    escena = i; inicio = Date.now(); dur = d;
+    document.getElementById("frase").textContent = G.escenas[i].texto; ajustar(document.getElementById("frase"), 3.6, 2.2);
+    if (i + 1 < G.escenas.length) { var sig = new Audio(); sig.preload = "auto"; sig.src = "voz_" + (i + 1) + ".wav"; }   // la siguiente voz se va preparando
+  }
   audio = new Audio("voz_" + i + ".wav");
   try {
     if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
     var src = ctx.createMediaElementSource(audio); analizador = ctx.createAnalyser(); analizador.fftSize = 512;
     src.connect(analizador); analizador.connect(ctx.destination);
   } catch (err) { analizador = null; }
-  audio.onplaying = function () { hablando = true; };
-  audio.onended = function () { hablando = false; setTimeout(function () { tocar(i + 1); }, 700); };
-  audio.onerror = function () { hablando = false; setTimeout(function () { tocar(i + 1); }, dur); };
+  audio.onplaying = function () { if (g !== gen) return; hablando = true; empezar(); };
+  audio.onended = function () { if (g !== gen) return; hablando = false; setTimeout(function () { if (g === gen) tocar(i + 1); }, 700); };
+  audio.onerror = function () { if (g !== gen) return; hablando = false; empezar(); setTimeout(function () { if (g === gen) tocar(i + 1); }, d); };
   var pr = audio.play();
-  if (pr && pr.catch) pr.catch(function () { document.getElementById("inicio").style.display = "flex"; });
+  if (pr && pr.then) pr.then(empezar, function () { if (g !== gen) return; gen++; pendiente = i; document.getElementById("inicio").style.display = "flex"; });
+}
+// Control remoto solo con flechas y OK: el foco salta entre los botones visibles (el navegador de la tele no lo hace solo)
+function botones() {
+  var r = [], as = document.getElementsByTagName("a");
+  for (var i = 0; i < as.length; i++) if (as[i].offsetParent !== null && as[i].style.display !== "none") r.push(as[i]);
+  return r;
 }
 document.addEventListener("keydown", function (ev) {
-  var ini = document.getElementById("inicio");
-  if ((ev.keyCode === 13 || ev.keyCode === 415 || ev.keyCode === 32) && ini.style.display !== "none") { ini.style.display = "none"; tocar(0); }
+  var k = ev.keyCode, ini = document.getElementById("inicio");
+  if ((k === 13 || k === 415 || k === 32) && ini.style.display !== "none") { ini.style.display = "none"; tocar(pendiente); ev.preventDefault(); return; }
+  if (k >= 37 && k <= 40) {
+    var bs = botones(); if (!bs.length) return;
+    var j = bs.indexOf(document.activeElement);
+    j = j < 0 ? 0 : Math.max(0, Math.min(bs.length - 1, j + (k === 37 || k === 38 ? -1 : 1)));
+    bs[j].focus(); ev.preventDefault(); return;
+  }
+  if (k === 13 && document.activeElement && document.activeElement.tagName === "A") { location.href = document.activeElement.href; ev.preventDefault(); }
 });
 var xhr = new XMLHttpRequest();
 xhr.open("GET", "guion.json");

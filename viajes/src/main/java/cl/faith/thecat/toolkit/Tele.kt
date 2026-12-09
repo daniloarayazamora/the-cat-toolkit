@@ -179,7 +179,14 @@ object Tele {
         }
         // el personaje elegido en el teléfono viaja en el # de la dirección: se pasa a cada enlace
         sb.append("""<script>var h=location.hash;var as=document.getElementsByTagName("a");for(var i=0;i<as.length;i++)as[i].href+=h;
-            var p=document.getElementById("p");if(p)p.focus();</script></body></html>""")
+            var p=document.getElementById("p");if(p)p.focus();
+            // control solo con flechas y OK: el foco salta de un resumen al otro (la tele no lo hace sola)
+            document.addEventListener("keydown",function(e){var k=e.keyCode;
+              if(k>=37&&k<=40){var j=-1;for(var i=0;i<as.length;i++)if(as[i]===document.activeElement)j=i;
+                j=j<0?0:Math.max(0,Math.min(as.length-1,j+(k===37||k===38?-1:1)));as[j].focus();
+                if(as[j].scrollIntoView)as[j].scrollIntoView(false);e.preventDefault();}
+              else if(k===13&&document.activeElement&&document.activeElement.tagName==="A"){location.href=document.activeElement.href;e.preventDefault();}});
+            </script></body></html>""")
         return sb.toString()
     }
 
