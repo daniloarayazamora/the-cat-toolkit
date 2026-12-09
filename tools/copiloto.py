@@ -711,35 +711,28 @@ def privados(moto):
     cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
     if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
 
-def videos_a_drive():
-    """Cada guion nuevo (viaje, día, semana, mes, año) como video MP4 en Drive: The Cat análisis/Videos."""
-    py = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
-    if not os.path.exists(py): return
-    hechos = estado.setdefault("videos", {})
+def guiones_a_drive():
+    """Cada guion nuevo o cambiado (viaje, día, semana, mes, año) a Drive: The Cat análisis/Guiones, con sus fondos de mapa."""
+    hechos = estado.setdefault("guiones_drive", {})
     pend = []
     for f in sorted(os.listdir(RESUMENES)):
         if not f.endswith(".json"): continue
         g = json.load(open(os.path.join(RESUMENES, f)))
-        if hechos.get(f[:-5]) != g.get("version"): pend.append((f[:-5], g))
+        if hechos.get(f) != g.get("version"): pend.append((f, g))
     if not pend: return
-    pend.sort(key=lambda x: x[1].get("inicio_ms") or 0, reverse=True); pend = pend[:3]     # de a poco: primero los más nuevos
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from drive_analisis import subir, listar, carpeta, papelera
     raiz = json.load(open(os.path.join(A, "drive_estado.json")))["raiz"]
-    vid = estado.get("carpeta_videos") or next((x["id"] for x in listar(raiz) if x.get("nombre") == "Videos"), None) or carpeta("Videos", raiz)
-    estado["carpeta_videos"] = vid
-    for clave, g in pend:
-        r = subprocess.run([py, os.path.join(os.path.dirname(os.path.abspath(__file__)), "video_resumen.py"), clave],
-                           capture_output=True, text=True, timeout=1800)
-        if r.returncode != 0: log(f"video {clave}: {r.stderr[-200:]}"); continue
-        mp4 = r.stdout.strip().splitlines()[-1]
-        nombre = f"{g.get('titulo', clave)} ({clave}).mp4"
+    gid = estado.get("carpeta_guiones") or next((x["id"] for x in listar(raiz) if x.get("nombre") == "Guiones"), None) or carpeta("Guiones", raiz)
+    estado["carpeta_guiones"] = gid
+    ya = {x.get("nombre"): x["id"] for x in listar(gid)}
+    for f, g in pend:
         try:
-            for x in listar(vid):
-                if x.get("nombre") == nombre: papelera(x["id"])
-            subir(mp4, vid, nombre, "video/mp4")
-            hechos[clave] = g.get("version"); guardar(); log(f"video {clave} en Drive")
-        except Exception as e: log(f"video {clave} a Drive: {e}")
+            for nombre, tipo in [(f, "application/json")] + [(fo["archivo"], "image/png") for fo in g.get("fondos", {}).values()]:
+                if nombre in ya: papelera(ya[nombre])
+                ya[nombre] = subir(os.path.join(RESUMENES, nombre), gid, nombre, tipo)
+            hechos[f] = g.get("version"); guardar(); log(f"guion {f} en Drive")
+        except Exception as e: log(f"guion {f} a Drive: {e}"); break
 
 def avisar_pc(moto):
     """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto y la llave de escucha.py), si cambió."""
@@ -794,8 +787,8 @@ def main():
     try:
         import periodos; periodos.pendientes()
     except Exception as e: log(f"resúmenes largos: {e}")
-    try: videos_a_drive()
-    except Exception as e: log(f"videos: {e}")
+    try: guiones_a_drive()
+    except Exception as e: log(f"guiones a Drive: {e}")
     if moto:
         subir_resumenes(moto)
         try: avisar_pc(moto)
