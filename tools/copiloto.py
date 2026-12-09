@@ -518,6 +518,16 @@ def privados(moto):
     cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
     if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
 
+def avisar_pc(moto):
+    """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto y la llave de escucha.py), si cambió."""
+    import escucha
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]; s.close()
+    d = dict(ip=ip, puerto=escucha.PUERTO, llave=escucha.llave())
+    if estado.get("pc_en_moto") == d: return
+    f = os.path.join(A, "pc.json"); json.dump(d, open(f, "w")); os.chmod(f, 0o600)
+    r = subprocess.run([ADB, "-s", moto, "push", f, "/sdcard/Android/data/cl.faith.thecat.toolkit/files/pc.json"], capture_output=True, timeout=60)
+    if r.returncode == 0: estado["pc_en_moto"] = d; guardar(); log(f"el Moto ya sabe hablarle al PC ({ip})")
+
 def subir_resumenes(moto):
     """Pasa al Moto los guiones nuevos y le avisa a la app (ella decide cuándo notificar)."""
     for f in sorted(os.listdir(RESUMENES)):
@@ -556,7 +566,10 @@ def main():
     try:
         import periodos; periodos.pendientes()
     except Exception as e: log(f"resúmenes largos: {e}")
-    if moto: subir_resumenes(moto)
+    if moto:
+        subir_resumenes(moto)
+        try: avisar_pc(moto)
+        except Exception as e: log(f"avisar al Moto la IP del PC: {e}")
 
 if __name__ == "__main__":
     main()

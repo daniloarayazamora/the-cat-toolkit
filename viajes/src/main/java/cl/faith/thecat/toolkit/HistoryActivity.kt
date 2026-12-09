@@ -172,10 +172,17 @@ class HistoryActivity : Activity() {
                 })
                 // 8-dic: el resumen animado de este viaje (lo prepara el copiloto del PC)
                 if (!Edition.amigos) Resumen.claveViaje(context, t.optLong("inicio"))?.let { k ->
-                    addView(TextView(context).apply {
-                        textSize = 15f; setTextColor(android.graphics.Color.rgb(0xE8, 0x71, 0x0A)); setPadding(0, 8, 0, 0)
-                        text = "🐱 Ver resumen del viaje"
-                        setOnClickListener { startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k)) }
+                    addView(LinearLayout(context).apply {
+                        orientation = LinearLayout.HORIZONTAL; setPadding(0, 8, 0, 0)
+                        fun link(t: String, accion: () -> Unit) = addView(TextView(context).apply {
+                            textSize = 15f; setTextColor(android.graphics.Color.rgb(0xE8, 0x71, 0x0A)); setPadding(0, 0, 48, 0)
+                            text = t; setOnClickListener { accion() }
+                        })
+                        link("📱 Ver resumen") { startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k)) }
+                        link("📺 En la tele") {
+                            android.widget.Toast.makeText(context, "Pidiéndole al PC…", android.widget.Toast.LENGTH_SHORT).show()
+                            Pc.aLaTele(context, k) { r -> android.widget.Toast.makeText(context, r, android.widget.Toast.LENGTH_LONG).show() }
+                        }
                     })
                 }
                 setOnClickListener {

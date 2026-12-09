@@ -1,0 +1,11 @@
+[Unit]
+Description=The Cat: el PC escucha al Moto por el Wi-Fi (resumen en la tele, preguntas al copiloto)
+After=network-online.target
+
+[Service]
+ExecStart=/usr/bin/python3 %h/autoinfo/tools/escucha.py
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
