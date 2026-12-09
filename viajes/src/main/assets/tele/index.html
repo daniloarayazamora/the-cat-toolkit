@@ -439,14 +439,16 @@ function terminar() {
 var gen = 0, pendiente = 0;
 function tocar(i) {
   var g = ++gen;
-  if (audio) { try { audio.onended = audio.onerror = null; audio.pause(); } catch (e) {} }
+  if (audio) { try { audio.onended = audio.onerror = null; audio.pause(); audio.removeAttribute("src"); audio.load(); } catch (e) {} }   // suelta el reproductor
   if (!G || i >= G.escenas.length) { hablando = false; if (G) terminar(); return; }
   var d = G.escenas[i].texto.length * 65 + 600, arrancada = false;
   function empezar() {
     if (g !== gen || arrancada) return; arrancada = true;
     escena = i; inicio = Date.now(); dur = d;
     document.getElementById("frase").textContent = G.escenas[i].texto; ajustar(document.getElementById("frase"), 3.6, 2.2);
-    if (i + 1 < G.escenas.length) { var sig = new Audio(); sig.preload = "auto"; sig.src = "voz_" + (i + 1) + ".wav"; }   // la siguiente voz se va preparando
+    // la siguiente voz se va preparando en el Moto con un pedido simple (no con otro reproductor: la tele tiene uno solo
+    // y un segundo audio dejaba mudo al primero)
+    if (i + 1 < G.escenas.length) { var px = new XMLHttpRequest(); px.open("GET", "voz_" + (i + 1) + ".wav"); px.send(); }
   }
   audio = new Audio("voz_" + i + ".wav");
   try {
