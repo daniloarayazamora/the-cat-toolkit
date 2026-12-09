@@ -141,15 +141,18 @@ class HistoryActivity : Activity() {
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun pedir(tele: Boolean) {
             Resumen.marcarPedido(this, ini); render()
-            Pc.generar(this, ini, tele) { r ->
-                // Si el PC no contesta, el pedido no quedó: se vuelve a "Pedir"
-                if (r.startsWith("El PC no responde") || r.startsWith("El PC todavía") || r.startsWith("Ese viaje"))
-                    Resumen.prefs(this).edit().remove("pedido_$ini").apply()
+            Pc.generar(this, ini, tele) { j ->
+                val r = j.optString("respuesta")
+                when {
+                    j.optBoolean("no_aplica") -> Resumen.marcarSinResumen(this, ini)          // no se vuelve a ofrecer
+                    // Si el PC no contesta, el pedido no quedó: se vuelve a "Pedir"
+                    r.startsWith("El PC no responde") || r.startsWith("El PC todavía") -> Resumen.prefs(this).edit().remove("pedido_$ini").apply()
+                }
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show(); render()
             }
         }
-        when (Resumen.estado(this, ini, k)) {
-            Resumen.Estado.NO_APLICA -> return null
+        when (Resumen.estado(this, ini, k, t.optDouble("km", 99.0))) {
+            Resumen.Estado.NO_APLICA -> return texto(if (ini < Resumen.DESDE_MS) "Sin resumen · antes del registro del Moto" else "Sin resumen · viaje muy corto", 12f, GRIS)
             Resumen.Estado.SIN_PEDIR -> fila.addView(chip("🐱 Pedir resumen", GRIS, relleno = false) {
                 AlertDialog.Builder(this).setTitle("Resumen de este viaje")
                     .setMessage("El PC lo prepara en unos minutos (en el Wi-Fi de la casa). Te llega un aviso cuando esté listo.")

@@ -192,7 +192,11 @@ class H(http.server.BaseHTTPRequestHandler):
             personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"
             fn = C.viaje_de(ini)
             if not fn and ini < 1795489200000:            # antes del 24-nov-2026 el Moto no grababa
-                return self._json(404, {"respuesta": "Ese viaje no tiene el registro del Moto (empezó a grabarse el 24-nov). Si es reciente, se bajará en la próxima pasada."})
+                return self._json(200, {"no_aplica": True, "respuesta": "Ese viaje no tiene resumen: es anterior al registro del Moto (24-nov)."})
+            if fn and time.time() - os.path.getmtime(os.path.join(C.A, "moto", fn)) > 900:
+                try: h = C.analizar(os.path.join(C.A, "moto", fn))
+                except Exception: h = None
+                if not h: return self._json(200, {"no_aplica": True, "respuesta": "Ese viaje no tiene resumen: es muy corto (menos de 2 km) o el auto casi no se movió."})
             arg = [sys.executable, os.path.join(AQUI, "copiloto.py"), "--generar", str(ini)] + (["--tele", personaje] if j.get("tele") else [])
             subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return self._json(200, {"respuesta": "El PC lo está preparando (unos minutos; si está ocupado con otros, espera su turno). Te llega un aviso cuando esté"

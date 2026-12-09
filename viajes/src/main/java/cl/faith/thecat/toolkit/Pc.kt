@@ -35,8 +35,8 @@ object Pc {
     }
 
     /** El viaje aún no tiene resumen: el PC lo prepara ahora y avisa (y lo abre en la tele si [tele]). */
-    fun generar(c: Context, inicioMs: Long, tele: Boolean, listo: (String) -> Unit) =
-        pedir(c, "/generar", JSONObject().put("inicio_ms", inicioMs).put("tele", tele).put("personaje", Resumen.personaje(c))) { listo(it.optString("respuesta")) }
+    fun generar(c: Context, inicioMs: Long, tele: Boolean, listo: (JSONObject) -> Unit) =
+        pedir(c, "/generar", JSONObject().put("inicio_ms", inicioMs).put("tele", tele).put("personaje", Resumen.personaje(c)), listo = listo)
 
     fun aLaTele(c: Context, clave: String, listo: (String) -> Unit) =
         pedir(c, "/tele", JSONObject().put("clave", clave).put("personaje", Resumen.personaje(c))) { listo(it.optString("respuesta")) }
