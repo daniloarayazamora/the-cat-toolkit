@@ -27,6 +27,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -669,31 +670,48 @@ class EscenaView(c: Context) : View(c) {
         val pf = if (zoom != null && zoom.length() > 3) (0 until zoom.length()).map { zoom.getJSONArray(it) }
                  else (0 until todo.length()).map { todo.getJSONArray(it) }.filter { it.getDouble(0) in max(0.0, km0 - max(0.4, largo * 1.5))..(km1 + max(0.4, largo * 1.5)) }
         if (pf.size < 3) return
-        val k0 = pf.first().getDouble(0); val k1 = pf.last().getDouble(0)
-        val mn = pf.minOf { it.getDouble(1) }; val esc = max(pf.maxOf { it.getDouble(1) } - mn, 40.0)
+        // 10-dic: perfil alisado (es un concepto): sin puntas ni quiebres bajo el auto
+        val sv = suavizar(pf.map { it.getDouble(0) to it.getDouble(1) })
+        val k0 = sv.first().first; val k1 = sv.last().first
+        val mn = sv.minOf { it.second }; val esc = max(sv.maxOf { it.second } - mn, 40.0)
         val w = width.toFloat(); val h = height.toFloat(); val r = RectF(16 * d, 62 * d, w - 16 * d, h * 0.64f)
         fun X(k: Double) = (r.left + (k - k0) / (k1 - k0) * r.width()).toFloat()
         fun Y(m: Double) = (r.bottom - (m - mn) / esc * r.height()).toFloat()
+        fun P(k: Double): Pair<Float, Float> { val kk = k.coerceIn(k0, k1); return X(kk) to Y(enKm(sv, kk)) }
         texto(cv, if (sube) "La subida más empinada" else "La bajada más brava", w / 2, 28 * d, 17f, col, true)
-        val area = Path().apply { moveTo(X(pf[0].getDouble(0)), r.bottom)
-            pf.forEach { lineTo(X(it.getDouble(0)), Y(it.getDouble(1))) }; lineTo(X(pf.last().getDouble(0)), r.bottom); close() }
+        val area = Path().apply { moveTo(X(k0), r.bottom); sv.forEach { lineTo(X(it.first), Y(it.second)) }; lineTo(X(k1), r.bottom); close() }
         pa.style = Paint.Style.FILL
         pa.shader = android.graphics.LinearGradient(0f, r.top, 0f, r.bottom, Color.argb(140, 30, 136, 229), Color.argb(15, 30, 136, 229), android.graphics.Shader.TileMode.CLAMP)
         cv.drawPath(area, pa); pa.shader = null
-        val kf = km0 + largo * ease(min(1f, 0.05f + p * 1.4f))
-        val path = Path(); var punta: Pair<Float, Float>? = null; var antes: Pair<Float, Float>? = null
-        pf.filter { it.getDouble(0) in km0..kf }.forEach {
-            val xy = X(it.getDouble(0)) to Y(it.getDouble(1)); if (punta == null) path.moveTo(xy.first, xy.second) else path.lineTo(xy.first, xy.second); antes = punta; punta = xy
-        }
-        pa.style = Paint.Style.STROKE; pa.strokeWidth = 6 * d; pa.strokeCap = Paint.Cap.ROUND; pa.color = col
+        // el tramo avanza en forma continua (la punta no salta de punto en punto)
+        val kf = km0 + largo * ease(min(1f, 0.05f + p * 1.4f)); val a0 = P(km0); val fr = P(kf)
+        val path = Path().apply { moveTo(a0.first, a0.second); sv.filter { it.first > km0 && it.first < kf }.forEach { lineTo(X(it.first), Y(it.second)) }; lineTo(fr.first, fr.second) }
+        pa.style = Paint.Style.STROKE; pa.strokeWidth = 6 * d; pa.strokeCap = Paint.Cap.ROUND; pa.strokeJoin = Paint.Join.ROUND; pa.color = col
         cv.drawPath(path, pa); pa.style = Paint.Style.FILL
-        // 9-dic: autito propio, mirando hacia donde avanza e inclinado con la cuesta
-        punta?.let { (x, y) ->
-            val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
-            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.translate(-42 * d * 0.327f, 0f); autito(cv, 42 * d, 3 * d); cv.restore()   // la rueda delantera en la punta
-        }
+        // el auto apoya las dos ruedas en la curva: la delantera en la punta, la trasera a una distancia entre ejes
+        val L = 42 * d; val ejes = 0.654f * L; val paso = (k1 - k0) / 600; var kr = kf; var tr = fr
+        while (kr > k0) { kr -= paso; tr = P(kr); if (hypot(fr.first - tr.first, fr.second - tr.second) >= ejes) break }
+        var ang = atan2(fr.second - tr.second, fr.first - tr.first)
+        if (hypot(fr.first - tr.first, fr.second - tr.second) < ejes * 0.5f) { val fa = P(kf + paso * 20); ang = atan2(fa.second - fr.second, fa.first - fr.first) }
+        cv.save(); cv.translate(fr.first, fr.second); cv.rotate(Math.toDegrees(ang.toDouble()).toFloat()); cv.translate(-L * 0.327f, 0f); autito(cv, L, 3 * d); cv.restore()
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)
+    }
+
+    /** Alisa un perfil (km, m) con una media gaussiana (ventana según la cantidad de puntos); conserva los km. */
+    private fun suavizar(pf: List<Pair<Double, Double>>): List<Pair<Double, Double>> {
+        val n = pf.size; val hw = max(2, Math.round(n / 25f))
+        return pf.indices.map { i ->
+            var sm = 0.0; var sw = 0.0
+            for (j in max(0, i - 2 * hw)..min(n - 1, i + 2 * hw)) { val wt = Math.exp(-Math.pow((j - i).toDouble() / hw, 2.0)); sm += wt * pf[j].second; sw += wt }
+            pf[i].first to sm / sw
+        }
+    }
+
+    /** Altura interpolada del perfil en el km k. */
+    private fun enKm(pf: List<Pair<Double, Double>>, k: Double): Double {
+        for (i in 1 until pf.size) if (pf[i].first >= k) { val a = pf[i - 1]; val b = pf[i]; val f = if (b.first > a.first) (k - a.first) / (b.first - a.first) else 0.0; return a.second + (b.second - a.second) * f }
+        return pf.last().second
     }
 
     /** Autito propio: The Cat (JAC e-JS1 crema con techo, pilares y cola negros), de perfil, con la silueta medida sobre

@@ -359,36 +359,51 @@ function record(x, W, H, p) {
   texto(x, "🏆 " + fmt(r.km) + " km · " + r.fecha.split(" ").slice(0, 2).join(" "), W / 2, H * 0.93, 52, "#fff", true);
 }
 
+/** Alisa un perfil [[km, m], ...] con una media gaussiana (ventana según la cantidad de puntos); conserva los km. */
+function suavizar(pf) {
+  var n = pf.length, h = Math.max(2, Math.round(n / 25)), out = [], i, j;
+  for (i = 0; i < n; i++) {
+    var sm = 0, sw = 0;
+    for (j = Math.max(0, i - 2 * h); j <= Math.min(n - 1, i + 2 * h); j++) { var w = Math.exp(-Math.pow((j - i) / h, 2)); sm += w * pf[j][1]; sw += w; }
+    out.push([pf[i][0], sm / sw]);
+  }
+  return out;
+}
+/** Altura interpolada del perfil en el km k. */
+function enKm(pf, k) {
+  for (var i = 1; i < pf.length; i++) if (pf[i][0] >= k) { var a = pf[i - 1], b = pf[i], f = b[0] > a[0] ? (k - a[0]) / (b[0] - a[0]) : 0; return a[1] + (b[1] - a[1]) * f; }
+  return pf[pf.length - 1][1];
+}
 function cuestas(x, W, H, p, cual) {
   var c = G.cuestas; if (!c || !c.perfil || c.perfil.length < 3) return;
   var t = c[cual]; if (!t) return;
   var sube = cual === "subida", col = sube ? "rgb(250,150,40)" : "rgb(80,210,240)";
   var largo = t.km1 - t.km0, k0 = Math.max(0, t.km0 - Math.max(0.4, largo * 1.5)), k1 = t.km1 + Math.max(0.4, largo * 1.5);
   var pf = (t.zoom && t.zoom.length > 3) ? t.zoom : c.perfil.filter(function (q) { return q[0] >= k0 && q[0] <= k1; }); if (pf.length < 3) return;
+  pf = suavizar(pf);   // 10-dic: perfil alisado (es un concepto): sin puntas ni quiebres bajo el auto
   k0 = pf[0][0]; k1 = pf[pf.length - 1][0];
   var mn = 1e9, mx = -1e9, i;
   for (i = 0; i < pf.length; i++) { mn = Math.min(mn, pf[i][1]); mx = Math.max(mx, pf[i][1]); }
   var esc = Math.max(mx - mn, 40), r = [60, 200, W - 120, H * 0.48];
   function X(k) { return r[0] + (k - k0) / (k1 - k0) * r[2]; }
   function Y(m) { return r[1] + r[3] - (m - mn) / esc * r[3]; }
+  function P(k) { k = Math.max(k0, Math.min(k1, k)); return [X(k), Y(enKm(pf, k))]; }
   texto(x, sube ? "La subida más empinada" : "La bajada más brava", W / 2, 90, 52, col, true);
   var gr = x.createLinearGradient(0, r[1], 0, r[1] + r[3]); gr.addColorStop(0, "rgba(30,136,229,.55)"); gr.addColorStop(1, "rgba(30,136,229,.06)");
   x.fillStyle = gr; x.beginPath(); x.moveTo(X(pf[0][0]), r[1] + r[3]);
   for (i = 0; i < pf.length; i++) x.lineTo(X(pf[i][0]), Y(pf[i][1]));
   x.lineTo(X(pf[pf.length - 1][0]), r[1] + r[3]); x.closePath(); x.fill();
-  var q = ease(Math.min(1, 0.05 + p * 1.4)), kf = t.km0 + largo * q, punta = null, antes = null;
-  x.strokeStyle = col; x.lineWidth = 16; x.lineCap = "round"; x.beginPath();
-  for (i = 0; i < pf.length; i++) {
-    if (pf[i][0] < t.km0 || pf[i][0] > kf) continue;
-    var px = X(pf[i][0]), py = Y(pf[i][1]);
-    if (!punta) x.moveTo(px, py); else x.lineTo(px, py); antes = punta; punta = [px, py];
-  }
-  x.stroke();
-  // 9-dic: autito propio (no el emoji), mirando hacia donde avanza e inclinado con la cuesta
-  if (punta) {
-    var ang = antes ? Math.atan2(punta[1] - antes[1], punta[0] - antes[0]) : 0;
-    autito(x, punta[0], punta[1], ang, 115, 8);
-  }
+  // el tramo avanza en forma continua (la punta no salta de punto en punto)
+  var q = ease(Math.min(1, 0.05 + p * 1.4)), kf = t.km0 + largo * q, a0 = P(t.km0), fr = P(kf);
+  x.strokeStyle = col; x.lineWidth = 16; x.lineCap = "round"; x.lineJoin = "round"; x.beginPath(); x.moveTo(a0[0], a0[1]);
+  for (i = 0; i < pf.length; i++) if (pf[i][0] > t.km0 && pf[i][0] < kf) x.lineTo(X(pf[i][0]), Y(pf[i][1]));
+  x.lineTo(fr[0], fr[1]); x.stroke();
+  // el auto apoya las dos ruedas en la curva: la delantera en la punta, la trasera donde la curva queda a una distancia entre ejes
+  var L = 115, ejes = 0.654 * L, kr = kf, tr = fr, paso = (k1 - k0) / 600;
+  while (kr > k0) { kr -= paso; tr = P(kr); if (Math.hypot(fr[0] - tr[0], fr[1] - tr[1]) >= ejes) break; }
+  var ang = Math.atan2(fr[1] - tr[1], fr[0] - tr[0]);
+  if (Math.hypot(fr[0] - tr[0], fr[1] - tr[1]) < ejes * 0.5) { var fa = P(kf + paso * 20); ang = Math.atan2(fa[1] - fr[1], fa[0] - fr[0]); }
+  autito(x, fr[0], fr[1], ang, L, 8);
   texto(x, fmt(t.grados) + "°", W / 2, H * 0.8, 110, col, true);
   texto(x, t.largo_m + " m · " + t.desnivel_m + " m de desnivel · " + t.lugar.split(",")[0] + " · " + t.hora, W / 2, H * 0.9, 36, GRIS);
 }
