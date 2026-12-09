@@ -19,7 +19,7 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Fotos de lugares (doble toque en la ventanita): JPEG 1:1 en la galería del teléfono, carpeta Imágenes/Lugares
+ * Fotos de lugares (botón flotante 📷, [FotoBoton]): JPEG 1:1 en la galería del teléfono, carpeta Imágenes/Lugares
  * (aparecen en Google Fotos y NO se borran al desinstalar la app). Las coordenadas van dentro de la foto (EXIF, con
  * el link de Maps en la descripción) y además en un índice de la app (files/fotos.json) para leerlas rápido.
  * Si la app se reinstala, el índice se pierde y las coordenadas se vuelven a leer del EXIF (pide permiso de fotos).

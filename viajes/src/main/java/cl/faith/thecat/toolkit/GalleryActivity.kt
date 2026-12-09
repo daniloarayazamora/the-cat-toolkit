@@ -51,7 +51,7 @@ class GalleryActivity : Activity() {
         if (photos.isEmpty()) {
             list.addView(TextView(this).apply {
                 textSize = 15f; setPadding(0, 24, 0, 0)
-                text = "Todavía no hay fotos.\n\nDoble toque en la ventanita mientras manejas: saca una foto cuadrada con la cámara trasera y guarda dónde estabas.\n\n" +
+                text = "Todavía no hay fotos.\n\nToca el botón flotante 📷 (se pone con \"📷 Fotos\" en la pantalla principal): saca una foto cuadrada con la cámara trasera y guarda dónde estabas.\n\n" +
                     "Quedan en la galería del teléfono (Imágenes › Lugares) y no se borran si desinstalas la app."
             })
             return

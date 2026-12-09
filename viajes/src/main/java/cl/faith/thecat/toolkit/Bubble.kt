@@ -19,7 +19,7 @@ import kotlin.math.abs
  * y SUBE/BAJA/PLANO con el color del tramo (naranjo sube, verde baja, blanco plano). A la derecha: la montañita de
  * 500 m atrás y 4 km adelante con tu posición ([HorizonView]) y, debajo, las velocidades sugeridas.
  * Ocupa todo el ancho de la pantalla; se arrastra solo hacia arriba o abajo (recuerda la altura); un toque abre
- * la pantalla de manejo y un doble toque saca una foto del lugar ([SnapActivity]).
+ * la pantalla de manejo (9-dic: al tiro; las fotos del lugar ahora van en el botón flotante [FotoBoton]).
  * Requiere el permiso "Mostrar sobre otras apps".
  */
 @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
@@ -64,12 +64,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
     /** Dónde va la barrita del Sidekick: justo debajo (8-dic: la barra ahora es de [Drive] y se ve aunque la ventanita no). */
     val barY get() = params.y + params.height + (6 * density).toInt()
     val visible get() = shown
-    private var lastTapMs = 0L
-    private val openDrive = Runnable {
-        lastTapMs = 0L
-        c.startActivity(Intent(c, DriveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }
-    private companion object { const val DOUBLE_TAP_MS = 350L }
+    private fun openDrive() = c.startActivity(Intent(c, DriveActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     init {
         var downY = 0f; var startY = 0; var moved = false
@@ -88,15 +83,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (moved) prefs.edit().putInt("bubble_y", params.y).apply()
-                    else if (e.eventTime - lastTapMs < DOUBLE_TAP_MS) {
-                        // Doble toque: foto del lugar
-                        view.removeCallbacks(openDrive); lastTapMs = 0L
-                        c.startActivity(Intent(c, SnapActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } else {
-                        // Un toque: abre Manejo, pero espera por si viene el segundo toque
-                        lastTapMs = e.eventTime
-                        view.postDelayed(openDrive, DOUBLE_TAP_MS)
-                    }
+                    else openDrive()   // un toque: la pantalla de Manejo
                 }
             }
             true
@@ -119,7 +106,8 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         val strip = Drive.hints.isNotEmpty()
         horizon.showStrip = strip
         val h = if (strip) tall else short
-        if (params.height != h) { params.height = h; if (shown) runCatching { wm.updateViewLayout(view, params) } }
+        // 9-dic: al cambiar de alto, la barrita del Sidekick se reacomoda debajo (antes quedaba montada o separada)
+        if (params.height != h) { params.height = h; if (shown) runCatching { wm.updateViewLayout(view, params) }; onMoved() }
         horizon.gapM = Drive.horizonGapM; horizon.gapText = Drive.horizonGapText
         // Si el sistema la quitó (cambio de pantalla, reinicio de la vista), volver a ponerla
         if (shown && !view.isAttachedToWindow && view.parent == null) shown = false
@@ -130,6 +118,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
             params.x = 0; params.y = params.y.coerceIn(0, maxY)
             runCatching { wm.addView(view, params); shown = true }
                 .onFailure { Events.add("ventanita no se pudo mostrar: ${it.message}") }
+            if (shown) onMoved()   // la barrita del Sidekick pasa a seguirla
         }
     }
 

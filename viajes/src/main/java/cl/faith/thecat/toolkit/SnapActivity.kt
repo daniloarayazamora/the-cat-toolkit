@@ -23,7 +23,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
- * Foto rápida (doble toque en la ventanita): abre la cámara trasera, espera un momento a que enfoque, saca la foto,
+ * Foto rápida (botón flotante 📷, [FotoBoton]): abre la cámara trasera, espera un momento a que enfoque, saca la foto,
  * la recorta cuadrada (1:1, el centro), la guarda con las coordenadas del momento del toque y se cierra sola.
  */
 class SnapActivity : ComponentActivity() {

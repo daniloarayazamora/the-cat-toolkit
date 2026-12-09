@@ -187,6 +187,17 @@ class MainActivity : Activity() {
                 text = "➕ Registrar carga"
                 setOnClickListener { ManualCharge.show(this@MainActivity) { render() } }
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            // 9-dic: botón flotante de fotos del lugar (se bota arrastrándolo a la ✕; aquí se vuelve a poner)
+            addView(Button(context).apply {
+                isAllCaps = false; textSize = 17f
+                text = if (FotoBoton.visible) "📷 Quitar" else "📷 Fotos"
+                setOnClickListener {
+                    if (FotoBoton.visible) FotoBoton.hide()
+                    else if (!FotoBoton.show(this@MainActivity))
+                        Toast.makeText(this@MainActivity, "Falta el permiso \"Mostrar sobre otras apps\"", Toast.LENGTH_LONG).show()
+                    render()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 0.8f))
         })
         chargerCard()
         // Barra del Sidekick (la misma que va bajo la ventanita de Manejo): antena, pilas, velocidad, verboso y viaje

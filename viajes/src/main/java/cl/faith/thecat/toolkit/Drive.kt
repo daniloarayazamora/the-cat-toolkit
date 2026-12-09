@@ -149,6 +149,7 @@ object Drive {
         loadKnown()
         watchForDriving()
         CarLink.watch(app) { on -> main.post { onCarLink(on) } }
+        main.post { runCatching { FotoBoton.restore(app) } }   // 9-dic: el botón flotante de fotos, si estaba puesto
     }
 
     /** Te desconectaste de Android Auto en este viaje: se termina apenas el auto esté detenido. */
@@ -1013,19 +1014,23 @@ object Drive {
         (modoBtn ?: ModoBoton(app) { m -> onModo(m) }.also { modoBtn = it }).show()
     }
 
-    /** La barrita va bajo la ventanita si está; si no, donde estaría la ventanita. */
+    /**
+     * La barrita va pegada bajo la ventanita si está (la sigue); sola, en su propia posición ("bar_y", 9-dic: antes
+     * compartía la de la ventanita y saltaba al aparecer o desaparecer la ventanita).
+     */
     private fun placeBar() {
         val b = bubble?.takeIf { it.visible }
-        val y = b?.barY ?: prefs(app).getInt("bubble_y", (160 * app.resources.displayMetrics.density).toInt())
+        val dp = app.resources.displayMetrics.density
+        val y = b?.barY ?: prefs(app).getInt("bar_y", prefs(app).getInt("bubble_y", (160 * dp).toInt()) + (156 * dp).toInt())
         (camBar ?: CamBar(app) { ny, fin -> dragBar(ny, fin) }.also { camBar = it }).show(y)
     }
 
-    /** Arrastrando la barrita: con la ventanita visible se mueven juntas; sin ella, la barrita sola (misma posición guardada). */
+    /** Arrastrando la barrita: con la ventanita visible se mueven juntas; sin ella, la barrita sola (con su posición propia). */
     private fun dragBar(y: Int, fin: Boolean) {
         val b = bubble?.takeIf { it.visible }
         if (b != null) { b.moveForBar(y, fin); return }
         camBar?.show(y)
-        if (fin) prefs(app).edit().putInt("bubble_y", y).apply()
+        if (fin) prefs(app).edit().putInt("bar_y", y).apply()
     }
 
     private fun onModo(m: Modo) {
