@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""
+El resumen del día en la tele LG: arma una carpeta con la página animada (tele_resumen.html), el guion, los mapas y la
+voz de cada frase (Piper, voz neural local en español), la sirve desde el PC por la red de la casa (20 min) y le dice
+a la tele que la abra en su navegador.
+
+  tele_resumen.py [AAAAMMDD] [personaje]     # por omisión el último resumen; personaje: visor | gato | luces
+
+Usa el venv ~/.local/share/thecat-venv (piper-tts, websocket-client) y la voz en ~/ia/voces.
+"""
+import functools, http.server, json, os, re, shutil, socket, subprocess, sys, time
+
+A = os.path.expanduser("~/thecat-analisis")
+RESUMENES, SALIDA = os.path.join(A, "resumenes"), os.path.join(A, "tele")
+VOZ = os.path.expanduser("~/ia/voces/es_MX-claude-high.onnx")
+PY = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
+AQUI = os.path.dirname(os.path.abspath(__file__))
+PUERTO = 8342
+
+
+def para_voz(t):
+    """Lo que la voz lee mejor escrito: unidades y horas."""
+    t = re.sub(r"(\d{1,2}):(\d{2})", lambda m: f"{int(m[1])} {m[2]}" if m[2] != "00" else f"{int(m[1])} en punto", t)
+    t = t.replace("km/h", "kilómetros por hora").replace(" km", " kilómetros").replace("%", " por ciento").replace("°", " grados")
+    return t
+
+
+def armar(dia):
+    g = json.load(open(os.path.join(RESUMENES, f"{dia}.json")))
+    d = os.path.join(SALIDA, dia)
+    os.makedirs(d, exist_ok=True)
+    shutil.copy(os.path.join(AQUI, "tele_resumen.html"), os.path.join(d, "index.html"))
+    json.dump(g, open(os.path.join(d, "guion.json"), "w"), ensure_ascii=False)
+    for fo in g.get("fondos", {}).values():
+        shutil.copy(os.path.join(RESUMENES, fo["archivo"]), d)
+    for i, e in enumerate(g["escenas"]):
+        wav = os.path.join(d, f"voz_{i}.wav")
+        marca = wav + ".txt"
+        if os.path.exists(wav) and os.path.exists(marca) and open(marca).read() == e["texto"]: continue
+        subprocess.run([PY, "-m", "piper", "-m", VOZ, "-f", wav, "--length-scale", "1.05"], input=para_voz(e["texto"]).encode(),
+                       check=True, capture_output=True)
+        open(marca, "w").write(e["texto"])
+    return d
+
+
+def ip_local():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]; s.close()   # no envía nada: solo elige la interfaz de la red de la casa
+    return ip
+
+
+def servir(d, minutos=20):
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), functools.partial(http.server.SimpleHTTPRequestHandler, directory=d))
+    srv.timeout = 1
+    fin = time.time() + minutos * 60
+    while time.time() < fin: srv.handle_request()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2 and sys.argv[1] == "--servir": servir(sys.argv[2]); sys.exit()
+    dias = sorted(f[:-5] for f in os.listdir(RESUMENES) if re.fullmatch(r"\d{8}\.json", f))
+    dia = next((a for a in sys.argv[1:] if re.fullmatch(r"\d{8}", a)), dias[-1] if dias else None)
+    if not dia: sys.exit("No hay resúmenes todavía")
+    personaje = next((a for a in sys.argv[1:] if a in ("visor", "gato", "luces")), "visor")
+    d = armar(dia)
+    pidf = os.path.join(SALIDA, "servidor.pid")                       # un solo servidor a la vez
+    try: os.kill(int(open(pidf).read()), 15); time.sleep(0.5)
+    except Exception: pass
+    pr = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--servir", d], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                          start_new_session=True)
+    open(pidf, "w").write(str(pr.pid))
+    time.sleep(1)
+    url = f"http://{ip_local()}:{PUERTO}/index.html?v={int(time.time())}#{personaje}"
+    subprocess.run([PY, os.path.join(AQUI, "tele.py"), "abrir", url], check=True)
+    print("en la tele:", url)

@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<!-- Resumen del día en la tele (LG webOS 4: Chromium viejo, JS sin "?." ni "??"). La voz viene en WAV por escena
+     (generada en el PC); la boca del personaje sigue el volumen real del audio. -->
+<html lang="es"><head><meta charset="utf-8"><title>The Cat · Resumen del día</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0e1116; color: #fff; font-family: "LG Smart UI", Roboto, Arial, sans-serif; overflow: hidden; }
+  #titulo { position: absolute; left: 4vw; top: 3vh; font-size: 5.2vh; font-weight: bold; }
+  #resumen { position: absolute; left: 4vw; top: 10.5vh; font-size: 3vh; color: #aab2bd; }
+  #personaje { position: absolute; left: 2vw; top: 17vh; width: 36vw; height: 44vh; }
+  #frase { position: absolute; left: 4vw; top: 63vh; width: 32vw; font-size: 3.6vh; line-height: 1.35; }
+  #escena { position: absolute; left: 40vw; top: 5vh; width: 57vw; height: 90vh; border-radius: 1.5vh; background: #161b22; }
+  #inicio { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 5vh; background: rgba(0,0,0,.6); }
+</style></head>
+<body>
+<div id="titulo"></div><div id="resumen"></div>
+<canvas id="personaje"></canvas><div id="frase"></div><canvas id="escena"></canvas>
+<div id="inicio" style="display:none">Presiona OK para reproducir</div>
+<script>
+var G = null, escena = 0, inicio = Date.now(), dur = 4000, audio = null, analizador = null, nivel = 0, hablando = false;
+var PERSONAJE = (location.hash.replace("#", "") || "visor");
+var AZUL = "rgb(30,136,229)", VERDE = "rgb(67,196,99)", ROJO = "rgb(230,70,60)", NARANJO = "#E8710A", GRIS = "#aab2bd";
+var imgs = {};
+
+// Resolución fija (los tamaños del dibujo están pensados para 1100 px de ancho); el CSS la escala a la pantalla
+function lienzo(id, ancho) {
+  var c = document.getElementById(id), r = c.getBoundingClientRect();
+  c.width = ancho; c.height = Math.round(ancho * r.height / r.width); return c;
+}
+var cp = lienzo("personaje", 700), ce = lienzo("escena", 1100);
+var xp = cp.getContext("2d"), xe = ce.getContext("2d");
+function ease(x) { x = Math.max(0, Math.min(1, x)); return (1 - Math.cos(Math.PI * x)) / 2; }
+
+// ------------------------------------------------------------------ personaje
+var t0 = Date.now(), parpadeo = 0;
+function barrido(x, r, n, t) {
+  x.fillStyle = "#0c0c0e"; redondo(x, r[0], r[1], r[2], r[3], r[3] / 3); x.fill();
+  var vel = hablando ? 3.4 : 1.9, pos = (Math.sin(t * vel) + 1) / 2 * (n - 1), dir = Math.cos(t * vel);
+  var gap = r[2] * 0.012, w = (r[2] - gap * (n + 1)) / n, brillo = hablando ? 0.55 + 0.45 * nivel : 0.45;
+  for (var j = 0; j < n; j++) {
+    var d = j - pos, atras = dir > 0 ? -d : d, k;
+    if (Math.abs(d) < 0.6) k = 1; else if (atras > 0) k = Math.max(0, 1 - atras / 3.2) * 0.7; else k = Math.max(0, 1 - Math.abs(d) / 0.9) * 0.5;
+    k *= brillo;
+    x.fillStyle = "rgb(" + Math.round(40 + 215 * k) + "," + Math.round(8 + 30 * k * k) + "," + Math.round(6 + 20 * k * k) + ")";
+    redondo(x, r[0] + gap + j * (w + gap), r[1] + r[3] * 0.22, w, r[3] * 0.56, w / 4); x.fill();
+  }
+}
+function redondo(x, a, b, w, h, r) {
+  x.beginPath(); x.moveTo(a + r, b); x.lineTo(a + w - r, b); x.quadraticCurveTo(a + w, b, a + w, b + r); x.lineTo(a + w, b + h - r);
+  x.quadraticCurveTo(a + w, b + h, a + w - r, b + h); x.lineTo(a + r, b + h); x.quadraticCurveTo(a, b + h, a, b + h - r);
+  x.lineTo(a, b + r); x.quadraticCurveTo(a, b, a + r, b); x.closePath();
+}
+function tri(x, p) { x.beginPath(); x.moveTo(p[0], p[1]); x.lineTo(p[2], p[3]); x.lineTo(p[4], p[5]); x.closePath(); x.fill(); }
+function ovalo(x, cx, cy, rx, ry) { x.beginPath(); x.ellipse(cx, cy, Math.max(0.01, rx), Math.max(0.01, ry), 0, 0, 2 * Math.PI); x.fill(); }
+
+function dibujarPersonaje() {
+  var ahora = Date.now(), t = (ahora - t0) / 1000, W = cp.width, H = cp.height, x = xp;
+  // Nivel de la boca: volumen real del audio
+  if (analizador && hablando) {
+    var buf = new Uint8Array(analizador.fftSize); analizador.getByteTimeDomainData(buf);
+    var s = 0; for (var i = 0; i < buf.length; i++) { var v = (buf[i] - 128) / 128; s += v * v; }
+    var rms = Math.sqrt(s / buf.length); nivel += (Math.min(1, rms * 5) - nivel) * 0.5;
+  } else nivel *= 0.8;
+  x.clearRect(0, 0, W, H);
+  if (PERSONAJE === "luces") {
+    var bw = Math.min(W * 0.9, H * 3.4), bh = bw / 5.5;
+    barrido(x, [(W - bw) / 2, (H - bh) / 2, bw, bh], 10, t);
+    return;
+  }
+  if (!parpadeo || ahora > parpadeo + 4200) parpadeo = ahora;
+  var ph = (ahora - parpadeo) / 90, ojos = Math.max(0.08, Math.min(1, ph < 1 ? 1 - ph : (ph < 2 ? ph - 1 : 1)));
+  var s = Math.min(W, H) / 24, dy = Math.sin(t * 2.2) * 0.25 * s * (hablando ? 1.6 : 1);
+  x.save(); x.translate(W / 2 - 12 * s, H / 2 - 12 * s + dy); x.scale(s, s);
+  x.fillStyle = NARANJO; ovalo(x, 12, 12, 10, 10);
+  x.fillStyle = "#222"; tri(x, [6.2, 11.5, 6.6, 5.2, 10.6, 8.4]); tri(x, [17.8, 11.5, 17.4, 5.2, 13.4, 8.4]); ovalo(x, 12, 13.6, 6.2, 5.6);
+  x.fillStyle = "#F4A259"; tri(x, [7.3, 9.6, 7.5, 6.8, 9.3, 8.3]); tri(x, [16.7, 9.6, 16.5, 6.8, 14.7, 8.3]);
+  if (PERSONAJE !== "visor") {
+    var mira = Math.sin(t * 0.7) * 0.15;
+    [9.6, 14.4].forEach(function (ex) {
+      x.fillStyle = "#FFD54F"; ovalo(x, ex, 12.9, 1, 1.3 * ojos);
+      if (ojos > 0.3) { x.fillStyle = "#222"; ovalo(x, ex + mira, 12.9, 0.22, 1 * ojos); }
+    });
+  }
+  x.fillStyle = "#F48FB1"; tri(x, [11.3, 15.2, 12.7, 15.2, 12, 16]);
+  if (nivel > 0.06) { x.fillStyle = "#8E242E"; ovalo(x, 12, 16.35 + 0.62 * nivel, 0.55 + 0.3 * nivel, 0.12 + 0.62 * nivel); }
+  x.strokeStyle = "#fff"; x.lineWidth = 0.3; x.lineCap = "round";
+  [[8.2, 15.6, 4.6, 15], [8.2, 16.4, 4.8, 16.9], [15.8, 15.6, 19.4, 15], [15.8, 16.4, 19.2, 16.9]].forEach(function (l) {
+    x.beginPath(); x.moveTo(l[0], l[1]); x.lineTo(l[2], l[3]); x.stroke();
+  });
+  x.restore();
+  if (PERSONAJE === "visor") {
+    var cx = W / 2, cy = H / 2 - 12 * s + 12.9 * s + dy;
+    barrido(x, [cx - 4.6 * s, cy - 1.25 * s, 9.2 * s, 2.5 * s], 8, t);
+  }
+}
+
+// ------------------------------------------------------------------ escenas
+function texto(x, s, px, py, tam, color, negrita, alin) {
+  x.fillStyle = color; x.font = (negrita ? "bold " : "") + Math.round(tam) + "px Roboto, Arial, sans-serif";
+  x.textAlign = alin || "center"; x.fillText(s, px, py);
+}
+function mercY(lat) { return Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)); }
+
+function mapa(x, r, p, cual) {
+  var rutas = G.rutas, la0 = 90, la1 = -90, lo0 = 180, lo1 = -180, total = 0, i, j;
+  for (i = 0; i < rutas.length; i++) { total += rutas[i].length; for (j = 0; j < rutas[i].length; j++) {
+    var q = rutas[i][j]; la0 = Math.min(la0, q[0]); la1 = Math.max(la1, q[0]); lo0 = Math.min(lo0, q[1]); lo1 = Math.max(lo1, q[1]); } }
+  if (total < 2) return null;
+  var fo = G.fondos && G.fondos[cual], img = fo && imgs[cual];
+  if (fo) { la0 = fo.caja[0]; lo0 = fo.caja[1]; la1 = fo.caja[2]; lo1 = fo.caja[3]; }
+  var m = fo ? 0 : 30, wx = (lo1 - lo0) * Math.PI / 180, hy = mercY(la1) - mercY(la0);
+  var esc = Math.min((r[2] - 2 * m) / wx, (r[3] - 2 * m) / hy);
+  var ox = r[0] + r[2] / 2 - wx * esc / 2, oy = r[1] + r[3] / 2 - hy * esc / 2;
+  function proy(la, lo) { return [ox + (lo - lo0) * Math.PI / 180 * esc, oy + (mercY(la1) - mercY(la)) * esc]; }
+  x.save(); x.beginPath(); x.rect(r[0], r[1], r[2], r[3]); x.clip();
+  if (img && img.complete) { x.globalAlpha = cual === "foco" ? 1 : ease(p * 4); x.drawImage(img, ox, oy, wx * esc, hy * esc); x.globalAlpha = 1; }
+  var dibujar = cual === "foco" ? total : Math.floor(ease(Math.min(1, p * 1.4)) * total), n = 0, punta = null;
+  x.lineCap = "round"; x.lineJoin = "round";
+  for (i = 0; i < rutas.length; i++) {
+    x.beginPath();
+    for (j = 0; j < rutas[i].length; j++) {
+      if (n++ > dibujar) break;
+      var xy = proy(rutas[i][j][0], rutas[i][j][1]);
+      if (j === 0) x.moveTo(xy[0], xy[1]); else x.lineTo(xy[0], xy[1]);
+      punta = xy;
+    }
+    x.strokeStyle = AZUL; x.lineWidth = cual === "foco" ? 12 : 7; x.globalAlpha = cual === "foco" ? 0.7 : 1; x.stroke(); x.globalAlpha = 1;
+  }
+  if (cual === "mapa") {
+    if (dibujar < total && punta) { x.fillStyle = "#fff"; ovalo(x, punta[0], punta[1], 13, 13); x.fillStyle = NARANJO; ovalo(x, punta[0], punta[1], 9, 9); }
+    var p0 = proy(rutas[0][0][0], rutas[0][0][1]);
+    x.fillStyle = VERDE; ovalo(x, p0[0], p0[1], 11, 11);
+    if (G.lugares && G.lugares[0]) texto(x, G.lugares[0][0].split(",")[0], p0[0], p0[1] - 20, 30, "#fff", true);
+    var ev = G.eventos || [];
+    for (var k = 0; k < ev.length; k++) {
+      var q = (Math.min(1, p * 1.4) - (k + 1) / (ev.length + 1)) / 0.08; q = Math.max(0, Math.min(1, q));
+      if (q <= 0) continue;
+      var e = proy(ev[k].lat, ev[k].lon), rad = 8 + 10 * q + 6 * Math.sin(q * Math.PI);
+      x.fillStyle = "#fff"; ovalo(x, e[0], e[1], rad + 4, rad + 4);
+      x.fillStyle = ev[k].tipo === "frenada" ? ROJO : "rgb(250,190,50)"; ovalo(x, e[0], e[1], rad, rad);
+      if (q >= 1) texto(x, ev[k].hora, e[0] + 22, e[1] + 9, 26, "#fff", true, "left");
+    }
+    if (dibujar >= total) {
+      var ul = rutas[rutas.length - 1], p1 = proy(ul[ul.length - 1][0], ul[ul.length - 1][1]);
+      x.fillStyle = NARANJO; ovalo(x, p1[0], p1[1], 11, 11);
+      var fin = G.lugares && G.lugares[G.lugares.length - 1][1];
+      if (fin && Math.abs(p1[0] - p0[0]) + Math.abs(p1[1] - p0[1]) > 80) texto(x, fin.split(",")[0], p1[0], p1[1] + 40, 30, "#fff", true);
+    }
+  }
+  x.restore();
+  return proy;
+}
+
+function bateria(x, W, H, p) {
+  var b = G.bateria; if (!b) return;
+  var w = W * 0.55, h = H * 0.24, bx = (W - w) / 2, by = H * 0.14;
+  x.strokeStyle = "#fff"; x.lineWidth = 6; redondo(x, bx, by, w, h, 16); x.stroke();
+  x.fillStyle = "#fff"; x.fillRect(bx + w, by + h * 0.3, 16, h * 0.4);
+  var v = (b.desde != null && b.hasta != null) ? b.desde + (b.hasta - b.desde) * ease(p) : 100 - (b.gasto || 0) * ease(p);
+  x.fillStyle = v > 50 ? VERDE : (v > 20 ? "rgb(250,200,60)" : ROJO);
+  redondo(x, bx + 10, by + 10, (w - 20) * v / 100, h - 20, 10); x.fill();
+  texto(x, Math.round(v) + " %", W / 2, by + h / 2 + 24, 66, "#fff", true);
+  texto(x, (b.desde != null && b.hasta != null) ? Math.round(b.desde) + " % → " + Math.round(b.hasta) + " %" : "Gastaste " + b.gasto + " %", W / 2, by + h + 60, 38, GRIS);
+  if (b.regen != null) {
+    var yy = H * 0.7;
+    x.fillStyle = "rgba(128,128,128,.2)"; redondo(x, bx, yy, w, 34, 17); x.fill();
+    x.fillStyle = VERDE; redondo(x, bx, yy, Math.max(34, w * b.regen / 100 * ease(p)), 34, 17); x.fill();
+    texto(x, "♻ Recuperando energía el " + Math.round(b.regen * ease(p)) + " % del tiempo", W / 2, yy + 90, 34, "#fff");
+  }
+}
+
+function foco(x, W, H, p) {
+  var f = G.foco; if (!f || f.tipo === "ninguno") return tituloEscena(x, W, H, p);
+  var arriba = [0, 0, W, H * 0.45];
+  if (f.lat != null) {
+    var proy = mapa(x, arriba, 1, "foco");
+    if (proy) {
+      var e = proy(f.lat, f.lon), lat = (Date.now() % 1200) / 1200;
+      x.strokeStyle = "rgba(230,70,60," + (1 - lat) + ")"; x.lineWidth = 6; x.beginPath(); x.arc(e[0], e[1], 16 + 44 * lat, 0, 2 * Math.PI); x.stroke();
+      x.fillStyle = ROJO; ovalo(x, e[0], e[1], 14, 14);
+    }
+  }
+  texto(x, (f.hora || "") + " · " + (f.lugar || "").split(",")[0], 24, arriba[3] - 18, 32, "#fff", true, "left");
+  var c = f.curva || []; if (c.length < 3) return;
+  var r = [90, H * 0.53, W - 120, H * 0.38], s0 = c[0][0], s1 = c[c.length - 1][0], vmax = 0, i;
+  for (i = 0; i < c.length; i++) vmax = Math.max(vmax, c[i][1]);
+  (f.limite || []).forEach(function (q) { vmax = Math.max(vmax, q[1]); });
+  vmax = (Math.floor(vmax / 10) + 1) * 10;
+  function X(s) { return r[0] + (s - s0) / Math.max(1, s1 - s0) * r[2]; }
+  function Y(v) { return r[1] + r[3] - v / vmax * r[3]; }
+  function limEn(s) { var l = f.limite, b = null; if (!l) return null; l.forEach(function (q) { if (!b || Math.abs(q[0] - s) < Math.abs(b[0] - s)) b = q; }); return b ? b[1] : null; }
+  x.strokeStyle = "rgba(170,178,189,.3)"; x.lineWidth = 2;
+  for (var v = 0; v <= vmax; v += 20) { x.beginPath(); x.moveTo(r[0], Y(v)); x.lineTo(r[0] + r[2], Y(v)); x.stroke(); texto(x, "" + v, r[0] - 14, Y(v) + 10, 24, GRIS, false, "right"); }
+  texto(x, "km/h", r[0] - 14, r[1] - 14, 24, GRIS, false, "right");
+  if (f.limite && f.limite.length > 1) {
+    x.setLineDash([16, 12]); x.strokeStyle = "#fff"; x.lineWidth = 3; x.beginPath();
+    f.limite.forEach(function (q, k) { if (k === 0) x.moveTo(X(q[0]), Y(q[1])); else x.lineTo(X(q[0]), Y(q[1])); }); x.stroke(); x.setLineDash([]);
+  }
+  var hasta = s0 + (s1 - s0) * ease(Math.min(1, p * 1.6));
+  x.lineCap = "round";
+  for (i = 1; i < c.length; i++) {
+    if (c[i][0] > hasta) break;
+    var brusco = (f.tipo === "frenada" || f.tipo === "aceleracion") && c[i][0] >= -2 && c[i][0] <= 0;
+    var lim = limEn(c[i][0]), sobre = f.tipo === "exceso" && lim != null && c[i][1] >= lim + 10;
+    x.strokeStyle = (brusco || sobre) ? ROJO : AZUL; x.lineWidth = brusco ? 12 : 8;
+    x.beginPath(); x.moveTo(X(c[i - 1][0]), Y(c[i - 1][1])); x.lineTo(X(c[i][0]), Y(c[i][1])); x.stroke();
+  }
+  if (p > 0.6 && (f.tipo === "frenada" || f.tipo === "aceleracion")) {
+    var vEn = function (s) { var b = c[0]; c.forEach(function (q) { if (Math.abs(q[0] - s) < Math.abs(b[0] - s)) b = q; }); return b[1]; };
+    var ini = f.tipo === "frenada" ? -10 : -2, fin = f.tipo === "frenada" ? 0 : Math.min(s1, 8);
+    var va = vEn(ini), vb = f.tipo === "frenada" ? f.a : vEn(fin), k = ease((p - 0.6) / 0.3), sf = ini + (fin - ini) * k;
+    x.setLineDash([14, 10]); x.strokeStyle = VERDE; x.lineWidth = 6;
+    x.beginPath(); x.moveTo(X(ini), Y(va)); x.lineTo(X(sf), Y(va + (vb - va) * (sf - ini) / (fin - ini))); x.stroke(); x.setLineDash([]);
+    texto(x, f.tipo === "frenada" ? "soltando antes: suave" : "acelerando parejo", X(ini), Y(va) - 22, 28, VERDE, true, "left");
+  }
+  var et = f.tipo === "exceso" ? f.de + " km/h sobre el límite" : f.de + " → " + f.a + " km/h en 2 s";
+  texto(x, et, r[0] + r[2], r[1] - 14, 32, ROJO, true, "right");
+}
+
+function tituloEscena(x, W, H, p) {
+  var a = ease(p * 3);
+  texto(x, G.titulo, W / 2, H * 0.45, 80, "rgba(255,255,255," + a + ")", true);
+  texto(x, G.resumen, W / 2, H * 0.58, 44, "rgba(170,178,189," + a + ")");
+}
+
+function dibujarEscena() {
+  if (!G) return;
+  var W = ce.width, H = ce.height, x = xe, e = G.escenas[escena] || {}, p;
+  if (audio && audio.duration) p = Math.min(1, audio.currentTime / audio.duration); else p = Math.min(1, (Date.now() - inicio) / dur);
+  x.clearRect(0, 0, W, H);
+  if (e.visual === "mapa") mapa(x, [0, 0, W, H], p, "mapa");
+  else if (e.visual === "bateria") bateria(x, W, H, p);
+  else if (e.visual === "foco") foco(x, W, H, p);
+  else tituloEscena(x, W, H, p);
+}
+
+function cuadro() { dibujarPersonaje(); dibujarEscena(); requestAnimationFrame(cuadro); }
+
+// ------------------------------------------------------------------ reproducción
+var ctx = null;
+function tocar(i) {
+  if (!G || i >= G.escenas.length) { hablando = false; return; }
+  escena = i; inicio = Date.now(); dur = G.escenas[i].texto.length * 65 + 600;
+  document.getElementById("frase").textContent = G.escenas[i].texto;
+  audio = new Audio("voz_" + i + ".wav");
+  try {
+    if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var src = ctx.createMediaElementSource(audio); analizador = ctx.createAnalyser(); analizador.fftSize = 512;
+    src.connect(analizador); analizador.connect(ctx.destination);
+  } catch (err) { analizador = null; }
+  audio.onplaying = function () { hablando = true; };
+  audio.onended = function () { hablando = false; setTimeout(function () { tocar(i + 1); }, 700); };
+  audio.onerror = function () { hablando = false; setTimeout(function () { tocar(i + 1); }, dur); };
+  var pr = audio.play();
+  if (pr && pr.catch) pr.catch(function () { document.getElementById("inicio").style.display = "flex"; });
+}
+document.addEventListener("keydown", function (ev) {
+  if (ev.keyCode === 13 || ev.keyCode === 415 || ev.keyCode === 32) { document.getElementById("inicio").style.display = "none"; tocar(0); }
+});
+var xhr = new XMLHttpRequest();
+xhr.open("GET", "guion.json");
+xhr.onload = function () {
+  G = JSON.parse(xhr.responseText);
+  document.getElementById("titulo").textContent = G.titulo;
+  document.getElementById("resumen").textContent = G.resumen;
+  ["mapa", "foco"].forEach(function (k) { if (G.fondos && G.fondos[k]) { var im = new Image(); im.src = G.fondos[k].archivo; imgs[k] = im; } });
+  requestAnimationFrame(cuadro);
+  setTimeout(function () { tocar(0); }, 1500);
+};
+xhr.send();
+</script></body></html>
