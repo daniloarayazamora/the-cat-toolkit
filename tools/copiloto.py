@@ -766,6 +766,21 @@ def avisar_pc(moto):
     r = subprocess.run([ADB, "-s", moto, "push", f, "/sdcard/Android/data/cl.faith.thecat.toolkit/files/pc.json"], capture_output=True, timeout=60)
     if r.returncode == 0: estado["pc_en_moto"] = d; guardar(); log(f"el Moto ya sabe hablarle al PC ({ip})")
 
+def avisar_pendientes(moto):
+    """Lista al Moto los viajes que el PC tiene en cola (registro bajado y aún sin resumen), para el ícono 🕓 Pendiente."""
+    pend = []
+    for fn in os.listdir(os.path.join(A, "moto")):
+        m = re.fullmatch(r"viaje_(\d{8}_\d{4})\.csv", fn)
+        if m and fn not in estado["notas"] and not os.path.exists(os.path.join(RESUMENES, fn[:-4] + ".json")):
+            pend.append(int(dt.datetime.strptime(m[1], "%Y%m%d_%H%M").replace(tzinfo=TZ).timestamp() * 1000))
+    pend.sort()
+    if estado.get("pendientes_moto") == pend: return
+    f = os.path.join(A, "pendientes.json"); json.dump(dict(t=int(time.time() * 1000), inicios=pend), open(f, "w"))
+    r = subprocess.run([ADB, "-s", moto, "push", f, f"{RESUMEN_DIR}/pendientes.json"], capture_output=True, timeout=60)
+    if r.returncode == 0:
+        adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso --es pendientes 1", s=moto)
+        estado["pendientes_moto"] = pend; guardar(); log(f"{len(pend)} viaje(s) pendiente(s) avisados al Moto")
+
 def subir_resumenes(moto):
     """Pasa al Moto los guiones nuevos y le avisa a la app (ella decide cuándo notificar)."""
     for f in sorted(os.listdir(RESUMENES)):
@@ -880,6 +895,8 @@ def generar(inicio_ms, moto, tele=None, datos=None):
     if moto:
         subir_resumenes(moto)
         adb("shell", f"am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso --es clave {clave}", s=moto)
+        try: avisar_pendientes(moto)
+        except Exception as e: log(f"pendientes al Moto: {e}")
     if tele:
         subprocess.run([os.path.expanduser("~/.local/share/thecat-venv/bin/python"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "tele_resumen.py"), clave, tele],
                        capture_output=True, timeout=900)
@@ -919,6 +936,8 @@ def main():
     except Exception as e: log(f"guiones a Drive: {e}")
     if moto:
         subir_resumenes(moto)
+        try: avisar_pendientes(moto)
+        except Exception as e: log(f"pendientes al Moto: {e}")
         try: avisar_pc(moto)
         except Exception as e: log(f"avisar al Moto la IP del PC: {e}")
 

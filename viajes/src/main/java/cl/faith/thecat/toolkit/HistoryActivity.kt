@@ -165,6 +165,13 @@ class HistoryActivity : Activity() {
                     .setNegativeButton("Cancelar", null).show()
                 })
             }
+            Resumen.Estado.PENDIENTE -> fila.addView(chip("🕓 Pendiente", AMBAR, relleno = false) {
+                AlertDialog.Builder(this).setTitle("Resumen pendiente")
+                    .setMessage("El PC ya tiene este viaje en su cola y lo hará solo (va de a 3 viajes cada pocos minutos, primero los más nuevos). Te avisa cuando esté.\n\n¿Lo adelantas?")
+                    .setPositiveButton("📱 Adelantar") { _, _ -> pedir(false) }
+                    .setNeutralButton("📺 Adelantar y abrir en la tele") { _, _ -> pedir(true) }
+                    .setNegativeButton("Esperar", null).show()
+            })
             Resumen.Estado.PREPARANDO -> {
                 val desde = SimpleDateFormat("HH:mm", es).format(Date(Resumen.pedidoMs(this, ini)))
                 fila.addView(chip("⏳ Preparando…", AMBAR, relleno = false) {
@@ -191,7 +198,7 @@ class HistoryActivity : Activity() {
 
     private fun render() {
         list.removeAllViews()
-        Resumen.indiceViajes = null
+        Resumen.indiceViajes = null; Resumen.cola = null
         val trips = Store(this).all()
         val uses = trips.map { TripUseCalc.of(it) }
         cabecera(trips, uses)

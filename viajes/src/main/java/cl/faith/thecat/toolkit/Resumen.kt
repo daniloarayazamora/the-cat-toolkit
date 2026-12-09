@@ -29,7 +29,7 @@ object Resumen {
     fun hora(c: Context) = prefs(c).getInt("hora", 21 * 60)
     /** gato · luces · visor */
     // ------------------------------------------------------------ estado del resumen de cada viaje (pantalla de viajes)
-    enum class Estado { NO_APLICA, SIN_PEDIR, PREPARANDO, NO_LLEGO, NUEVO, VISTO }
+    enum class Estado { NO_APLICA, SIN_PEDIR, PENDIENTE, PREPARANDO, NO_LLEGO, NUEVO, VISTO }
 
     /** Antes del 24-nov-2026 el Moto no grababa el registro por segundo: esos viajes no pueden tener resumen. */
     const val DESDE_MS = 1795489200000L
@@ -51,10 +51,21 @@ object Resumen {
         if (km < KM_BREVE || prefs(c).getBoolean("sin_$inicioMs", false)) return Estado.NO_APLICA
         val p = pedidoMs(c, inicioMs)
         return when {
+            p == 0L && enCola(c, inicioMs) -> Estado.PENDIENTE
             p == 0L -> Estado.SIN_PEDIR
             System.currentTimeMillis() - p < 40 * 60_000L -> Estado.PREPARANDO
             else -> Estado.NO_LLEGO
         }
+    }
+
+    /** Viajes que el PC tiene en cola (files/resumenes/pendientes.json, lo deja el copiloto en cada pasada). */
+    @Volatile var cola: List<Long>? = null
+    fun enCola(c: Context, inicioMs: Long): Boolean {
+        val l = cola ?: runCatching {
+            val a = JSONObject(File(carpeta(c), "pendientes.json").readText()).getJSONArray("inicios")
+            (0 until a.length()).map { a.getLong(it) }
+        }.getOrDefault(emptyList()).also { cola = it }
+        return l.any { kotlin.math.abs(it - inicioMs) < 15 * 60_000L }
     }
 
     /** La pantalla de viajes se redibuja cuando llega un guion (lo llama [ResumenAviso]). */
@@ -159,7 +170,9 @@ class ResumenAviso : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (Edition.amigos) return
         Resumen.indiceViajes = null                       // pudo llegar un guion nuevo
+        Resumen.cola = null                               // o cambiar la cola del PC
         Resumen.alLlegar?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f() } }
+        if (i.hasExtra("pendientes")) return              // solo cambió la cola: basta con redibujar
         val clave = i.getStringExtra("clave") ?: i.getStringExtra("dia")
         runCatching { if (clave != null) Resumen.avisarYa(c, clave) else Resumen.revisar(c) }
     }
