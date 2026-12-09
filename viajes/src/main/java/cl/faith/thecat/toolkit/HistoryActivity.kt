@@ -119,6 +119,24 @@ class HistoryActivity : Activity() {
         cifra(String.format(es, "%.0f km", km), duration(min))
         cifra(String.format(es, "%.0f kWh", kwh), if (km > 0) String.format(es, "%.0f Wh/km", kwh * 1000 / km) else "consumo")
         list.addView(cifras)
+        // 🧳 Viajes largos (8-dic): acceso directo, aunque sus tramos queden muy abajo en la lista
+        if (!Edition.amigos) {
+            val largos = Resumen.guiones(this, "viaje").mapNotNull { f -> Resumen.leer(f)?.takeIf { it.optBoolean("travesia") }?.let { f.nameWithoutExtension to it } }
+                .sortedByDescending { it.second.optLong("inicio_ms") }
+            if (largos.isNotEmpty()) {
+                list.addView(texto("🧳 Viajes largos", 13f, GRIS, bold = true).apply { setPadding(px(4), px(10), 0, px(4)) })
+                val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                for ((k, g) in largos) {
+                    val ini = Date(g.optLong("inicio_ms"))
+                    val nombre = g.optString("titulo").substringAfter("Viaje a ").substringBefore(",")
+                    val nuevo = !Resumen.prefs(this).getBoolean("visto_$k", false)
+                    fila.addView(chip("$nombre · " + SimpleDateFormat("MMM yyyy", es).format(ini), NARANJO, relleno = nuevo) {
+                        startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k))
+                    }, LinearLayout.LayoutParams(-2, -2).apply { rightMargin = px(8) })
+                }
+                list.addView(android.widget.HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(fila) })
+            }
+        }
         val nImp = trips.size - own.size
         if (nImp > 0) list.addView(texto("+ $nImp viajes de la Cronología de Google (solo registro, no suman)", 12f, GRIS).apply { setPadding(px(4), px(4), 0, 0) })
     }
