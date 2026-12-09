@@ -391,7 +391,7 @@ class EscenaView(c: Context) : View(c) {
         cv.restore()
     }
 
-    /** Salida: las cifras del día en tarjetas y una despedida que se apaga. */
+    /** Salida: las cifras del día en tarjetas y la despedida, que quedan en pantalla. */
     private fun cierre(cv: Canvas, g: JSONObject, p: Float) {
         val mins = g.optInt("minutos")
         val fichas = mutableListOf("${Math.round(g.optDouble("km", 0.0))} km" to "recorridos",
@@ -401,7 +401,7 @@ class EscenaView(c: Context) : View(c) {
         val ev = g.optInt("eventos_n"); fichas.add("$ev" to if (ev == 1) "evento brusco" else "eventos bruscos")
         val w = width.toFloat(); val h = height.toFloat()
         val fw = w * 0.42f; val fh = h * 0.2f; val gx = w * 0.05f; val x0 = (w - 2 * fw - gx) / 2; val y0 = h * 0.08f
-        val apaga = if (p > 0.88f) 1 - (p - 0.88f) / 0.12f else 1f
+        val apaga = 1f                                   // la despedida queda en pantalla (8-dic)
         fichas.forEachIndexed { i, (v, e) ->
             val q = ease((p - i * 0.1f) / 0.15f); if (q <= 0f) return@forEachIndexed
             val fx = x0 + (i % 2) * (fw + gx); val fy = y0 + (i / 2) * (fh + h * 0.05f) + (1 - q) * 14 * d
