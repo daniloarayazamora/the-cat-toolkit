@@ -34,6 +34,9 @@ def clima_dia(lat, lon, dia):
 
 
 def corto(lugar): return lugar.split(",")[0]
+def _dur(m): return C._horas(round(m))
+def _veces(n): return {1: "una vez", 2: "dos veces", 3: "tres veces", 4: "cuatro veces"}.get(n, f"{n} veces")
+def _y(xs): return xs[0] if len(xs) == 1 else ", ".join(xs[:-1]) + " y " + xs[-1]
 def kms(x): return f"{round(x):,}".replace(",", ".")
 def hora(ms): return dt.datetime.fromtimestamp(ms / 1000, C.TZ).strftime("%H:%M")
 def fecha(ms):
@@ -66,6 +69,17 @@ def armar_tramos(ts, destino=None, sufijo=""):
             p = (round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))
             if p not in lug: lug[p] = C.lugar(*p)
     L = lambda t, c: lug[(round(t[c + "_lat"], 2), round(t[c + "_lon"], 2))]
+    # Paradas para cargar: entre dos tramos, de 15 min a 10 h, junto a un cargador público (mapa de OpenStreetMap)
+    cargas, cargas_en = [], set()
+    for a_, b_ in zip(ts, ts[1:]):
+        espera = (b_["inicio"] - a_["fin"]) / 60000
+        if not 15 <= espera <= 600 or cerca(a_, "fin"): continue
+        cs = C.cargadores_cerca(a_["fin_lat"], a_["fin_lon"], radio=600)
+        if not cs and espera >= 60: cs = [dict(nombre="un cargador")]     # el mapa de cargadores no está completo: una hora o más en ruta = carga
+        if cs: cargas.append(dict(t=a_, espera=espera, cargador=cs[0]["nombre"][:1].upper() + cs[0]["nombre"][1:], lugar=corto(L(a_, "fin")))); cargas_en.add(a_["inicio"])
+    def lista_cargas(desde_ms, hasta_ms):
+        cc = [c for c in cargas if desde_ms <= c["t"]["inicio"] <= hasta_ms]
+        return [f"{c['lugar']} ({_dur(c['espera'])}{'' if c['cargador'].lower() == 'un cargador' else ', en ' + c['cargador']})" for c in cc]
     km_total = sum(t["km"] for t in ts); km_ida = sum(t["km"] for t in ida); km_vuelta = sum(t["km"] for t in vuelta)
     min_manejo = sum(t.get("minutos", 0) for t in ida + vuelta)
     dias = (dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).date()).days + 1
@@ -80,11 +94,14 @@ def armar_tramos(ts, destino=None, sufijo=""):
         paso = [corto(L(t, "fin")) for t in tt[:-1]]
         frase = (f"el {fecha(tt[0]['inicio'])} a las {hora(tt[0]['inicio'])} saliste de {corto(L(tt[0], 'ini'))}" if j == 0 else
                  f"el {fecha(tt[0]['inicio'])} seguiste desde {corto(L(tt[0], 'ini'))}")
-        if paso: frase += ", pasando por " + ", ".join(dict.fromkeys(paso))
-        largo = tt[-1].get("minutos", 0) > 8 * 60          # la Cronología juntó el tramo con la noche
-        frase += f", y dormiste en {corto(L(tt[-1], 'fin'))}" if largo else f", y llegaste a {corto(L(tt[-1], 'fin'))} a las {hora(tt[-1]['fin'])}"
+        sin_carga = [corto(L(t, "fin")) for t in tt[:-1] if t["inicio"] not in cargas_en]
+        if sin_carga: frase += ", pasando por " + ", ".join(dict.fromkeys(sin_carga))
+        otro_dia = dt.datetime.fromtimestamp(tt[-1]["fin"] / 1000, C.TZ).date() != dd
+        frase += f", y llegaste a {corto(L(tt[-1], 'fin'))}" + (f" el {C.DIAS[dt.datetime.fromtimestamp(tt[-1]['fin'] / 1000, C.TZ).weekday()]}" if otro_dia else "") + f" a las {hora(tt[-1]['fin'])}"
         partes.append(frase)
     escenas.append(dict(texto="La ida: " + "; ".join(partes) + f". En total, {kms(km_ida)} kilómetros.", visual="mapa"))
+    ci = lista_cargas(ida[0]["inicio"], ida[-1]["inicio"])
+    if ci: escenas.append(dict(texto=f"En la ida paraste a cargar {_veces(len(ci))}: " + _y(ci) + ".", visual="mapa"))
     # Allá
     noches = (dt.datetime.fromtimestamp(vuelta[0]["inicio"] / 1000, C.TZ).date() - dt.datetime.fromtimestamp(ida[-1]["fin"] / 1000, C.TZ).date()).days if vuelta else 0
     f = f"Allá el auto descansó {noches} noches cerca de {corto(L(ida[-1], 'fin'))}"
@@ -110,7 +127,10 @@ def armar_tramos(ts, destino=None, sufijo=""):
         f = (f"La vuelta fue de un tirón: el {fecha(vuelta[0]['inicio'])}, de {hora(vuelta[0]['inicio'])} a {hora(vuelta[-1]['fin'])}, "
              if len(dia_v) == 1 else f"La vuelta partió el {fecha(vuelta[0]['inicio'])} a las {hora(vuelta[0]['inicio'])}, ")
         f += f"{kms(km_vuelta)} kilómetros en {len(vuelta)} tramos"
-        if paso: f += ", con paradas en " + ", ".join(paso[:-1]) + (" y " if len(paso) > 1 else "") + paso[-1]
+        cv = lista_cargas(vuelta[0]["inicio"], vuelta[-1]["inicio"])
+        otras = [corto(L(t, "fin")) for t in vuelta[:-1] if t["inicio"] not in cargas_en]
+        if cv: f += f". Cargaste {_veces(len(cv))}: " + _y(cv)
+        if otras: f += (". Además paraste en " if cv else ", con paradas en ") + _y(list(dict.fromkeys(otras)))
         escenas.append(dict(texto=f + ".", visual="mapa"))
     # Energía estimada (la Cronología no trae batería: consumo aprendido de la app)
     wh = [t["km"] * t["wh_km"] for t in ts if t.get("wh_km")]

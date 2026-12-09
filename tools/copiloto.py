@@ -287,6 +287,31 @@ def clima(lat, lon, t):
     hr = c[k]; i = min(23, dt.datetime.fromtimestamp(t, TZ).hour)
     return dict(temp=hr["temperature_2m"][i], lluvia=hr["precipitation"][i], viento=hr["wind_speed_10m"][i], codigo=hr["weather_code"][i])
 
+CARGADORES = os.path.join(A, "cargadores_cache.json")
+
+def cargadores_cerca(lat, lon, radio=500):
+    """Cargadores públicos a menos de [radio] m (OpenStreetMap, amenity=charging_station). Caché por punto (~100 m)."""
+    c = json.load(open(CARGADORES)) if os.path.exists(CARGADORES) else {}
+    k = f"{round(lat, 3)},{round(lon, 3)},{radio}"
+    if k not in c:
+        q = f'[out:json][timeout:25];nwr["amenity"="charging_station"](around:{radio},{round(lat, 4)},{round(lon, 4)});out center tags;'
+        r = None
+        for url in ("https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"):
+            try:
+                r = json.loads(urllib.request.urlopen(urllib.request.Request(url + "?" + urllib.parse.urlencode({"data": q}),
+                                                                             headers={"User-Agent": "thecat-copiloto/1.0"}), timeout=60).read()); break
+            except Exception: time.sleep(2)
+        if r is None: return None                         # sin respuesta: no se sabe (no se guarda)
+        out = []
+        for e in r.get("elements", []):
+            t = e.get("tags", {}); la = e.get("lat") or e.get("center", {}).get("lat"); lo = e.get("lon") or e.get("center", {}).get("lon")
+            if la is None: continue
+            nombre = t.get("name") or t.get("operator") or t.get("brand") or t.get("network") or "un cargador"
+            out.append(dict(nombre=nombre, lat=la, lon=lo, m=round(math.dist((la, lo * math.cos(math.radians(la))), (lat, lon * math.cos(math.radians(lat)))) * 111000)))
+        c[k] = sorted(out, key=lambda x: x["m"]); json.dump(c, open(CARGADORES, "w"), ensure_ascii=False)
+        time.sleep(1)
+    return c[k]
+
 def altura_sol(lat, lon, t):
     """Grados del sol sobre el horizonte (fórmula aproximada, suficiente para saber si era de día)."""
     d = dt.datetime.fromtimestamp(t, dt.timezone.utc); n = d.timetuple().tm_yday
@@ -335,6 +360,21 @@ def contexto(h):
         import periodos as P
         k = (bat[0] - bat[1]) / 100 * P.NOMINAL_KWH / h["km"] * 100
         out.append(f"Consumo del viaje: {k:.1f} kWh cada 100 km (gastaste {bat[0] - bat[1]:.0f} % de batería).")
+    try:
+        if ru:
+            prev = None
+            for f in os.listdir(ANALISIS):
+                if not f.endswith(".json"): continue
+                try: o = json.load(open(os.path.join(ANALISIS, f)))
+                except Exception: continue
+                if o and o.get("_ruta") and o.get("_t0", 0) < t0 and (not prev or o["_t0"] > prev["_t0"]): prev = o
+            if prev:
+                fin_prev = prev["_t0"] + prev["minutos"] * 60; espera = (t0 - fin_prev) / 60
+                p0 = ru[0][:2]; p1 = prev["_ruta"][-1][:2]
+                if 20 <= espera <= 600 and math.dist(p0, p1) < 0.003:
+                    cs = cargadores_cerca(*p0, radio=150)
+                    if cs: out.append(f"Antes de salir el auto estuvo {round(espera)} min junto a {cs[0]['nombre']}: probablemente cargando.")
+    except Exception as e: log(f"carga previa (cargadores): {e}")
     otros = []
     for f in os.listdir(ANALISIS):
         if f.endswith(".json") and f != f"viaje_{dt.datetime.fromtimestamp(t0, TZ):%Y%m%d_%H%M}.json":
