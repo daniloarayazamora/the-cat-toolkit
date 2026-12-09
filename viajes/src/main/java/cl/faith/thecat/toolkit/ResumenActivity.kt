@@ -353,15 +353,68 @@ class EscenaView(c: Context) : View(c) {
             "mapa" -> mapa(cv, g, RectF(0f, 0f, width.toFloat(), height.toFloat()), p, "mapa")
             "bateria" -> bateria(cv, g, p)
             "foco" -> foco(cv, g, p)
+            "intro" -> intro(cv, g, p)
+            "cierre" -> cierre(cv, g, p)
             else -> tituloEscena(cv, g, p)
         }
-        if (p < 1f || visual == "foco" || visual == "mapa") postInvalidateOnAnimation()
+        if (p < 1f || visual == "foco" || visual == "mapa" || visual == "intro") postInvalidateOnAnimation()
     }
 
     private fun texto(cv: Canvas, s: String, x: Float, y: Float, sp: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
         pa.style = Paint.Style.FILL; pa.color = color; pa.textSize = sp * d; pa.textAlign = align
         pa.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
         cv.drawText(s, x, y, pa)
+    }
+
+    /** Entrada: camino de noche que avanza y el título escribiéndose (8-dic: partida y salida, no siempre iguales). */
+    private fun intro(cv: Canvas, g: JSONObject, p: Float) {
+        val t = (System.currentTimeMillis() % 100_000) / 1000f
+        val w = width.toFloat(); val h = height.toFloat(); val hz = h * 0.5f
+        cv.save(); cv.clipRect(0f, 0f, w, h)
+        pa.style = Paint.Style.FILL
+        pa.shader = android.graphics.LinearGradient(0f, 0f, 0f, hz, Color.rgb(5, 7, 12), Color.rgb(27, 36, 51), android.graphics.Shader.TileMode.CLAMP)
+        cv.drawRect(0f, 0f, w, hz, pa); pa.shader = null
+        pa.color = Color.rgb(11, 13, 16); cv.drawRect(0f, hz, w, h, pa)
+        for (k in 0 until 30) { pa.color = Color.argb((80 + 70 * sin(t * 2 + k)).toInt(), 255, 255, 255); cv.drawCircle((k * 137.5f) % w, (k * 61.3f) % (hz * 0.8f), 1.2f * d, pa) }
+        pa.color = Color.rgb(30, 34, 40)
+        cv.drawPath(Path().apply { moveTo(w / 2 - 6 * d, hz); lineTo(w / 2 + 6 * d, hz); lineTo(w * 0.95f, h); lineTo(w * 0.05f, h); close() }, pa)
+        for (i in 0 until 12) {
+            val z = ((i / 12f) + t * 0.45f) % 1f; val z2 = min(1f, z + 0.035f)
+            val y1 = hz + (h - hz) * z * z; val y2 = hz + (h - hz) * z2 * z2
+            val w1 = (1 + 6 * z * z) * d; val w2 = (1 + 6 * z2 * z2) * d
+            pa.color = Color.argb((64 + 191 * z).toInt(), 250, 200, 60)
+            cv.drawPath(Path().apply { moveTo(w / 2 - w1 / 2, y1); lineTo(w / 2 + w1 / 2, y1); lineTo(w / 2 + w2 / 2, y2); lineTo(w / 2 - w2 / 2, y2); close() }, pa)
+        }
+        val tit = g.optString("titulo")
+        texto(cv, tit.substring(0, (ease(min(1f, p * 2.2f)) * tit.length).toInt()), w / 2, h * 0.24f, 24f, Color.WHITE, true)
+        if (p > 0.45f) texto(cv, g.optString("resumen"), w / 2, h * 0.36f, 14f, Color.argb((255 * ease((p - 0.45f) * 3)).toInt(), 170, 178, 189))
+        cv.restore()
+    }
+
+    /** Salida: las cifras del día en tarjetas y una despedida que se apaga. */
+    private fun cierre(cv: Canvas, g: JSONObject, p: Float) {
+        val mins = g.optInt("minutos")
+        val fichas = mutableListOf("${Math.round(g.optDouble("km", 0.0))} km" to "recorridos",
+            (if (mins >= 60) "${mins / 60} h ${mins % 60} min" else "$mins min") to "al volante")
+        if (!g.isNull("regen") && g.has("regen")) fichas.add("♻ ${g.optInt("regen")} %" to "recuperando energía")
+        else g.optJSONObject("bateria")?.let { fichas.add("${it.optInt("gasto")} %" to "de batería") }
+        val ev = g.optInt("eventos_n"); fichas.add("$ev" to if (ev == 1) "evento brusco" else "eventos bruscos")
+        val w = width.toFloat(); val h = height.toFloat()
+        val fw = w * 0.42f; val fh = h * 0.2f; val gx = w * 0.05f; val x0 = (w - 2 * fw - gx) / 2; val y0 = h * 0.08f
+        val apaga = if (p > 0.88f) 1 - (p - 0.88f) / 0.12f else 1f
+        fichas.forEachIndexed { i, (v, e) ->
+            val q = ease((p - i * 0.1f) / 0.15f); if (q <= 0f) return@forEachIndexed
+            val fx = x0 + (i % 2) * (fw + gx); val fy = y0 + (i / 2) * (fh + h * 0.05f) + (1 - q) * 14 * d
+            val a = (255 * apaga * q).toInt()
+            pa.style = Paint.Style.FILL; pa.color = Color.argb(a, 34, 42, 53); cv.drawRoundRect(fx, fy, fx + fw, fy + fh, 10 * d, 10 * d, pa)
+            texto(cv, v, fx + fw / 2, fy + fh * 0.55f, 20f, Color.argb(a, 255, 255, 255), true)
+            texto(cv, e, fx + fw / 2, fy + fh * 0.85f, 11f, Color.argb(a, 170, 178, 189))
+        }
+        if (p > 0.5f) {
+            val a = (255 * apaga * ease((p - 0.5f) * 3)).toInt()
+            texto(cv, "Hasta la próxima", w / 2, h * 0.82f, 22f, Color.argb(a, 0xE8, 0x71, 0x0A), true)
+            texto(cv, "The Cat", w / 2, h * 0.91f, 12f, Color.argb(a, 170, 178, 189))
+        }
     }
 
     private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {

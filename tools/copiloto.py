@@ -15,7 +15,7 @@ Copiloto del PC (8-dic, pedido del usuario): corre solo cada 15 min (systemd del
 Uso: tools/copiloto.py            (una pasada; lo llama el timer)
      tools/copiloto.py --rehacer viaje_20261207_1951.csv   (vuelve a escribir la nota de ese viaje)
 """
-import re, shutil, asyncio, csv, datetime as dt, json, math, os, socket, subprocess, sys, time, urllib.parse, urllib.request
+import re, shutil, random, asyncio, csv, datetime as dt, json, math, os, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 A = os.path.expanduser("~/thecat-analisis")
 NOTAS = os.path.join(A, "notas")
@@ -264,6 +264,17 @@ def pedir_nota(datos):
         {"Content-Type": "application/json"}), timeout=1800).read())
     return r["choices"][0]["message"]["content"].strip()
 
+def cifras_ok(t, datos):
+    """Cada número de la nota tiene que estar en los datos (8-dic: escribió "73 minutos" para un viaje de 208)."""
+    U = r"\s*(min|km/h|kilómetros por hora|km|kilómetros|%|por ciento|°|grados)?"
+    def norm(u): return {"kilómetros por hora": "km/h", "kilómetros": "km", "por ciento": "%", "grados": "°", "minutos": "min"}.get(u, u)
+    def nums(x): return [(float(n.replace(",", ".")), norm(u or "")) for n, u in re.findall(r"(\d+(?:[.,]\d+)?)" + U, x.replace("minutos", "min"))]
+    validos = nums(datos)
+    def cerca(n, v): return abs(n - v) <= 0.5 or abs(n - round(v)) < 0.01
+    malos = [(n, u) for n, u in nums(t) if n > 2 and not any(cerca(n, v) and (not u or not w or u == w) for v, w in validos)]
+    if malos: log(f"nota con cifras que no están en los datos: {malos}")
+    return not malos
+
 def nota_valida(t):
     """Descarta notas en primera persona, con saludo o fuera del largo pedido."""
     if re.search(r"\b(logré|noté|me sorprendió|me gustó|yo|mi análisis|hola|¡ey)\b", t, re.I): return False
@@ -279,9 +290,10 @@ def nota_ia(hechos):
             time.sleep(2)
     try:
         r_ = None
-        for intento in range(3):                       # el modelo es chico: si se sale del formato, otra vez
-            r_ = pedir_nota(hechos_texto(hechos))
-            if nota_valida(r_): return r_
+        datos = hechos_texto(hechos)
+        for intento in range(4):                       # el modelo es chico: si se sale del formato o inventa cifras, otra vez
+            r_ = pedir_nota(datos)
+            if nota_valida(r_) and cifras_ok(r_, datos): return r_
             log(f"nota descartada ({intento + 1}): {r_[:60]}…")
         return r_
     finally:
@@ -392,6 +404,47 @@ def juntar_dia(hs):
                        f"velocidad media andando {d['vel_media_andando']} km/h, máxima {d['vel_max']} km/h.")
     return d
 
+# Entrada y salida del resumen: frases por reglas (nunca inventan datos), al azar entre las que calzan con el día y sin
+# repetir las últimas usadas.
+def _horas(mins):
+    return f"{mins} minutos" if mins < 60 else (f"una hora y {mins - 60} minutos" if mins < 120 else f"{mins // 60} horas y {mins % 60} minutos")
+
+def frases_borde(d, n, reg, foco, fin_hora, dia_sem):
+    km = round(d["km"]); viajes = f"{n} viaje{'s' if n > 1 else ''}"; dia = d["titulo"].lower()
+    finde = dia_sem in (5, 6); tranquilo = foco["tipo"] == "ninguno"
+    hasta = d["bateria_pct"][1] if d.get("bateria_pct") else None
+    entradas = [
+        (True, f"Resumen del {dia}: {viajes}, {km} kilómetros. Vamos."),
+        (True, f"Llegó la hora del resumen: {viajes} y {km} kilómetros este {DIAS[dia_sem]}."),
+        (True, f"Repasemos tu {DIAS[dia_sem]}: {km} kilómetros en {_horas(d['minutos'])}."),
+        (True, f"{km} kilómetros dan para una buena historia. Este es tu {DIAS[dia_sem]}."),
+        (True, f"Ponte cómodo: aquí va cómo te fue al volante este {DIAS[dia_sem]}."),
+        (finde, f"Un {DIAS[dia_sem]} con {km} kilómetros encima. Veamos cómo estuvo."),
+        (km >= 100, f"Día de ruta larga: {km} kilómetros. Hay harto que contar."),
+        (km < 15, f"Un día cortito, {km} kilómetros, pero igual hay algo que contar."),
+        (n >= 3, f"Día movido: {viajes} y {km} kilómetros. Partamos."),
+        (fin_hora >= 21, f"El último viaje terminó tarde, así que vamos directo al resumen: {km} kilómetros."),
+    ]
+    salidas = [
+        (True, "Eso es todo por hoy. Nos vemos en el próximo viaje."),
+        (True, "Hasta aquí el resumen. El auto queda listo para lo que venga."),
+        (True, "Fin del resumen. Mañana seguimos sumando kilómetros."),
+        (not tranquilo, "Fin del resumen. Para el próximo viaje, un solo foco: lo que vimos recién."),
+        (tranquilo, "Un día sin sustos ni frenadas bruscas. Así da gusto."),
+        (tranquilo, "Manejo parejo de principio a fin. Sigue así."),
+        (reg is not None and reg >= 60, f"Y no olvides ese {reg} por ciento recuperando energía: buen trabajo."),
+        (hasta is not None, f"Resumen terminado. Quedaste con {round(hasta)} por ciento de batería."),
+        (fin_hora >= 20, "Eso fue todo. Que descanses."),
+        (finde, "Fin del resumen. Que lo que queda del fin de semana sea tranquilo."),
+    ]
+    usadas = estado.setdefault("frases_usadas", [])
+    def elegir(lista):
+        ok = [t for c, t in lista if c]
+        nuevas = [t for t in ok if t not in usadas[-8:]] or ok
+        t = random.choice(nuevas); usadas.append(t); del usadas[:-20]
+        return t
+    return elegir(entradas), elegir(salidas)
+
 def resumen_dia(dia):
     """Junta los viajes del día (AAAAMMDD), la IA escribe la nota y se arma el guion que anima el Moto."""
     hs = []
@@ -405,8 +458,10 @@ def resumen_dia(dia):
     foco = {k.lstrip("_"): v for k, v in foco.items() if k not in ("_i",)}
     reg = round(100 * d["segundos_regenerando"] / d["segundos_con_anillo"]) if d["segundos_con_anillo"] else None
     n = len(hs)
-    intro = f"Resumen del {d['titulo'].lower()}: {n} viaje{'s' if n > 1 else ''}, {round(d['km'])} kilómetros."
-    escenas = [dict(texto=intro, visual="titulo")]
+    t_ini = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
+    fin_hora = dt.datetime.fromtimestamp(hs[-1]["_t0"] + hs[-1]["minutos"] * 60, TZ).hour
+    entrada, salida = frases_borde(d, n, reg, foco, fin_hora, t_ini.weekday())
+    escenas = [dict(texto=entrada, visual="intro")]
     # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
     # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
     for i, f in enumerate(frases):
@@ -414,12 +469,13 @@ def resumen_dia(dia):
         elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
         else: vis = "mapa"
         escenas.append(dict(texto=f, visual=vis))
+    escenas.append(dict(texto=salida, visual="cierre"))
     guion = dict(fecha=f"{dia[:4]}-{dia[4:6]}-{dia[6:]}", titulo=d["titulo"], version=int(time.time()),
                  resumen=f"{n} viaje{'s' if n > 1 else ''} · {d['km']} km · {d['minutos']} min",
                  rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
                  bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
                               gasto=d["gasto_pct"], regen=reg),
-                 foco=foco, escenas=escenas,
+                 foco=foco, escenas=escenas, eventos_n=d["n_frenadas"] + d["n_aceleraciones"], regen=reg, km=d["km"], minutos=d["minutos"],
                  eventos=[dict(tipo=t, lat=e["_lat"], lon=e["_lon"], hora=e["hora"], de=e["de"], a=e["a"])
                           for t, k in (("frenada", "frenadas_bruscas"), ("aceleracion", "aceleraciones_bruscas"))
                           for e in d[k] if e.get("_lat") is not None])
@@ -437,7 +493,7 @@ def resumen_dia(dia):
     guion["fondos"] = fondos
     out = os.path.join(RESUMENES, f"{dia}.json")
     json.dump(guion, open(out, "w"), ensure_ascii=False)
-    log(f"resumen del {dia} listo ({len(escenas)} escenas)")
+    guardar(); log(f"resumen del {dia} listo ({len(escenas)} escenas)")
 
 def subir_resumenes(moto):
     """Pasa al Moto los guiones nuevos y le avisa a la app (ella decide cuándo notificar)."""

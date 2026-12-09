@@ -216,6 +216,48 @@ function foco(x, W, H, p) {
   texto(x, et, r[0] + r[2], r[1] - 14, 32, ROJO, true, "right");
 }
 
+// Entrada: camino de noche que avanza y el título escribiéndose
+function intro(x, W, H, p) {
+  var t = (Date.now() - t0) / 1000, hz = H * 0.5;
+  var cielo = x.createLinearGradient(0, 0, 0, hz); cielo.addColorStop(0, "#05070c"); cielo.addColorStop(1, "#1b2433");
+  x.fillStyle = cielo; x.fillRect(0, 0, W, hz);
+  x.fillStyle = "#0b0d10"; x.fillRect(0, hz, W, H - hz);
+  for (var k = 0; k < 40; k++) { var sx = (k * 137.5) % W, sy = (k * 61.3) % (hz * 0.8); x.fillStyle = "rgba(255,255,255," + (0.3 + 0.3 * Math.sin(t * 2 + k)) + ")"; x.fillRect(sx, sy, 2, 2); }
+  x.fillStyle = "#1e2228"; x.beginPath(); x.moveTo(W / 2 - 18, hz); x.lineTo(W / 2 + 18, hz); x.lineTo(W * 0.95, H); x.lineTo(W * 0.05, H); x.closePath(); x.fill();
+  var luz = x.createRadialGradient(W / 2, H, 10, W / 2, H, H * 0.6); luz.addColorStop(0, "rgba(255,230,160,.22)"); luz.addColorStop(1, "rgba(255,230,160,0)");
+  x.fillStyle = luz; x.fillRect(0, hz, W, H - hz);
+  for (var i = 0; i < 12; i++) {                       // líneas del centro acercándose
+    var z = ((i / 12) + t * 0.45) % 1, z2 = Math.min(1, z + 0.035), y1 = hz + (H - hz) * z * z, y2 = hz + (H - hz) * z2 * z2;
+    var w1 = 2 + 14 * z * z, w2 = 2 + 14 * z2 * z2;
+    x.fillStyle = "rgba(250,200,60," + (0.25 + 0.75 * z) + ")"; x.beginPath();
+    x.moveTo(W / 2 - w1 / 2, y1); x.lineTo(W / 2 + w1 / 2, y1); x.lineTo(W / 2 + w2 / 2, y2); x.lineTo(W / 2 - w2 / 2, y2); x.closePath(); x.fill();
+  }
+  var tit = G.titulo, nl = Math.floor(ease(Math.min(1, p * 2.2)) * tit.length);
+  texto(x, tit.substring(0, nl), W / 2, H * 0.24, 76, "#fff", true);
+  if (p > 0.45) texto(x, G.resumen, W / 2, H * 0.34, 40, "rgba(170,178,189," + ease((p - 0.45) * 3) + ")");
+}
+
+// Salida: las cifras del día en tarjetas y una despedida que se apaga
+function cierre(x, W, H, p) {
+  var b = G.bateria || {}, fichas = [[Math.round(G.km || 0) + " km", "recorridos"]], mins = G.minutos || 0;
+  fichas.push([mins >= 60 ? Math.floor(mins / 60) + " h " + (mins % 60) + " min" : mins + " min", "al volante"]);
+  if (G.regen != null) fichas.push(["♻ " + G.regen + " %", "recuperando energía"]);
+  else if (b.gasto != null) fichas.push([b.gasto + " %", "de batería"]);
+  fichas.push([(G.eventos_n || 0) === 0 ? "0" : "" + G.eventos_n, (G.eventos_n || 0) === 1 ? "evento brusco" : "eventos bruscos"]);
+  var n = fichas.length, fw = W * 0.4, fh = H * 0.17, gx = W * 0.06, x0 = (W - 2 * fw - gx) / 2, y0 = H * 0.12;
+  var apaga = p > 0.88 ? 1 - (p - 0.88) / 0.12 : 1;
+  x.globalAlpha = apaga;
+  for (var i = 0; i < n; i++) {
+    var q = ease((p - i * 0.1) / 0.15); if (q <= 0) continue;
+    var fx = x0 + (i % 2) * (fw + gx), fy = y0 + Math.floor(i / 2) * (fh + H * 0.05) + (1 - q) * 40;
+    x.globalAlpha = apaga * q; x.fillStyle = "#222a35"; redondo(x, fx, fy, fw, fh, 18); x.fill();
+    texto(x, fichas[i][0], fx + fw / 2, fy + fh * 0.52, 58, "#fff", true);
+    texto(x, fichas[i][1], fx + fw / 2, fy + fh * 0.82, 28, GRIS);
+  }
+  if (p > 0.5) { x.globalAlpha = apaga * ease((p - 0.5) * 3); texto(x, "Hasta la próxima", W / 2, H * 0.78, 64, NARANJO, true); texto(x, "The Cat", W / 2, H * 0.86, 32, GRIS); }
+  x.globalAlpha = 1;
+}
+
 function tituloEscena(x, W, H, p) {
   var a = ease(p * 3);
   texto(x, G.titulo, W / 2, H * 0.45, 80, "rgba(255,255,255," + a + ")", true);
@@ -230,6 +272,8 @@ function dibujarEscena() {
   if (e.visual === "mapa") mapa(x, [0, 0, W, H], p, "mapa");
   else if (e.visual === "bateria") bateria(x, W, H, p);
   else if (e.visual === "foco") foco(x, W, H, p);
+  else if (e.visual === "intro") intro(x, W, H, p);
+  else if (e.visual === "cierre") cierre(x, W, H, p);
   else tituloEscena(x, W, H, p);
 }
 
