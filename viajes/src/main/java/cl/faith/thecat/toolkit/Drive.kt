@@ -988,7 +988,15 @@ object Drive {
     private fun placeBar() {
         val b = bubble?.takeIf { it.visible }
         val y = b?.barY ?: prefs(app).getInt("bubble_y", (160 * app.resources.displayMetrics.density).toInt())
-        (camBar ?: CamBar(app).also { camBar = it }).show(y)
+        (camBar ?: CamBar(app) { ny, fin -> dragBar(ny, fin) }.also { camBar = it }).show(y)
+    }
+
+    /** Arrastrando la barrita: con la ventanita visible se mueven juntas; sin ella, la barrita sola (misma posición guardada). */
+    private fun dragBar(y: Int, fin: Boolean) {
+        val b = bubble?.takeIf { it.visible }
+        if (b != null) { b.moveForBar(y, fin); return }
+        camBar?.show(y)
+        if (fin) prefs(app).edit().putInt("bubble_y", y).apply()
     }
 
     private fun onModo(m: Modo) {

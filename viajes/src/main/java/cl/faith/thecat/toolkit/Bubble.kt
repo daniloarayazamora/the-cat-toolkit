@@ -133,6 +133,15 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         }
     }
 
+    /** Mueve la ventanita para que la barrita quede en [barTop] (la barrita se arrastra y la ventanita la sigue). */
+    fun moveForBar(barTop: Int, save: Boolean) {
+        val maxY = maxOf(0, c.resources.displayMetrics.heightPixels - tall)
+        params.y = (barTop - params.height - (6 * density).toInt()).coerceIn(0, maxY)
+        if (shown) runCatching { wm.updateViewLayout(view, params) }
+        onMoved()
+        if (save) prefs.edit().putInt("bubble_y", params.y).apply()
+    }
+
     fun hide() {
         if (shown) { runCatching { wm.removeView(view) }; shown = false }
     }

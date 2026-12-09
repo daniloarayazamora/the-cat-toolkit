@@ -23,7 +23,7 @@ import org.json.JSONObject
  *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
 @SuppressLint("SetTextI18n")
-class CamBar(private val c: Context) {
+class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean) -> Unit)? = null) {
     private val wm = c.getSystemService(WindowManager::class.java)
     private val d = c.resources.displayMetrics.density
     val heightPx = (46 * d).toInt()
@@ -66,6 +66,28 @@ class CamBar(private val c: Context) {
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START; x = 0 }
     private var shown = false
+
+    // 9-dic (el usuario no podía moverla): se arrastra desde el ícono o las cifras (los botones siguen siendo botones);
+    // si la ventanita está, se mueven juntas
+    init {
+        if (onDrag != null) {
+            var downY = 0f; var startY = 0; var moved = false
+            val drag = android.view.View.OnTouchListener { _, e ->
+                when (e.action) {
+                    android.view.MotionEvent.ACTION_DOWN -> { downY = e.rawY; startY = params.y; moved = false }
+                    android.view.MotionEvent.ACTION_MOVE -> {
+                        val dy = e.rawY - downY
+                        if (kotlin.math.abs(dy) > 12 * d) moved = true
+                        if (moved && shown) onDrag.invoke(startY + dy.toInt(), false)
+                    }
+                    android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL ->
+                        if (moved && shown) onDrag.invoke(params.y, true)
+                }
+                true
+            }
+            antenna.setOnTouchListener(drag); dash.setOnTouchListener(drag)
+        }
+    }
 
     /** Orden al Sidekick (Bluetooth primero, internet de respaldo); en la barra queda por dónde salió. */
     private fun order(type: String, extra: JSONObject, what: String) {
