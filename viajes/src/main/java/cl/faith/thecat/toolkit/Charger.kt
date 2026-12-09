@@ -539,7 +539,9 @@ object Charger {
         p.edit().putLong("arrival_id", tripId).putInt("arrival_soc", soc).putBoolean("arrival_est", false).putInt("confirmed_soc", soc).putLong("ext_t0", 0L).putLong("arrival_ms", System.currentTimeMillis())
             .putFloat("baseline_total", if (carry) p.getFloat("sess_base", -1f) else -1f).putFloat("kwh_live", if (carry) p.getFloat("sess_live", 0f) else 0f)
             .putFloat("kwh_since_arrival", if (carry) p.getFloat("sess_kwh", 0f) else 0f).apply()
-        if (st != null) updateEstimate(c, st) else estimatedSoc = soc.toDouble()
+        // Guardado también sin cargador a la vista: si no, al reiniciar la app volvía el estimado anterior (8-dic: la
+        // lectura de 98 % del Sidekick se perdió al actualizar la app y la pila volvió al 100 % de la carga de la mañana)
+        if (st != null) updateEstimate(c, st) else { estimatedSoc = soc.toDouble(); p.edit().putFloat("last_estimate", soc.toFloat()).apply() }
         runCatching { Store(c).setArrival(tripId, soc) }
         notifyListeners()
         // El widget (también en la pantalla bloqueada) se refresca con el cargador; sin cargador quedaba con "≈" viejo
@@ -783,7 +785,8 @@ object Charger {
                 resetSession(c)
                 prefs(c).edit().putInt("arrival_soc", toSoc).putBoolean("arrival_est", false).putInt("confirmed_soc", toSoc)
                     .putLong("ext_t0", 0L).putLong("arrival_ms", endMs)
-                    .putFloat("baseline_total", -1f).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f).apply()
+                    .putFloat("baseline_total", -1f).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
+                    .putFloat("last_estimate", toSoc.toFloat()).apply()
                 estimatedSoc = toSoc.toDouble()
                 notifyListeners()
                 sendSoc(toSoc, charging = false, label = "carga manual")
@@ -978,7 +981,7 @@ object Charger {
         }
         prefs(c).edit().putInt("arrival_soc", 100).putBoolean("arrival_est", false).putInt("confirmed_soc", 100).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
             .putInt("done_from", if (arrival in 0..99 && delivered > 0.05) arrival else -1).putLong("done_ms", System.currentTimeMillis())
-            .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).apply()
+            .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).putFloat("last_estimate", 100f).apply()
         estimatedSoc = 100.0
     }
 
