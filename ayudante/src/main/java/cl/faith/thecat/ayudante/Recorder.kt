@@ -376,6 +376,8 @@ class Recorder(
     private var endSent = false
     /** Sacaste el teléfono del soporte con el auto detenido: terminó el viaje (lo llama el sensor, una vez). */
     @Volatile var onUnmounted: (() -> Unit)? = null
+    /** La grabación terminó por estacionado (5 min quieto): se le avisa al Moto. */
+    @Volatile var onParked: (() -> Unit)? = null
 
     /**
      * Cada segundo: con el auto detenido (el tablero dijo 0 km/h después de la última vez que anduvo, o 45 s sin
@@ -453,6 +455,8 @@ class Recorder(
         if (now - lastMotion > 300_000L && now - Vision.leeAt > 300_000L) {
             log("grabador: estacionado (5 min quieto y sin leer el tablero): termina el viaje")
             stop(); lastMotion = 0L
+            // 9-dic (pedido del usuario): el Moto cierra su viaje al mismo tiempo, en silencio (si él también está detenido)
+            runCatching { onParked?.invoke() }
             return true
         }
         return false

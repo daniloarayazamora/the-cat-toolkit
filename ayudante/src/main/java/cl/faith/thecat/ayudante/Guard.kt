@@ -234,9 +234,9 @@ class Guard(
 
     /** Batería leída en el tablero al final del viaje: el Moto la toma como % de llegada (sin aviso en pantalla). */
     /** Lo sacaste del soporte con el auto detenido: el Moto cierra el viaje al tiro. */
-    fun sendTripEnd() = work.execute {
-        val ok = notifyMoto("fin_viaje", JSONObject().put("ts", System.currentTimeMillis()))
-        log("fin del viaje al Moto (sacado del soporte)${if (ok) "" else " (falló)"}")
+    fun sendTripEnd(motivo: String = "soporte") = work.execute {
+        val ok = notifyMoto("fin_viaje", JSONObject().put("ts", System.currentTimeMillis()).put("motivo", motivo))
+        log("fin del viaje al Moto (${if (motivo == "estacionado") "estacionado" else "sacado del soporte"})${if (ok) "" else " (falló)"}")
     }
 
     /** Batería del tablero en el viaje (o "--": bajo 10 %), para que el Moto la estime en vivo. */

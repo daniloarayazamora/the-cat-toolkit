@@ -732,6 +732,7 @@ class MainActivity : Activity() {
         // Todo va también al anuncio Bluetooth (respaldo sin internet, 3-dic)
         rec.onTripBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo) }
         rec.motoNear = { guard.live?.connected == true }
+        rec.onParked = { guard.sendTripEnd("estacionado") }
         rec.onUnmounted = { guard.noteEnd(System.currentTimeMillis()); guard.sendTripEnd() }
         rec.onLiveBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }

@@ -87,7 +87,12 @@ object Vigilancia {
                 Events.init(c)
                 val at = j.optLong("ts").takeIf { it > 0 } ?: System.currentTimeMillis()
                 if (Drive.active && at - Drive.startedAt > 60_000L && System.currentTimeMillis() - at < 15 * 60_000L) {
-                    Events.add("fin del viaje: sacaste el Sidekick del soporte"); Drive.stop(c)
+                    // 9-dic: también cuando el Sidekick terminó su grabación por estacionado; entonces solo si el Moto
+                    // también lleva 1 min detenido (en un taco largo sin leer el tablero el Sidekick podría equivocarse)
+                    if (j.optString("motivo") == "estacionado") {
+                        if (Drive.stoppedMs() > 60_000L) { Events.add("fin del viaje: el Sidekick ve el auto estacionado"); Drive.stop(c) }
+                        else Events.add("el Sidekick ve el auto estacionado, pero el Moto aún se mueve: el viaje sigue")
+                    } else { Events.add("fin del viaje: sacaste el Sidekick del soporte"); Drive.stop(c) }
                 }
             }
             return

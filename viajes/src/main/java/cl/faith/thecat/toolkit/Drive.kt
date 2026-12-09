@@ -237,6 +237,8 @@ object Drive {
     private var overLimit = OverLimit()
     /** Hora (reloj) en que partió el viaje en curso. */
     val startedAt get() = tripStartWall
+    /** Cuánto lleva detenido el viaje en curso (ms; 0 si no hay viaje). */
+    fun stoppedMs(): Long = if (active) SystemClock.elapsedRealtime() - lastMovingMs else 0L
     private const val SIDEKICK_WAIT_MS = 12 * 60_000L
     /** De dónde salió el % de salida: "lectura", "carga fuera", "lectura + cargador" o "estimado". */
     private var startSource = "estimado"
