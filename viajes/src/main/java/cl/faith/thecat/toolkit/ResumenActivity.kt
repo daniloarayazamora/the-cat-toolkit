@@ -690,31 +690,36 @@ class EscenaView(c: Context) : View(c) {
         // 9-dic: autito propio, mirando hacia donde avanza e inclinado con la cuesta
         punta?.let { (x, y) ->
             val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
-            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.translate(-38 * d * 0.3f, 0f); autito(cv, 38 * d, 3 * d); cv.restore()   // la rueda delantera en la punta
+            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.translate(-40 * d * 0.3f, 0f); autito(cv, 40 * d, 3 * d); cv.restore()   // la rueda delantera en la punta
         }
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)
     }
 
-    /** Autito propio: el e-JS1 de The Cat (crema con techo negro, crossover chico: capó corto y cabina alta). Mira hacia
-     *  +x (hacia donde avanza), con las ruedas sobre la línea. */
-    private fun autito(cv: Canvas, L: Float, medio: Float) {
-        val r = L * 0.13f; val base = -medio * 0.15f; val piso = base - r * 0.65f; val alto = L * 0.2f; val cab = L * 0.2f; val y0 = piso - alto
-        fun poli(vararg p: Float) = Path().apply { moveTo(p[0], p[1]); var i = 2; while (i < p.size) { lineTo(p[i], p[i + 1]); i += 2 }; close() }
-        pa.style = Paint.Style.FILL; pa.color = Color.rgb(239, 228, 204)                                   // crema
-        cv.drawRoundRect(RectF(-L / 2, y0, L / 2, piso), 3 * d, 3 * d, pa)
-        cv.drawPath(poli(-L * 0.46f, y0, -L * 0.42f, y0 - cab, L * 0.14f, y0 - cab, L * 0.32f, y0 + d), pa)
-        pa.color = Color.rgb(27, 27, 27)                                                                    // techo negro
-        cv.drawPath(poli(-L * 0.435f, y0 - cab + 3.5f * d, -L * 0.42f, y0 - cab, L * 0.14f, y0 - cab, L * 0.19f, y0 - cab + 3.5f * d), pa)
-        pa.color = Color.rgb(43, 58, 71)                                                                    // vidrios
-        cv.drawPath(poli(-L * 0.4f, y0 - d, -L * 0.39f, y0 - cab + 4.5f * d, -L * 0.12f, y0 - cab + 4.5f * d, -L * 0.12f, y0 - d), pa)
-        cv.drawPath(poli(-L * 0.08f, y0 - d, -L * 0.08f, y0 - cab + 4.5f * d, L * 0.13f, y0 - cab + 4.5f * d, L * 0.26f, y0), pa)
-        pa.color = Color.rgb(58, 58, 58); cv.drawRect(-L / 2, piso - 2.5f * d, L / 2, piso, pa)            // franja baja
-        pa.color = Color.rgb(255, 224, 102); cv.drawRect(L / 2 - 3 * d, y0 + 3 * d, L / 2, y0 + 5.5f * d, pa) // foco delantero
-        pa.color = Color.rgb(224, 67, 58); cv.drawRect(-L / 2, y0 + 2 * d, -L / 2 + 2 * d, y0 + 5.5f * d, pa) // luz trasera
-        for (cx in listOf(-L * 0.3f, L * 0.3f)) {
-            pa.color = Color.rgb(27, 27, 27); cv.drawCircle(cx, base - r, r, pa)
-            pa.color = Color.rgb(154, 163, 173); cv.drawCircle(cx, base - r, r * 0.45f, pa)
+    /** Autito propio: el e-JS1 de The Cat de perfil, igual que en la tele (assets/tele/index.html, autito): hatchback urbano
+     *  alto, capó corto, techo y pilares negros, molduras negras, barras de techo, carrocería crema. Mira hacia +x. */
+    private fun autito(cv: Canvas, u: Float, medio: Float) {
+        val base = -medio * 0.15f; val r = 0.12f * u; val ra = -0.3f * u; val rd = 0.3f * u
+        fun Y(h: Float) = base - h * u
+        fun poli(col: Int, vararg p: Float) {
+            pa.color = col; pa.style = Paint.Style.FILL
+            cv.drawPath(Path().apply { moveTo(p[0] * u, Y(p[1])); var i = 2; while (i < p.size) { lineTo(p[i] * u, Y(p[i + 1])); i += 2 }; close() }, pa)
+        }
+        poli(Color.rgb(21, 21, 21), -0.47f, 0.3f, -0.42f, 0.55f, -0.36f, 0.575f, 0.08f, 0.575f, 0.3f, 0.32f)       // techo y pilares
+        pa.color = Color.rgb(185, 190, 196); cv.drawRect(-0.34f * u, Y(0.6f), 0.02f * u, Y(0.58f), pa)                // barras de techo
+        val vidrio = Color.rgb(61, 85, 102)
+        poli(vidrio, -0.41f, 0.33f, -0.375f, 0.52f, -0.25f, 0.52f, -0.25f, 0.33f)
+        poli(vidrio, -0.22f, 0.33f, -0.22f, 0.535f, -0.03f, 0.535f, -0.03f, 0.33f)
+        poli(vidrio, 0.0f, 0.33f, 0.0f, 0.535f, 0.08f, 0.535f, 0.25f, 0.33f)
+        poli(Color.rgb(239, 228, 204), -0.49f, 0.08f, -0.49f, 0.3f, -0.47f, 0.32f, 0.3f, 0.32f, 0.42f, 0.27f, 0.48f, 0.21f, 0.5f, 0.14f, 0.49f, 0.08f)   // crema
+        pa.color = Color.rgb(32, 32, 32); cv.drawRect(-0.49f * u, Y(0.11f), 0.49f * u, Y(0.05f), pa)                  // moldura baja
+        for (cx in listOf(ra, rd)) cv.drawArc(RectF(cx - r * 1.3f, base - r - r * 1.3f, cx + r * 1.3f, base - r + r * 1.3f), 180f, 180f, true, pa)   // pasos de rueda
+        poli(Color.rgb(255, 243, 176), 0.5f, 0.22f, 0.41f, 0.275f, 0.42f, 0.24f, 0.495f, 0.195f)                     // foco
+        pa.color = Color.rgb(216, 50, 42); cv.drawRect(-0.49f * u, Y(0.31f), -0.455f * u, Y(0.23f), pa)              // luz trasera
+        for (cx in listOf(ra, rd)) {
+            pa.color = Color.rgb(21, 21, 21); cv.drawCircle(cx, base - r, r, pa)
+            pa.color = Color.rgb(154, 163, 173); cv.drawCircle(cx, base - r, r * 0.58f, pa)
+            pa.color = Color.rgb(74, 80, 88); cv.drawCircle(cx, base - r, r * 0.2f, pa)
         }
     }
 
