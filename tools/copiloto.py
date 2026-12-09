@@ -15,7 +15,7 @@ Copiloto del PC (8-dic, pedido del usuario): corre solo cada 15 min (systemd del
 Uso: tools/copiloto.py            (una pasada; lo llama el timer)
      tools/copiloto.py --rehacer viaje_20261207_1951.csv   (vuelve a escribir la nota de ese viaje)
 """
-import asyncio, csv, datetime as dt, json, math, os, socket, subprocess, sys, time, urllib.parse, urllib.request
+import re, shutil, asyncio, csv, datetime as dt, json, math, os, socket, subprocess, sys, time, urllib.parse, urllib.request
 
 A = os.path.expanduser("~/thecat-analisis")
 NOTAS = os.path.join(A, "notas")
@@ -26,6 +26,7 @@ _tel = json.load(open(os.path.expanduser("~/.config/thecat/telefonos.json")))
 G100_IP, MOTO_IP = _tel["g100"], _tel["moto"]
 G100_DIR = "/sdcard/Android/data/cl.faith.thecat.ayudante/files/viajes"
 MOTO_DIR = "/sdcard/Android/data/cl.faith.thecat.toolkit/files/viajes_moto"
+ADB = shutil.which("adb") or os.path.expanduser("~/Android/Sdk/platform-tools/adb")   # systemd no trae el PATH de la sesión
 IA_URL, IA_INICIO = "http://127.0.0.1:8341", os.path.expanduser("~/ia/iniciar.sh")
 TZ = dt.timezone(dt.timedelta(hours=-3))      # Chile (verano)
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
@@ -38,7 +39,7 @@ def log(m):
     print(line); open(LOG, "a").write(line + "\n")
 
 def adb(*a, s=None, timeout=60):
-    cmd = ["adb"] + (["-s", s] if s else []) + list(a)
+    cmd = [ADB] + (["-s", s] if s else []) + list(a)
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout).stdout
 
 # ------------------------------------------------------------------ 1. ¿Están los teléfonos?
@@ -89,7 +90,7 @@ def lista_remota(s, patron):
 
 def bajar(s, remoto, local):
     os.makedirs(os.path.dirname(local), exist_ok=True)
-    subprocess.run(["adb", "-s", s, "pull", remoto, local], capture_output=True, timeout=600)
+    subprocess.run([ADB, "-s", s, "pull", remoto, local], capture_output=True, timeout=600)
 
 def sincronizar(s, patron, destino):
     n = 0
@@ -180,7 +181,7 @@ def hechos_texto(h):
     """Los datos en frases simples y la habilidad elegida por reglas (la IA solo redacta: no elige ni calcula)."""
     L = [f"- Viaje: {h['fecha']}, de {h['desde']} a {h['hasta']}, {h['km']} km en {h['minutos']} min, velocidad media andando {h['vel_media_andando']} km/h, máxima {h['vel_max']} km/h."]
     if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
-    if h["segundos_con_anillo"]: L.append(f"- Regeneró en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
+    if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
     L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
     def ev(e, que):
         pend = f", en una pendiente de {abs(e['pendiente_grados']):.0f}° {'de subida' if e['pendiente_grados'] > 0 else 'de bajada'}" if e.get("pendiente_grados") and abs(e["pendiente_grados"]) >= 1 else ""
@@ -189,7 +190,7 @@ def hechos_texto(h):
         e = max(h["frenadas_bruscas"], key=lambda x: x["ms2"])
         hab = "anticipar las detenciones soltando antes el acelerador para que la regeneración frene suave", ev(e, "frenaste")
     elif h["segundos_sobre_limite_mas_10"] >= 60:
-        hab = "mantener la velocidad bajo el límite (el control crucero ayuda)", f"llegaste a {h['peor_exceso']} km/h sobre el límite"
+        hab = "mantener la velocidad bajo el límite (el control crucero ayuda)", f"llegaste a ir {h['peor_exceso']} km/h sobre el límite"
     elif h["aceleraciones_bruscas"]:
         e = max(h["aceleraciones_bruscas"], key=lambda x: x["ms2"])
         hab = "acelerar progresivo, que gasta menos batería", ev(e, "aceleraste")
@@ -202,6 +203,45 @@ def ia_viva():
     try: return b"ok" in urllib.request.urlopen(IA_URL + "/health", timeout=3).read()
     except Exception: return False
 
+SISTEMA = ("Eres el copiloto de un auto eléctrico y escribes, después del viaje, una nota corta de manejo para el conductor. "
+           "Tono: un amigo que sabe de autos, cálido, con humor suave y una imagen ingeniosa; español de Chile natural, tuteando, "
+           "sin garabatos ni modismos forzados. Formato: EXACTAMENTE 3 frases, sin saludo, título, emojis ni listas. "
+           "Frase 1: el viaje en una imagen o comparación creativa que calce con los datos. Frase 2: algo que hiciste bien, con un número. "
+           "Frase 3: la habilidad a mejorar, citando hora y lugar del momento indicado, con un consejo concreto. "
+           "Hablas de lo que hizo el conductor (tú, hiciste, frenaste). Casi nunca uses primera persona: a lo más, y solo si el copiloto ayudó, un plural como 'hicimos' o 'logramos'; nunca 'yo' ni verbos en primera persona singular. "
+           "Usa solo los datos entregados, con sus números tal cual; las pendientes van en grados. No exageres ni inventes: una batería sobre 20 % no está 'casi vacía', y no supongas lo que el conductor sintió o pensó.")
+
+EJEMPLOS = [
+    ("- Viaje: martes 3 de diciembre, de Viña del Mar a Concón, 14.2 km en 26 min, velocidad media andando 38 km/h, máxima 71 km/h.\n"
+     "- Batería: de 80 % a 76 %.\n- Regeneraste en el 41 % del tiempo con el anillo a la vista.\n"
+     "- Frenadas bruscas: 0. Aceleraciones bruscas: 2. Segundos a más de 10 km/h sobre el límite: 12.\n"
+     "- Habilidad a mejorar: acelerar progresivo, que gasta menos batería. Momento: a las 18:42 en Reñaca, aceleraste de 12 a 45 km/h en 2 segundos.",
+     "Fue un paseo costero de esos que casi no le hacen cosquillas a la batería: 14 km por apenas un 4 %. "
+     "Recuperaste energía en el 41 % del tiempo y no tuviste ni una frenada brusca, señal de que vas leyendo bien el tráfico. "
+     "Lo que queda por pulir es la salida a las 18:42 en Reñaca, de 12 a 45 km/h en 2 segundos: pisa como si llevaras un café sin tapa y llegarás igual de rápido gastando menos."),
+    ("- Viaje: sábado 7 de diciembre, de Quilpué a Valparaíso, 22.8 km en 35 min, velocidad media andando 47 km/h, máxima 98 km/h.\n"
+     "- Batería: de 64 % a 57 %.\n- Frenadas bruscas: 0. Aceleraciones bruscas: 0. Segundos a más de 10 km/h sobre el límite: 140.\n"
+     "- Habilidad a mejorar: mantener la velocidad bajo el límite (el control crucero ayuda). Momento: llegaste a ir 18 km/h sobre el límite.",
+     "Bajaste al puerto como río en invierno, con harto caudal y sin tropezones: cero frenadas y cero aceleraciones bruscas en 23 km. "
+     "Gastaste solo un 7 % de batería, buena cuenta para un tramo con autopista. "
+     "Eso sí, en algún momento ibas 18 km/h sobre el límite; deja el crucero fijo en la velocidad permitida y el pie descansa mientras el auto hace el trabajo."),
+]
+
+def pedir_nota(datos):
+    msgs = [{"role": "system", "content": SISTEMA}]
+    for d, n in EJEMPLOS: msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
+    msgs.append({"role": "user", "content": datos})
+    r = json.loads(urllib.request.urlopen(urllib.request.Request(IA_URL + "/v1/chat/completions",
+        json.dumps({"model": "gemma3-4b", "messages": msgs, "max_tokens": 260, "temperature": 0.6, "top_p": 0.9}).encode(),
+        {"Content-Type": "application/json"}), timeout=1800).read())
+    return r["choices"][0]["message"]["content"].strip()
+
+def nota_valida(t):
+    """Descarta notas en primera persona, con saludo o fuera del largo pedido."""
+    if re.search(r"\b(logré|noté|me sorprendió|me gustó|yo|mi análisis|hola|¡ey)\b", t, re.I): return False
+    frases = [f for f in re.split(r"(?<=[.!?])\s+", t) if len(f) > 3]
+    return 2 <= len(frases) <= 4 and len(t) < 700
+
 def nota_ia(hechos):
     prendida_por_mi = None
     if not ia_viva():
@@ -210,16 +250,12 @@ def nota_ia(hechos):
             if ia_viva(): break
             time.sleep(2)
     try:
-        prompt = ("Eres un copiloto ingenioso que escribe, después del viaje, una nota de manejo para el conductor de un auto "
-                  "eléctrico. Escribe EXACTAMENTE 3 frases en español de Chile, tuteando, sin saludo ni título:\n"
-                  "1) el viaje resumido con una comparación o imagen creativa;\n2) algo que hizo bien;\n"
-                  "3) la habilidad a mejorar que te indico, citando el momento indicado, con un consejo práctico.\n"
-                  "Habla del conductor (tú), nunca de ti mismo.\n"
-                  "Usa solo estos datos, escritos tal cual (las pendientes van en grados):\n" + hechos_texto(hechos))
-        r = json.loads(urllib.request.urlopen(urllib.request.Request(IA_URL + "/v1/chat/completions",
-            json.dumps({"model": "gemma3-4b", "messages": [{"role": "user", "content": prompt}], "max_tokens": 320, "temperature": 0.7}).encode(),
-            {"Content-Type": "application/json"}), timeout=1800).read())
-        return r["choices"][0]["message"]["content"].strip()
+        r_ = None
+        for intento in range(3):                       # el modelo es chico: si se sale del formato, otra vez
+            r_ = pedir_nota(hechos_texto(hechos))
+            if nota_valida(r_): return r_
+            log(f"nota descartada ({intento + 1}): {r_[:60]}…")
+        return r_
     finally:
         if prendida_por_mi: prendida_por_mi.terminate()
 
