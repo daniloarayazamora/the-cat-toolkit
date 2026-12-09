@@ -418,34 +418,34 @@ function dibujarEscena() {
   else tituloEscena(x, W, H, p);
 }
 
-/** Autito propio: el e-JS1 de The Cat, de perfil (fotos del modelo: hatchback urbano alto y cuadrado, capó corto,
- *  parabrisas empinado, cola casi vertical, techo y pilares negros "flotantes", molduras negras abajo y en las ruedas,
- *  barras de techo; carrocería crema). Proporciones reales: 3,65 m de largo, 1,50 m de alto, 2,39 m entre ejes.
+/** Autito propio: The Cat (JAC e-JS1 crema con techo, pilares y cola negros), de perfil, con la silueta medida sobre
+ *  una foto del propio auto (capó corto que sigue en el parabrisas, techo plano, cola casi vertical negra, ruedas en las puntas).
  *  Mira hacia +x (hacia donde avanza); las ruedas sobre la línea (medio = mitad del grosor de la línea). */
 function autito(x, px, py, ang, L, medio) {
-  var u = L, base = -medio * 0.15, r = 0.12 * u, ra = -0.3 * u, rd = 0.3 * u;   // ruedas: radio, trasera, delantera
+  var u = L, base = -medio * 0.15, r = 0.085 * u, ruedas = [-0.327 * u, 0.327 * u];
   function Y(h) { return base - h * u; }
   function poli(pts, col) { x.fillStyle = col; x.beginPath(); x.moveTo(pts[0] * u, Y(pts[1]));
     for (var i = 2; i < pts.length; i += 2) x.lineTo(pts[i] * u, Y(pts[i + 1])); x.closePath(); x.fill(); }
-  x.save(); x.translate(px, py); x.rotate(ang); x.translate(-rd, 0);   // la rueda delantera en la punta del camino
-  // techo, pilares y cola (negro "flotante"): cola algo inclinada, techo que baja apenas hacia atrás, parabrisas tendido
-  poli([-0.47, 0.3, -0.42, 0.55, -0.36, 0.575, 0.08, 0.575, 0.3, 0.32], "#151515");
-  x.fillStyle = "#b9bec4"; x.fillRect(-0.34 * u, Y(0.6), 0.36 * u, 0.02 * u);    // barras de techo
-  x.fillRect(-0.3 * u, Y(0.585), 0.02 * u, 0.012 * u); x.fillRect(-0.02 * u, Y(0.585), 0.02 * u, 0.012 * u);
-  poli([-0.41, 0.33, -0.375, 0.52, -0.25, 0.52, -0.25, 0.33], "#3d5566");          // vidrio trasero lateral
-  poli([-0.22, 0.33, -0.22, 0.535, -0.03, 0.535, -0.03, 0.33], "#3d5566");         // puerta trasera
-  poli([0.0, 0.33, 0.0, 0.535, 0.08, 0.535, 0.25, 0.33], "#3d5566");               // puerta delantera
-  // carrocería crema: cola casi vertical, capó corto que cae a un frente redondeado
-  poli([-0.49, 0.08, -0.49, 0.3, -0.47, 0.32, 0.3, 0.32, 0.42, 0.27, 0.48, 0.21, 0.5, 0.14, 0.49, 0.08], "#efe4cc");
-  x.fillStyle = "#e3d6ba"; x.fillRect(-0.3 * u, Y(0.23), 0.66 * u, 0.01 * u);     // línea de la carrocería
-  x.fillStyle = "#202020"; x.fillRect(-0.49 * u, Y(0.11), 0.98 * u, 0.06 * u);     // moldura negra baja
-  [ra, rd].forEach(function (cx) { x.fillStyle = "#202020"; x.beginPath(); x.arc(cx, base - r, r * 1.3, Math.PI, 2 * Math.PI); x.fill(); });   // pasos de rueda
-  poli([0.5, 0.22, 0.41, 0.275, 0.42, 0.24, 0.495, 0.195], "#fff3b0");              // foco
-  x.fillStyle = "#d8322a"; x.fillRect(-0.49 * u, Y(0.31), 0.035 * u, 0.08 * u);   // luz trasera
-  [ra, rd].forEach(function (cx) {                            // ruedas, tocando la línea
-    x.fillStyle = "#151515"; x.beginPath(); x.arc(cx, base - r, r, 0, 2 * Math.PI); x.fill();
-    x.fillStyle = "#9aa3ad"; x.beginPath(); x.arc(cx, base - r, r * 0.58, 0, 2 * Math.PI); x.fill();
-    x.fillStyle = "#4a5058"; x.beginPath(); x.arc(cx, base - r, r * 0.2, 0, 2 * Math.PI); x.fill();
+  function disco(cx, rr, col) { x.fillStyle = col; x.beginPath(); x.arc(cx, base - r, rr, 0, 2 * Math.PI); x.fill(); }
+  x.save(); x.translate(px, py); x.rotate(ang); x.translate(-ruedas[1], 0);   // la rueda delantera en la punta del camino
+  poli([-0.48, 0.035, -0.497, 0.112, -0.47, 0.2, -0.465, 0.26, 0.29, 0.266, 0.474, 0.224, 0.5, 0.145, 0.49, 0.046, 0.46, 0.035], "#efe9da");
+  poli([0.3, 0.262, 0.112, 0.4, -0.368, 0.4, -0.4, 0.385, -0.457, 0.27, -0.466, 0.19, -0.43, 0.19, -0.43, 0.244, 0.214, 0.236], "#161616");
+  poli([0.214, 0.25, 0.06, 0.375, -0.06, 0.375, -0.06, 0.25], "#344450");
+  poli([-0.11, 0.375, -0.32, 0.375, -0.32, 0.255, -0.11, 0.252], "#344450");
+  poli([-0.069, 0.05, -0.065, 0.05, -0.065, 0.236, -0.069, 0.236], "#cdc7b8");
+  poli([0.02, 0.195, -0.035, 0.195, -0.035, 0.207, 0.02, 0.207], "#cdc7b8");
+  poli([-0.26, 0.205, -0.315, 0.205, -0.315, 0.217, -0.26, 0.217], "#cdc7b8");
+  poli([-0.47, 0.035, 0.47, 0.035, 0.47, 0.05, -0.47, 0.05], "#cdc7b8");
+  poli([0.475, 0.222, 0.4, 0.232, 0.4, 0.222, 0.478, 0.212], "#fff3b0");
+  poli([-0.466, 0.2, -0.445, 0.2, -0.445, 0.245, -0.462, 0.245], "#d8322a");
+  poli([-0.03, 0.4, -0.01, 0.4, -0.01, 0.42, -0.03, 0.42], "#161616");
+  poli([-0.3, 0.4, -0.28, 0.4, -0.28, 0.42, -0.3, 0.42], "#161616");
+  ruedas.forEach(function (cx) {                                            // pasos de rueda y ruedas, tocando la línea
+    disco(cx, r * 1.15, "#2a2a2a"); disco(cx, r, "#151515"); disco(cx, r * 0.66, "#2c2f33");
+    x.strokeStyle = "#b0b6bc"; x.lineWidth = Math.max(1, r * 0.14);
+    for (var k = 0; k < 5; k++) { var a = k * 2 * Math.PI / 5; x.beginPath(); x.moveTo(cx, base - r);
+      x.lineTo(cx + Math.cos(a) * r * 0.62, base - r + Math.sin(a) * r * 0.62); x.stroke(); }
+    disco(cx, r * 0.16, "#b0b6bc");
   });
   x.restore();
 }
