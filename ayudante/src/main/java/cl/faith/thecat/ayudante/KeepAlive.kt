@@ -30,6 +30,14 @@ class KeepAlive : Service() {
             while (true) {
                 runCatching { Thread.sleep(10_000) }
                 val on = getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
+                // 9-dic: si la pantalla del Sidekick se cerró (no existe), se vuelve a abrir aunque la pantalla del teléfono
+                // esté apagada: el grabador vive en ella (el 9-dic se cerró a las 13:05 y no grabó el resto del viaje)
+                if (MainActivity.instance == null && System.currentTimeMillis() > MainActivity.freeUntil && System.currentTimeMillis() - MainActivity.leftAt > 30_000) {
+                    android.util.Log.i("Ayudante", "la pantalla se había cerrado: vuelvo a abrirla")
+                    MainActivity.leftAt = System.currentTimeMillis()
+                    runCatching { startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    continue
+                }
                 if (on && !MainActivity.resumed && System.currentTimeMillis() > MainActivity.freeUntil && System.currentTimeMillis() - MainActivity.leftAt > 30_000) {
                     android.util.Log.i("Ayudante", "no estaba al frente: vuelvo a abrirlo")
                     MainActivity.leftAt = System.currentTimeMillis()

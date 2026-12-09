@@ -69,6 +69,11 @@ class Recorder(
         running = this
         auto = true
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, 20_000) }
+        // 9-dic: giroscopio (el auto dobla) y corriente del USB del auto, pistas para [Senales]
+        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, 50_000) }
+        Senales.log = log
+        runCatching { ctx.registerReceiver(power, android.content.IntentFilter().apply {
+            addAction(android.content.Intent.ACTION_POWER_CONNECTED); addAction(android.content.Intent.ACTION_POWER_DISCONNECTED) }) }
         val g = ++gen
         Thread { loop(g) }.apply { isDaemon = true; name = "grabador" }.start()
         log("grabador automático: graba cuando el auto se mueva")
@@ -88,7 +93,44 @@ class Recorder(
     /** Velocidad leída en el tablero (para la barrita del Moto: así se ve si está leyendo). */
     @Volatile var onSpeed: ((Int) -> Unit)? = null
 
-    fun stopAuto() { auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto() }
+    fun stopAuto() {
+        auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto()
+        runCatching { ctx.unregisterReceiver(power) }; runCatching { gps.ensure(false) }
+    }
+
+    /** Pistas de viaje del Sidekick ([Senales]): GPS, antena celular y corriente del auto. */
+    private val gps = Senales.Gps(ctx, log)
+    private val celda = Senales.Celda(ctx)
+    /** Hasta cuándo dejar el GPS encendido (10 min después de la última pista). */
+    private var gpsUntil = 0L
+    /** El Moto está conectado por Bluetooth (lo pone MainActivity). */
+    @Volatile var motoNear: (() -> Boolean)? = null
+    private val power = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: android.content.Intent) {
+            if (i.action == android.content.Intent.ACTION_POWER_CONNECTED) { log("señales: le llegó corriente"); Senales.mark(Senales.S.CORRIENTE) }
+        }
+    }
+
+    /** Pista que manda el Moto ("maneja": su GPS o Android Auto dicen que va manejando). */
+    fun senal(arg: String) {
+        if (arg == "maneja") { Senales.mark(Senales.S.MOTO_MANEJA, "GPS o Android Auto del Moto"); log("señales: el Moto dice que va manejando") }
+    }
+
+    /** Cada vuelta del grabador: junta las pistas y decide si el auto anda (y si el GPS hace falta). */
+    private fun pistas(): Boolean {
+        val now = System.currentTimeMillis()
+        if (sustained() && mountedNow()) Senales.mark(Senales.S.VIBRA)
+        if (motoNear?.invoke() == true) Senales.mark(Senales.S.MOTO)
+        runCatching { celda.revisar(now) }
+        val anda = Senales.anda(now)
+        if (anda) { Vision.anda(); lastMotion = now }
+        // GPS: con cualquier pista (o grabando) y 10 min más
+        if (active || anda || now - lastMotion < 120_000L || Senales.vigente(Senales.S.CORRIENTE, now) || Senales.vigente(Senales.S.MOTO, now) ||
+            Senales.vigente(Senales.S.TABLERO_ENC, now)) gpsUntil = now + 10 * 60_000L
+        val want = now < gpsUntil
+        if (want != gps.on) android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { gps.ensure(want) } }
+        return anda
+    }
 
     @Volatile private var lastMotion = 0L
     /** Última vez que el teléfono sintió movimiento (para el modo estacionado). */
@@ -145,13 +187,14 @@ class Recorder(
             try {
                 // "El auto anda" solo si está en el soporte y vio el tablero hace poco (3-dic: en una micro, en el
                 // bolsillo, la vibración bastaba y el Moto empezaba un viaje)
-                if (sustained() && mountedNow() && System.currentTimeMillis() - Vision.tableroAt < 180_000L) Vision.anda()
+                // 9-dic: todas las pistas juntas ([Senales]); antes solo vibración + tablero visto hace poco
+                val anda = pistas()
                 if (manualOn && System.currentTimeMillis() - lastMotion > 15 * 60_000L) { manualOn = false; log("grabador: viaje a mano terminado (15 min sin movimiento)") }
                 val moving = manualOn || System.currentTimeMillis() - lastMotion < STILL_MS
                 if (!active) {
                     // 7-dic: después de un viaje falso, una vibración suelta ya no basta: hace falta que el auto ande
                     // de verdad (vibración sostenida en el soporte) o el viaje a mano
-                    val ok = moving && (manualOn || System.currentTimeMillis() >= quietUntil || sustained())
+                    val ok = anda || (moving && (manualOn || System.currentTimeMillis() >= quietUntil || sustained()))
                     if (ok) start() else { Thread.sleep(1_000); continue }
                 }
                 if (!moving) { stop(); continue }
@@ -253,13 +296,14 @@ class Recorder(
         lastMsg = msg
         val ok = Vision.isDashboard(words)
         Vision.saw(seen == true || ok, ok)
+        if (ok) Senales.mark(Senales.S.TABLERO_ENC)
         if (ok) cam.zone?.let { Encuadre.read(ctx, it) }
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()
             d.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
             if ((d.speed ?: 0) >= 5) {
-                Vision.anda(); movingAt = lastPhotoAt
+                Vision.anda(); movingAt = lastPhotoAt; Senales.mark(Senales.S.TABLERO_VEL, "${d.speed} km/h")
                 AutoHold.departing(ctx)?.let { t -> log("Auto Hold: no se vio activado al partir"); runCatching { onAutoHold?.invoke(t) } }
             }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
@@ -309,6 +353,9 @@ class Recorder(
         val d = File(ctx.getExternalFilesDir(null), "viajes/" + fmt.format(Date())).apply { mkdirs() }
         dir = d; frames = 0; lastFull = 0; startedAt = System.currentTimeMillis(); misses = 0; confirmed = false; AutoHold.reset()
         acc = File(d, "acel.csv").bufferedWriter().apply { write("t_ms,ax,ay,az\n") }
+        // Pistas del viaje (9-dic): cuáles había al empezar y cada una nueva después
+        Senales.sink = File(d, "senales.csv").apply { writeText("t_ms,senal,detalle\n" + Senales.S.values().filter { Senales.vigente(it) }
+            .joinToString("") { "${System.currentTimeMillis()},${it.name},\n" }) }
         active = true
         log("grabando en ${d.name}")
     }
@@ -391,7 +438,9 @@ class Recorder(
         if (manualOn) return false
         val now = System.currentTimeMillis()
         if (!confirmed) {
-            if (Vision.leeAt >= startedAt || motionLastMinute() >= ANDA_S) { confirmed = true; return false }
+            if (Vision.leeAt >= startedAt || motionLastMinute() >= ANDA_S || Senales.anda()) {
+                confirmed = true; log("grabador: viaje confirmado (${Senales.resumen()})"); return false
+            }
             if (now - startedAt < FALSE_MS) return false
             val d = dir
             log("grabador: viaje falso (${(now - startedAt) / 1000} s sin leer el tablero ni andar): se borra ${d?.name}")
@@ -415,7 +464,7 @@ class Recorder(
         val b = lastBat
         if (b != null && lastBatAt > startedAt) runCatching { onTripBattery?.invoke(b, lastBatAt, lastOdo) }
         lastBat = null; batCandidate = null; sentDeparture = false; liveSent = null; lowSeen = 0; AutoHold.reset()
-        runCatching { acc?.close() }; acc = null
+        runCatching { acc?.close() }; acc = null; Senales.sink = null
         log("grabación terminada: $frames fotos en ${dir?.name}")
         cam.setZone(null)
     }
@@ -477,7 +526,32 @@ class Recorder(
         e.patch.recycle()
     }
 
+    /** Gravedad suavizada (para saber qué eje es la vertical) y giro acumulado por segundo (grados). */
+    private val grav = DoubleArray(3)
+    private var lastGyroNs = 0L
+    private val giroSec = DoubleArray(90)
+    private val giroSecAt = LongArray(90)
+
+    /** Giroscopio: giro en torno a la vertical (el auto dobla); ≥ 60° en 90 s en el soporte = el auto anda. */
+    private fun onGyro(e: SensorEvent) {
+        val ns = e.timestamp
+        val dt = if (lastGyroNs == 0L) 0.0 else (ns - lastGyroNs) / 1e9
+        lastGyroNs = ns
+        if (dt <= 0 || dt > 0.5) return
+        val gn = kotlin.math.sqrt(grav[0] * grav[0] + grav[1] * grav[1] + grav[2] * grav[2])
+        if (gn < 5) return
+        val yaw = (e.values[0] * grav[0] + e.values[1] * grav[1] + e.values[2] * grav[2]) / gn   // rad/s
+        if (kotlin.math.abs(yaw) < 0.05) return            // bajo ~3 °/s es ruido o deriva del sensor
+        val sec = System.currentTimeMillis() / 1000; val k = (sec % 90).toInt()
+        if (giroSecAt[k] != sec) { giroSecAt[k] = sec; giroSec[k] = 0.0 }
+        giroSec[k] += Math.toDegrees(kotlin.math.abs(yaw) * dt)
+        var sum = 0.0; for (i in 0 until 90) if (sec - giroSecAt[i] < 90) sum += giroSec[i]
+        if (sum >= 60 && mountedNow()) Senales.mark(Senales.S.GIRO, "${sum.toInt()}° en 90 s")
+    }
+
     override fun onSensorChanged(e: SensorEvent) {
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { onGyro(e); return }
+        for (i in 0..2) grav[i] += (e.values[i] - grav[i]) * 0.02
         // Hora de pared del evento (el sensor usa el reloj desde el encendido)
         val t = System.currentTimeMillis() - (SystemClock.elapsedRealtimeNanos() - e.timestamp) / 1_000_000
         val m = kotlin.math.sqrt((e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]).toDouble())

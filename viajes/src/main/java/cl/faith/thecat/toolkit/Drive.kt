@@ -294,12 +294,26 @@ object Drive {
         }
     }
 
+    /** Inicio silencioso por Android Auto (con el Sidekick en el auto): aceptado al cumplirse el plazo. */
+    private val silentStart = Runnable {
+        if (active || CarLink.connected != true) return@Runnable
+        Events.add("viaje iniciado por Android Auto (aceptado solo)")
+        start(app, manual = false)
+    }
+
     private fun onCarLink(on: Boolean) {
         if (on) {
             TripEndPrompt.dismissAsGlitch()
             if (active) { carSeen = true; carGone = false; Events.add("Android Auto conectado: el viaje sigue"); return }
             // Subiste al auto: Android Auto conectado → preguntar 15 s si empieza el viaje (si no contestas, empieza)
             if (!autoOn(app)) { Events.add("Android Auto conectado: Automático apagado, no se pregunta"); return }
+            // 9-dic (pedido del usuario): con el Sidekick en el auto no se pregunta nada; el viaje se da por aceptado
+            // en silencio al cumplirse el mismo plazo (si Android Auto no se desconecta antes)
+            if (CarPhoneWatch.sidekickNear(app)) {
+                Events.add("Android Auto conectado: el viaje empieza solo en ${TripEndPrompt.SECONDS} s (Sidekick en el auto, sin preguntar)")
+                main.removeCallbacks(silentStart); main.postDelayed(silentStart, TripEndPrompt.SECONDS * 1000L)
+                return
+            }
             Events.add("Android Auto conectado: ¿empieza el viaje?")
             TripEndPrompt.showStart(app) {
                 if (active) return@showStart
@@ -309,7 +323,7 @@ object Drive {
             }
             return
         }
-        TripEndPrompt.cancelStart()
+        TripEndPrompt.cancelStart(); main.removeCallbacks(silentStart)
         if (!active) return
         if (!carSeen) { Events.add("Android Auto desconectado (no estaba conectado en este viaje)"); return }
         // El dongle no es confiable: la desconexión sola no termina el viaje; cuenta junto con estar detenido
@@ -337,6 +351,20 @@ object Drive {
             start(app, manual = false)
             if (!active) Events.add("el viaje no pudo empezar (¿falta el permiso de ubicación?)")
         }
+    }
+
+    private var hintAt = 0L
+    /**
+     * 9-dic (detección del viaje centrada en el Sidekick): manejando, si el Sidekick está cerca y no dice que el auto
+     * anda ni lee el tablero, se le manda en silencio la pista "maneja" (cada 90 s): con eso empieza a grabar aunque
+     * no vea el tablero ni sienta la vibración. Sin aviso en pantalla, ni aquí ni allá.
+     */
+    private fun hintSidekick(wall: Long) {
+        if (Edition.amigos || wall - hintAt < 90_000L || !CarPhoneWatch.sidekickNear(app)) return
+        val b = CarPhoneWatch.lastSeen(app)
+        if (b != null && wall - b.optLong("ts") < 60_000L && (b.optBoolean("anda") || b.optBoolean("lee"))) return
+        hintAt = wall
+        Thread { runCatching { Vigilancia.order(app, "camsenal", JSONObject().put("arg", "maneja")) } }.apply { isDaemon = true }.start()
     }
 
     private var noCarLoggedAt = 0L
@@ -687,6 +715,7 @@ object Drive {
             val now = SystemClock.elapsedRealtime()
             val wall = System.currentTimeMillis()
             val modo = Modo.get(app)
+            hintSidekick(wall)
             val s = e.tick(now, wall, voice(app), limitVoice = modo.avisoExceso)
             state = s
             while (e.speech.isNotEmpty()) speak(e.speech.removeFirst())

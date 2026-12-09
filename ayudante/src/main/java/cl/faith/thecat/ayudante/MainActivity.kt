@@ -460,6 +460,8 @@ class MainActivity : Activity() {
         val a = c.trim().split(Regex("\\s+"))
         val n = a.getOrNull(1)?.toIntOrNull()
         return when (a[0]) {
+            // 9-dic: pista del Moto para la detección del viaje ([Senales]); sin respuesta, para que el Moto no avise nada
+            "senal" -> { rec.senal(a.getOrElse(1) { "" }); null }
             "pausa" -> { runOnUiThread { pause() }; "En pausa: no graba ni habla (12 h o hasta reanudar). La alarma sigue vigilando." }
             "volumen" -> { val v = (n ?: 50).coerceIn(0, 100); prefs.edit().putInt("volumen", v).apply(); volumen()
                 tts?.speak("Volumen $v por ciento.", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "vol"); "Volumen de la voz: $v %." }
@@ -729,6 +731,7 @@ class MainActivity : Activity() {
         guard.live = LiveLink(this, ::log)
         // Todo va también al anuncio Bluetooth (respaldo sin internet, 3-dic)
         rec.onTripBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo) }
+        rec.motoNear = { guard.live?.connected == true }
         rec.onUnmounted = { guard.noteEnd(System.currentTimeMillis()); guard.sendTripEnd() }
         rec.onLiveBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
