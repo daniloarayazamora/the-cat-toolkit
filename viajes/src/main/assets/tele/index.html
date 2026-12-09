@@ -254,7 +254,7 @@ function intro(x, W, H, p) {
     x.moveTo(W / 2 - w1 / 2, y1); x.lineTo(W / 2 + w1 / 2, y1); x.lineTo(W / 2 + w2 / 2, y2); x.lineTo(W / 2 - w2 / 2, y2); x.closePath(); x.fill();
   }
   // el título ya está arriba a la izquierda: aquí se escriben las cifras (8-dic: el título salía dos veces)
-  var tit = (G.resumen || "").replace(/^1 viaje · /, ""), nl = Math.floor(ease(Math.min(1, p * 2.2)) * tit.length);
+  var tit = G.resumen, nl = Math.floor(ease(Math.min(1, p * 2.2)) * tit.length);
   texto(x, tit.substring(0, nl), W / 2, H * 0.26, 64, "#fff", true);
 }
 
@@ -530,6 +530,7 @@ xhr.open("GET", "guion.json");
 xhr.onload = function () {
   G = JSON.parse(xhr.responseText);
   document.getElementById("titulo").textContent = G.titulo;
+  G.resumen = (G.resumen || "").replace(/^1 viaje · /, "");   // 9-dic: los guiones viejos de un viaje decían "1 viaje"
   document.getElementById("resumen").textContent = G.resumen; ajustarCabeza();
   ["mapa", "foco"].forEach(function (k) { if (G.fondos && G.fondos[k]) { var im = new Image(); im.src = G.fondos[k].archivo; imgs[k] = im; } });
   requestAnimationFrame(cuadro);
