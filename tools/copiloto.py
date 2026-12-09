@@ -425,7 +425,7 @@ def cifras_ok(t, datos):
 
 def estilo_ok(t):
     """Sin muletillas ni plural que se apropie de lo que hizo el conductor ('pagamos'), ni comparaciones inventadas."""
-    if re.search(r"campe[oó]n|vuelta al mundo|veces la distancia|\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) veces\b", t, re.I): return False
+    if re.search(r"campe[oó]n|cariño|mi amor|amigo mío|vuelta al mundo|veces la distancia|\b(dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|\d+) veces\b", t, re.I): return False
     if re.search(r"\b(pagamos|consumimos|gastamos|recorrimos|rompimos|ahorramos|cargamos|frenamos|manejamos|estuvimos|seguimos|hemos|podemos|nos)\b", t, re.I): return False
     if re.search(r"\((peor|mejor|igual)", t, re.I): return False                          # copió la marca de los datos
     if re.search(r"\b\w+(ríamos|éramos|áramos|iéramos)\b", t, re.I): return False        # "habríamos gastado", "si hubiéramos…"
