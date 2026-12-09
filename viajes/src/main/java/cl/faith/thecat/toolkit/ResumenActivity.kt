@@ -51,6 +51,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var titulo: TextView
     private lateinit var sub: TextView
     private lateinit var subtitulo: TextView
+    private lateinit var detalle: TextView
     private lateinit var personaje: PersonajeView
     private lateinit var dibujo: EscenaView
     private lateinit var pausa: Button
@@ -107,6 +108,12 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
             }
         })
         raiz.addView(botones)
+        // 9-dic: lo que no se narra (el resumen dura lo que un viaje promedio) queda escrito aquí
+        detalle = TextView(this).apply {
+            textSize = 14f; setTextColor(Color.rgb(200, 206, 214)); setPadding((4 * d).toInt(), (12 * d).toInt(), (4 * d).toInt(), 0)
+            visibility = View.GONE
+        }
+        raiz.addView(detalle)
         raiz.addView(preguntas())
         opciones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, (14 * d).toInt(), 0, 0) }
         raiz.addView(opciones)
@@ -155,10 +162,16 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
             sub.text = ""
             subtitulo.text = "Todavía no hay resúmenes ${Resumen.nombreTipo(tipo + "_")}. El copiloto del PC los prepara cuando el Moto está en la casa con la depuración inalámbrica activada."
             dibujo.guion = null
+            detalle.visibility = View.GONE
             return
         }
         titulo.text = g.optString("titulo")
         sub.text = g.optString("resumen")
+        val det = g.optJSONArray("detalle")
+        if (det != null && det.length() > 0) {
+            detalle.text = "Además (sin narrar):\n" + (0 until det.length()).joinToString("\n") { "• " + det.optString(it) }
+            detalle.visibility = View.VISIBLE
+        } else detalle.visibility = View.GONE
         dibujo.guion = g
         mostrar(0)
     }

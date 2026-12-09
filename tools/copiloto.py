@@ -456,18 +456,70 @@ SISTEMA_CLAUDE = (SISTEMA
 assert "juguetón" in SISTEMA_CLAUDE and "imagen ingeniosa" in SISTEMA_CLAUDE   # si alguien cambia SISTEMA, que se note aquí
 
 _claude = None
-def pedir_nota_claude(datos):
+def pedir_nota_claude(datos, sistema=None, ejemplos=True):
     """Nota con Claude por la API (usa la sesión de `ant auth login` del PC). Sin pensamiento: responde directo y cuesta ~4 veces menos."""
     global _claude
     import anthropic
     if _claude is None: _claude = anthropic.Anthropic(max_retries=2, timeout=60)
     msgs = []
-    for d, n in EJEMPLOS: msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
+    for d, n in (EJEMPLOS if ejemplos else []): msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
     msgs.append({"role": "user", "content": datos})
-    r = _claude.messages.create(model=CLAUDE_MODELO, max_tokens=600, system=SISTEMA_CLAUDE, messages=msgs,
+    r = _claude.messages.create(model=CLAUDE_MODELO, max_tokens=600, system=sistema or SISTEMA_CLAUDE, messages=msgs,
                                 thinking={"type": "disabled"})
     log(f"Claude: {r.usage.input_tokens} tokens de entrada, {r.usage.output_tokens} de salida")
     return "".join(b.text for b in r.content if b.type == "text").strip()
+
+def destacados(hs, nombre):
+    """Hechos destacados de un día o periodo (por reglas, con sus números): de aquí la IA elige qué contar."""
+    L = []
+    nombre = "de la semana" if nombre == "semana" else f"del {nombre}"   # "del día", "de la semana", "del mes", "del año"
+    if len(hs) > 1:
+        lg = max(hs, key=lambda h: h["km"])
+        L.append(f"Viaje más largo {nombre}: {lg['fecha']}, de {lg['desde']} a {lg['hasta']}, {lg['km']} km en {lg['minutos']} min.")
+    for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
+        cand = [h for h in hs if h.get(k)]
+        if cand:
+            h = max(cand, key=lambda h: h[k]["grados"]); c = h[k]
+            L.append(f"{nom} {nombre}: {c['grados']}° durante {c['largo_m']} m en {c['lugar']}" + (f" ({h['fecha']})" if len(hs) > 1 else "") + ".")
+    # (sin velocidad máxima: no se celebra ir rápido; los excesos ya tienen su propio tema)
+    limpios = [h for h in hs if h["km"] >= 5 and not h["n_frenadas"] and not h["n_aceleraciones"]]
+    if limpios and len(hs) > 1:
+        h = max(limpios, key=lambda h: h["km"])
+        L.append(f"Viaje más parejo {nombre}: {h['km']} km de {h['desde']} a {h['hasta']} sin ninguna frenada ni aceleración brusca"
+                 + (f" ({len(limpios)} viajes así en total)" if len(limpios) > 1 else "") + ".")
+    rg = [h for h in hs if h["segundos_con_anillo"] >= 300]
+    if rg and len(hs) > 1:
+        h = max(rg, key=lambda h: h["segundos_regenerando"] / h["segundos_con_anillo"])
+        L.append(f"Viaje con más regeneración {nombre}: {round(100 * h['segundos_regenerando'] / h['segundos_con_anillo'])} % del tiempo, de {h['desde']} a {h['hasta']}.")
+    return L
+
+SISTEMA_DIA = (SISTEMA_CLAUDE
+    .replace("escribes, después del viaje, una nota corta de manejo para el conductor.",
+             "escribes, al final del día, el resumen de todos los viajes del día para el conductor.")
+    .replace("Frase 1: el viaje en una imagen o comparación creativa que calce con los datos. Frase 2: algo que hiciste bien, con un número. ",
+             "No cuentes viaje por viaje: resume el día. Frase 1: el día completo en una imagen o comparación creativa que calce con los datos "
+             "(cuántos viajes y kilómetros). Frase 2: el hecho más destacado del día, elegido de la lista de hechos destacados, con su número. ")
+    .replace("Formato: 3 frases (4 si hay una cuesta que contar)",
+             "Formato: exactamente 3 frases de 25 palabras como máximo cada una (el resumen no dura más que el relato de un viaje)")
+    .replace("Si hay datos de subida o bajada empinada, agrega antes de la frase 3 una frase sobre la cuesta más brava con imaginación",
+             "Las cuestas solo entran si son el hecho destacado elegido"))
+assert "No cuentes viaje por viaje" in SISTEMA_DIA and "exactamente 3 frases" in SISTEMA_DIA
+
+def nota_dia(d, hs):
+    """Resumen de un día con varios viajes (Claude); si Claude no está, la nota de siempre."""
+    datos = hechos_texto(d)
+    dest = destacados(hs, "día")
+    if dest: datos += "\n- Hechos destacados del día:\n" + "\n".join(f"  - {x}" for x in dest)
+    try:
+        r_ = None
+        for intento in range(3):
+            r_ = pedir_nota_claude(datos, SISTEMA_DIA, ejemplos=False)
+            if nota_valida(r_) and cifras_ok(r_, datos) and lugares_ok(r_, datos): return r_
+            log(f"resumen del día de Claude descartado ({intento + 1}): {r_[:60]}…")
+        if r_: return r_
+    except Exception as e:
+        log(f"Claude no disponible para el resumen del día ({type(e).__name__}): lo escribe Gemma")
+    return nota_gemma(d)
 
 def pedir_nota(datos):
     msgs = [{"role": "system", "content": SISTEMA}]
@@ -749,7 +801,7 @@ def resumen_dia(dia, viaje=None, texto=None):
     if viaje:
         t = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
         d["titulo"] = f"Viaje del {DIAS[t.weekday()]} {t.day} de {MESES[t.month - 1]}, {t:%H:%M}"
-    texto = texto or nota_ia(d)
+    texto = texto or (nota_dia(d, hs) if len(hs) > 1 else nota_ia(d))   # 9-dic: el día con varios viajes es un resumen con hechos destacados
     frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", texto) if len(f.strip()) > 3]
     _, _, foco = habilidad(d)
     foco = {k.lstrip("_"): v for k, v in foco.items() if k not in ("_i",)}

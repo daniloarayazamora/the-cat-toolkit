@@ -113,7 +113,7 @@ def ruta_liviana(hs, paso):
 
 SISTEMA_P = ("Eres el copiloto de un auto eléctrico y narras el resumen de un periodo (semana, mes o año) para el conductor. "
              "Tono: un amigo que sabe de autos, cálido y con humor suave; español de Chile natural, tuteando, sin garabatos. "
-             "Escribe EXACTAMENTE una frase por tema, en el orden pedido, cada una en su línea empezando con su número (1., 2., …). "
+             "Escribe EXACTAMENTE una frase por tema, corta (entre 15 y 25 palabras: el resumen completo se escucha en menos de un minuto), en el orden pedido, cada una en su línea empezando con su número (1., 2., …). "
              "Habla de lo que hizo el conductor (tú); casi nunca en primera persona (a lo más un 'hicimos'). "
              "Usa solo los datos entregados, con sus números tal cual; no inventes ni exageres; no hay datos de lo esperado. "
              "Nada de comparaciones con distancias o lugares que no estén en los datos, ni apodos como 'campeón'. "
@@ -121,10 +121,40 @@ SISTEMA_P = ("Eres el copiloto de un auto eléctrico y narras el resumen de un p
              "Varía el comienzo de cada frase y usa imágenes con gracia, sin repetir el mismo chiste.")
 
 
+SISTEMA_P_CLAUDE = (SISTEMA_P.replace("Tono: un amigo que sabe de autos, cálido y con humor suave;",
+                                      "Tono: un amigo que sabe de autos, cálido, con humor suave y una imagen ingeniosa, experto en mecánica y autos eléctricos;")
+                    + " Es un resumen, no una lista de viajes: cuenta lo que marcó el periodo. En el tema de hechos destacados, elige uno o dos de la lista (nunca más de dos)"
+                      " (los más llamativos) y cuéntalos con gracia y con sus números. El auto es eléctrico: no tiene marchas ni motor a bencina.")
+assert "imagen ingeniosa" in SISTEMA_P_CLAUDE
+
 OTROS = {"semana": r"\best[ea] (mes|año)\b", "mes": r"\best[ea] (semana|año)\b", "anio": r"\best[ea] (semana|mes)\b"}
+
+def frases_ok(t, temas, datos, tipo, buenas):
+    frases = {int(m[1]): m[2].strip() for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", t, re.M)}
+    for i, f in enumerate([frases.get(i + 1) for i in range(len(temas))]):   # se guarda cada frase que pasa sola
+        if f and i not in buenas and len(f.split()) <= 45 and C.estilo_ok(f) and C.cifras_ok(f, datos) \
+                and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I) \
+                and not (tipo and re.search(OTROS[tipo], f, re.I)) and C.lugares_ok(f, datos): buenas[i] = f
+    return len(buenas) == len(temas)
 
 def redactar(temas, datos, tipo=None):
     pedido = "Temas, en orden:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(temas)) + "\n\nDatos:\n" + datos
+    # 9-dic: primero Claude (Haiku 5.5, tono juguetón de las notas); si la API falla o no logra el formato, Gemma
+    # Presupuesto: ~100 palabras para los temas (+ entrada y cierre ≈ el relato de un viaje promedio, ~120)
+    try:
+        buenas, mejor = {}, None
+        for intento in range(4):
+            r = C.pedir_nota_claude(pedido, SISTEMA_P_CLAUDE, ejemplos=False)
+            if frases_ok(r, temas, datos, tipo, buenas):
+                lista = [buenas[i] for i in range(len(temas))]; total = sum(len(f.split()) for f in lista)
+                if total <= 100: return lista
+                C.log(f"resumen largo (Claude): {total} palabras, se pasa del presupuesto; otra vez")
+                if not mejor or total < mejor[0]: mejor = (total, lista)
+                buenas = {}; continue
+            C.log(f"resumen largo (Claude): faltan {len(temas) - len(buenas)} frases tras el intento {intento + 1}")
+        if mejor: return mejor[1]                       # un poco largo, pero mejor que Gemma
+    except Exception as e:
+        C.log(f"Claude no disponible para el resumen largo ({type(e).__name__}): lo escribe Gemma")
     viva = C.ia_viva(); pr = None
     if not viva:
         pr = C.subprocess.Popen([C.IA_INICIO], stdout=C.subprocess.DEVNULL, stderr=C.subprocess.DEVNULL)
@@ -138,13 +168,7 @@ def redactar(temas, datos, tipo=None):
                 json.dumps({"model": "gemma3-4b", "messages": [{"role": "system", "content": SISTEMA_P}, {"role": "user", "content": pedido}],
                             "max_tokens": 120 * len(temas), "temperature": 0.6}).encode(), {"Content-Type": "application/json"}), timeout=1800).read())
             t = r["choices"][0]["message"]["content"]
-            frases = {int(m[1]): m[2].strip() for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", t, re.M)}
-            lista = [frases.get(i + 1) for i in range(len(temas))]
-            for i, f in enumerate(lista):          # se guarda cada frase que pasa sola: se arma con las mejores de cada intento
-                if f and i not in buenas and C.estilo_ok(f) and C.cifras_ok(f, datos) \
-                        and not re.search(r"\b(logré|noté|yo|hola)\b", f, re.I) \
-                        and not (tipo and re.search(OTROS[tipo], f, re.I)) and C.lugares_ok(f, datos): buenas[i] = f
-            if len(buenas) == len(temas): return [buenas[i] for i in range(len(temas))]
+            if frases_ok(t, temas, datos, tipo, buenas): return [buenas[i] for i in range(len(temas))]
             C.log(f"resumen largo: faltan {len(temas) - len(buenas)} frases tras el intento {intento + 1}")
         return None
     finally:
@@ -160,41 +184,64 @@ def resumen(tipo, clave):
     if not hs: C.log(f"resumen {tipo} {clave}: sin viajes"); return None
     m, mp = metricas(hs), metricas(prev) if prev else None
     nombre = {"semana": "semana", "mes": "mes", "anio": "año"}[tipo]
-    temas, visuales, datos = [], [], []
-    datos.append(f"- {titulo}: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min al volante.")
-    temas.append(f"panorama del {nombre} con una imagen creativa (kilómetros y viajes)"); visuales.append("mapa")
+    # 9-dic (pedido del usuario): el resumen no dura más que el relato de un viaje promedio (~120 palabras): panorama y los
+    # 2 temas más notables del periodo, elegidos por puntaje; los demás quedan escritos en pantalla, sin narrar ("detalle").
+    cand = []                                          # (puntaje, tema, visual, línea de datos, detalle en pantalla)
     tend = dict(etiquetas=[s[0] for s in subs], km=[round(sum(h["km"] for h in hs if en(h, a, b)), 1) for _, a, b in subs],
                 act=m, ant=mp)
-    if mp and (m["frenadas100"] is not None or m["regen"] is not None):
-        partes = []
-        if m["frenadas100"] is not None and mp["frenadas100"] is not None: partes.append(f"frenadas bruscas cada 100 km: {mp['frenadas100']} el {nombre} anterior y {m['frenadas100']} este"
-                                                                                       + (" (peor: más frenadas)" if m["frenadas100"] > mp["frenadas100"] else " (mejor: menos frenadas)" if m["frenadas100"] < mp["frenadas100"] else " (igual)"))
-        if m["regen"] is not None and mp["regen"] is not None: partes.append(f"regeneración: {mp['regen']} % antes y {m['regen']} % ahora" + (" (mejor)" if m["regen"] > mp["regen"] else " (peor)" if m["regen"] < mp["regen"] else ""))
-        if m["kwh100"] is not None and mp["kwh100"] is not None: partes.append(f"consumo: {mp['kwh100']} kWh cada 100 km antes y {m['kwh100']} ahora" + (" (peor: más consumo)" if m["kwh100"] > mp["kwh100"] else " (mejor: menos consumo)" if m["kwh100"] < mp["kwh100"] else ""))
+    if mp:
+        partes, cambio = [], 0.0
+        for k, nom, unidad, menos_es_mejor in (("frenadas100", "frenadas bruscas cada 100 km", "", True), ("regen", "regeneración", " %", False),
+                                               ("kwh100", "consumo", " kWh cada 100 km", True)):
+            if m.get(k) is None or mp.get(k) is None: continue
+            rel = abs(m[k] - mp[k]) / max(abs(mp[k]), 0.1)
+            if k == "regen": rel = abs(m[k] - mp[k]) / 50          # puntos de regeneración: 10 puntos ≈ 20 %
+            mejor = (m[k] < mp[k]) == menos_es_mejor
+            marca = " (igual)" if m[k] == mp[k] else (" (mejor)" if mejor else " (peor)")
+            partes.append(f"{nom}: {mp[k]}{unidad} el {nombre} anterior y {m[k]}{unidad} este{marca}")
+            cambio = max(cambio, rel)
         if partes:
-            datos.append("- Comparado con el " + nombre + " anterior: " + "; ".join(partes) + ".")
-            temas.append("cómo te fue comparado con el periodo anterior: di si mejoró o empeoró tal como lo indican los datos entre paréntesis, con los números"); visuales.append("tendencia")
+            linea = "Comparado con el " + nombre + " anterior: " + "; ".join(partes) + "."
+            cand.append((min(100, cambio * 200) if cambio >= 0.2 else 5, "cómo te fue comparado con el periodo anterior: di si mejoró o empeoró tal como lo indican los datos entre paréntesis, con los números",
+                         "tendencia", linea, linea))
     cs = cargas(ini, fin); co = costos(); costo = None
+    largo = max(hs, key=lambda h: h["km"])
     if cs:
         kwh = round(sum(c["kwh"] for c in cs), 1); pesos = round(kwh * co["tarifa_kwh"])
         litros = round(m["km"] / co["km_por_litro"], 1); bencina = round(litros * co["precio_bencina"])
         costo = dict(kwh=kwh, pesos=pesos, tarifa=co["tarifa_kwh"], litros=litros, bencina=bencina, ahorro=bencina - pesos, supuesto=co["supuesto"],
                      precio_bencina=co["precio_bencina"], km_por_litro=co["km_por_litro"])
-        datos.append(f"- Cargaste {kwh} kWh: unos ${pesos:,} de luz".replace(",", ".") + f"; en bencina habrían sido {litros} litros, unos ${bencina:,}".replace(",", ".")
-                     + f"; ahorro de ${bencina - pesos:,}.".replace(",", "."))
-        temas.append("el costo en luz comparado con la bencina y el ahorro"); visuales.append("costo")
+        def clp(v): return f"${v:,}".replace(",", ".")
+        linea = f"Cargaste {kwh} kWh: unos {clp(pesos)} de luz; en bencina habrían sido {litros} litros, unos {clp(bencina)}; ahorro de {clp(bencina - pesos)}."
+        cand.append(({"semana": 45 if largo["km"] >= 100 else 15, "mes": 70, "anio": 90}[tipo], "el costo en luz comparado con la bencina y el ahorro", "costo", linea, linea))
     es = esquinas(hs)
     if es:
-        datos.append("- Lugares donde más se repiten tus frenadas bruscas: " + "; ".join(f"{e['lugar']} ({e['n']} veces)" for e in es) + ".")
-        temas.append("las esquinas donde más frenas brusco y un consejo para ellas"); visuales.append("esquinas")
+        linea = "Lugares donde más se repiten tus frenadas bruscas: " + "; ".join(f"{e['lugar']} ({e['n']} veces)" for e in es) + "."
+        cand.append((25 + 6 * es[0]["n"] if es[0]["n"] >= 3 else 10, "las esquinas donde más frenas brusco y un consejo para ellas", "esquinas", linea, linea))
     sa = salud()
     if sa and tipo != "semana":
-        ult = sa[-1][1]
-        datos.append(f"- Capacidad estimada de la batería en la última carga completa: {ult} kWh (de unos {NOMINAL_KWH} kWh de fábrica).")
-        temas.append("la salud de la batería, con calma y sin alarmar"); visuales.append("salud")
-    largo = max(hs, key=lambda h: h["km"])
-    datos.append(f"- Viaje más largo de este {nombre} (solo de este {nombre}, no de la historia del auto): {largo['fecha']}, de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
-    temas.append(f"el viaje más largo del {nombre} (es el más largo del {nombre}, no un récord del auto)"); visuales.append("record")
+        ult = sa[-1][1]; antes = sa[-2][1] if len(sa) > 1 else None
+        linea = f"Capacidad estimada de la batería en la última carga completa: {ult} kWh (de unos {NOMINAL_KWH} kWh de fábrica)."
+        baja = antes is not None and antes - ult >= 0.5
+        cand.append((80 if baja else (60 if tipo == "anio" else 12), "la salud de la batería, con calma y sin alarmar", "salud", linea, linea))
+    este = "esta" if nombre == "semana" else "este"
+    linea = (f"Viaje más largo de {este} {nombre} (solo de {este} {nombre}, no de la historia del auto): {largo['fecha']}, "
+             f"de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
+    cand.append((min(70, largo["km"] / 3), f"el viaje más largo de {este} {nombre} (es el más largo de {este} {nombre}, no un récord del auto)", "record", linea, linea))
+    for x in C.destacados(hs, nombre):
+        if x.startswith("Viaje más largo"): continue                         # ya es candidato propio (con su escena)
+        g = re.search(r"(\d+(?:\.\d+)?)°", x)
+        pts = (float(g[1]) * 4 if g else 0) if x.startswith(("Subida", "Bajada")) else \
+              (50 if x.startswith("Viaje más parejo") and float(re.search(r"(\d+(?:\.\d+)?) km", x)[1]) >= 50 else 25) if x.startswith("Viaje más parejo") else \
+              (40 if int(re.search(r"(\d+) %", x)[1]) >= 70 else 15)
+        cand.append((pts, "este hecho destacado, con gracia y con sus números", "mapa", x, x))
+    cand.sort(key=lambda c: -c[0])
+    elegidos, resto = cand[:2], cand[2:]
+    temas = [f"panorama del {nombre} con una imagen creativa (kilómetros y viajes)"] + [c[1] for c in elegidos]
+    visuales = ["mapa"] + [c[2] for c in elegidos]
+    datos = [f"- {titulo}: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min al volante."] + [f"- {c[3]}" for c in elegidos]
+    detalle = [c[4] for c in resto]
+    C.log(f"resumen {tipo} {clave}: narra {[c[2] for c in elegidos]} (puntajes {[round(c[0]) for c in cand]})")
     frases = redactar(temas, "\n".join(datos), tipo)
     if not frases: C.log(f"resumen {tipo} {clave}: la IA no logró el formato"); return None
     rutas = ruta_liviana(hs, {"semana": 0.0015, "mes": 0.003, "anio": 0.006}[tipo])
@@ -210,7 +257,7 @@ def resumen(tipo, clave):
                  bateria=dict(desde=None, hasta=None, gasto=None, regen=m["regen"]), foco=dict(tipo="ninguno"), eventos=[],
                  tendencia=tend, costo=costo, esquinas=es, salud=dict(serie=sa, nominal=NOMINAL_KWH),
                  record=dict(fecha=largo["fecha"], desde=largo["desde"], hasta=largo["hasta"], km=largo["km"], ruta=largo["_ruta"][::3]),
-                 escenas=escenas)
+                 escenas=escenas, detalle=detalle)
     base = f"{tipo}_{clave}"
     todos_pts = [q for r in rutas for q in r]
     fondos = {}
