@@ -41,12 +41,14 @@ object Resumen {
     /** El PC dijo que ese viaje no puede tener resumen (muy corto, sin registro): no se vuelve a ofrecer. */
     fun marcarSinResumen(c: Context, inicioMs: Long) = prefs(c).edit().putBoolean("sin_$inicioMs", true).remove("pedido_$inicioMs").apply()
 
-    /** Igual que en el PC: menos de 2 km no alcanza para un resumen. */
+    /** Igual que en el PC: desde 2 km hay resumen completo; entre 0,3 y 2 km (o sin registro del Moto), uno breve. */
     const val KM_MIN = 2.0
+    const val KM_BREVE = 0.3
+    fun breve(inicioMs: Long, km: Double) = inicioMs < DESDE_MS || km < KM_MIN
 
     fun estado(c: Context, inicioMs: Long, clave: String?, km: Double = 99.0): Estado {
         if (clave != null) return if (prefs(c).getBoolean("visto_$clave", false)) Estado.VISTO else Estado.NUEVO
-        if (inicioMs < DESDE_MS || km < KM_MIN || prefs(c).getBoolean("sin_$inicioMs", false)) return Estado.NO_APLICA
+        if (km < KM_BREVE || prefs(c).getBoolean("sin_$inicioMs", false)) return Estado.NO_APLICA
         val p = pedidoMs(c, inicioMs)
         return when {
             p == 0L -> Estado.SIN_PEDIR

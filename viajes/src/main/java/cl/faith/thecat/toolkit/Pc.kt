@@ -35,8 +35,22 @@ object Pc {
     }
 
     /** El viaje aún no tiene resumen: el PC lo prepara ahora y avisa (y lo abre en la tele si [tele]). */
-    fun generar(c: Context, inicioMs: Long, tele: Boolean, listo: (JSONObject) -> Unit) =
-        pedir(c, "/generar", JSONObject().put("inicio_ms", inicioMs).put("tele", tele).put("personaje", Resumen.personaje(c)), listo = listo)
+    fun generar(c: Context, inicioMs: Long, tele: Boolean, viaje: JSONObject? = null, listo: (JSONObject) -> Unit) {
+        val datos = JSONObject().put("inicio_ms", inicioMs).put("tele", tele).put("personaje", Resumen.personaje(c))
+        // Viajes de antes del registro del Moto: lo que la app guardó (horas, km, batería y el recorrido) para un resumen breve
+        if (viaje != null && inicioMs < Resumen.DESDE_MS) {
+            val v = JSONObject()
+            for (k in listOf("inicio", "fin", "km", "minutos", "soc_salida", "soc_llegada", "ini_lat", "ini_lon", "fin_lat", "fin_lon", "temp_c"))
+                viaje.opt(k)?.takeIf { it != JSONObject.NULL }?.let { v.put(k, it) }
+            val pts = TripRoute.points(c, viaje.optLong("id"))
+            if (pts.size >= 2) {
+                val paso = maxOf(1, pts.size / 400)
+                v.put("ruta", org.json.JSONArray().apply { pts.filterIndexed { i, _ -> i % paso == 0 || i == pts.size - 1 }.forEach { put(org.json.JSONArray().put(it.first).put(it.second)) } })
+            }
+            datos.put("viaje", v)
+        }
+        pedir(c, "/generar", datos, listo = listo)
+    }
 
     fun aLaTele(c: Context, clave: String, listo: (String) -> Unit) =
         pedir(c, "/tele", JSONObject().put("clave", clave).put("personaje", Resumen.personaje(c))) { listo(it.optString("respuesta")) }

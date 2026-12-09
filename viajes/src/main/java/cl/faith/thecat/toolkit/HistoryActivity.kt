@@ -141,7 +141,7 @@ class HistoryActivity : Activity() {
         val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         fun pedir(tele: Boolean) {
             Resumen.marcarPedido(this, ini); render()
-            Pc.generar(this, ini, tele) { j ->
+            Pc.generar(this, ini, tele, t) { j ->
                 val r = j.optString("respuesta")
                 when {
                     j.optBoolean("no_aplica") -> Resumen.marcarSinResumen(this, ini)          // no se vuelve a ofrecer
@@ -152,14 +152,19 @@ class HistoryActivity : Activity() {
             }
         }
         when (Resumen.estado(this, ini, k, t.optDouble("km", 99.0))) {
-            Resumen.Estado.NO_APLICA -> return texto(if (ini < Resumen.DESDE_MS) "Sin resumen · antes del registro del Moto" else "Sin resumen · viaje muy corto", 12f, GRIS)
-            Resumen.Estado.SIN_PEDIR -> fila.addView(chip("🐱 Pedir resumen", GRIS, relleno = false) {
-                AlertDialog.Builder(this).setTitle("Resumen de este viaje")
-                    .setMessage("El PC lo prepara en unos minutos (en el Wi-Fi de la casa). Te llega un aviso cuando esté listo.")
+            Resumen.Estado.NO_APLICA -> return texto("Sin resumen · el auto casi no se movió", 12f, GRIS)
+            Resumen.Estado.SIN_PEDIR -> {
+                val breve = Resumen.breve(ini, t.optDouble("km", 99.0))
+                fila.addView(chip(if (breve) "🐱 Pedir resumen breve" else "🐱 Pedir resumen", GRIS, relleno = false) {
+                AlertDialog.Builder(this).setTitle(if (breve) "Resumen breve de este viaje" else "Resumen de este viaje")
+                    .setMessage((if (breve) (if (ini < Resumen.DESDE_MS) "Este viaje es de antes del registro por segundo del Moto: " else "Es un viaje corto: ") +
+                        "sale un resumen breve con el mapa, el tiempo, los km, la batería y el clima.\n\n" else "") +
+                        "El PC lo prepara en unos minutos (en el Wi-Fi de la casa). Te llega un aviso cuando esté listo.")
                     .setPositiveButton("📱 Para el teléfono") { _, _ -> pedir(false) }
                     .setNeutralButton("📺 Y abrirlo en la tele") { _, _ -> pedir(true) }
                     .setNegativeButton("Cancelar", null).show()
-            })
+                })
+            }
             Resumen.Estado.PREPARANDO -> {
                 val desde = SimpleDateFormat("HH:mm", es).format(Date(Resumen.pedidoMs(this, ini)))
                 fila.addView(chip("⏳ Preparando…", AMBAR, relleno = false) {

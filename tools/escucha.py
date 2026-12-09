@@ -190,14 +190,20 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/generar":                     # resumen de un viaje que aún no lo tiene (botón en la lista de viajes)
             ini = int(j.get("inicio_ms") or 0)
             personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"
-            fn = C.viaje_de(ini)
-            if not fn and ini < 1795489200000:            # antes del 24-nov-2026 el Moto no grababa
-                return self._json(200, {"no_aplica": True, "respuesta": "Ese viaje no tiene resumen: es anterior al registro del Moto (24-nov)."})
+            fn = C.viaje_de(ini); arg_datos = []
             if fn and time.time() - os.path.getmtime(os.path.join(C.A, "moto", fn)) > 900:
-                try: h = C.analizar(os.path.join(C.A, "moto", fn))
-                except Exception: h = None
-                if not h: return self._json(200, {"no_aplica": True, "respuesta": "Ese viaje no tiene resumen: es muy corto (menos de 2 km) o el auto casi no se movió."})
-            arg = [sys.executable, os.path.join(AQUI, "copiloto.py"), "--generar", str(ini)] + (["--tele", personaje] if j.get("tele") else [])
+                bb = C.base_csv(os.path.join(C.A, "moto", fn))
+                if not bb or bb["km"] < C.KM_BREVE:
+                    return self._json(200, {"no_aplica": True, "respuesta": "Ese registro no tiene resumen: el auto casi no se movió."})
+            if not fn:
+                v = j.get("viaje") or {}
+                if ini >= 1795489200000 and not v.get("ruta"): pass      # reciente: el registro se baja del Moto en la pasada
+                elif v.get("ruta") or v.get("ini_lat"):
+                    d = os.path.join(C.A, "moto_privado", "pedidos"); os.makedirs(d, exist_ok=True)   # tiene ubicaciones: solo en este PC
+                    f = os.path.join(d, f"{ini}.json"); json.dump(v, open(f, "w")); arg_datos = ["--datos", f]
+                else:
+                    return self._json(200, {"no_aplica": True, "respuesta": "Ese viaje no tiene resumen: no hay registro del recorrido."})
+            arg = [sys.executable, os.path.join(AQUI, "copiloto.py"), "--generar", str(ini)] + arg_datos + (["--tele", personaje] if j.get("tele") else [])
             subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return self._json(200, {"respuesta": "El PC lo está preparando (unos minutos; si está ocupado con otros, espera su turno). Te llega un aviso cuando esté"
                                                  + (" y se abre en la tele." if j.get("tele") else ".")})

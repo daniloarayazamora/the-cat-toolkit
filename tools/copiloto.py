@@ -270,7 +270,7 @@ def habilidad(h):
 
 # ------------------------------------------------------------------ Contexto extra de cada viaje (lo que se deduce de lo que ya hay)
 CLIMA = os.path.join(A, "clima_cache.json")
-_CODIGOS = {0: "despejado", 1: "casi despejado", 2: "parcial nublado", 3: "nublado", 45: "con niebla", 48: "con niebla", 51: "con llovizna",
+_CODIGOS = {0: "despejado", 1: "casi despejado", 2: "parcialmente nublado", 3: "nublado", 45: "con niebla", 48: "con niebla", 51: "con llovizna",
             53: "con llovizna", 55: "con llovizna", 61: "con lluvia débil", 63: "con lluvia", 65: "con lluvia fuerte", 80: "con chubascos",
             81: "con chubascos", 82: "con chubascos fuertes", 95: "con tormenta"}
 
@@ -482,7 +482,8 @@ def notas(solo=None, maximo=3):
     """Notas y guiones de los viajes que faltan: primero los más nuevos; a lo más [maximo] por pasada (la IA es lenta),
     así los viajes antiguos se van completando solos de a poco."""
     hechas = 0; dias = set()
-    for k in [k for k, v in estado["notas"].items() if v == "anterior"]: del estado["notas"][k]      # antes se saltaban: ahora también tienen resumen
+    for k in [k for k, v in estado["notas"].items() if v == "anterior" or (v == "corto" and not estado.get("breve_v1"))]: del estado["notas"][k]
+    estado["breve_v1"] = True                           # los cortos se revisan una vez más: ahora tienen resumen breve
     for fn in sorted(os.listdir(os.path.join(A, "moto")), reverse=True):
         if not solo and hechas >= maximo: break
         if not fn.startswith("viaje_") or (solo and fn != solo) or (not solo and fn in estado["notas"]): continue
@@ -492,7 +493,10 @@ def notas(solo=None, maximo=3):
         if h:
             try: contexto(h)
             except Exception as e: log(f"contexto {fn}: {e}")
-        if not h: estado["notas"][fn] = "corto"; guardar(); continue
+        if not h:
+            try: bb = base_csv(p); hecho = resumen_breve(fn[:-4], bb) if bb else None
+            except Exception as e: log(f"resumen breve {fn}: {e}"); hecho = None
+            estado["notas"][fn] = "breve" if hecho else "corto"; guardar(); continue
         json.dump(h, open(os.path.join(ANALISIS, fn.replace(".csv", ".json")), "w"), ensure_ascii=False)
         dias.add(fn[6:14])
         texto = nota_ia(h)
@@ -774,6 +778,75 @@ def subir_resumenes(moto):
         adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso", s=moto)
         estado["resumenes"][f] = g["version"]; guardar(); log(f"resumen {f} en el Moto")
 
+# ------------------------------------------------------------------ Resumen breve (8-dic): viajes cortos o sin registro completo
+KM_BREVE = 0.3                                         # menos que esto no fue un viaje (auto encendido estacionado)
+
+def _dist_km(pts):
+    km = 0.0
+    for a, b in zip(pts, pts[1:]):
+        dd = 6371 * math.dist((math.radians(a[0]), math.radians(a[1]) * math.cos(math.radians(a[0]))),
+                              (math.radians(b[0]), math.radians(b[1]) * math.cos(math.radians(b[0]))))
+        if dd < 0.08: km += dd                          # saltos del GPS fuera
+    return km
+
+def base_csv(path):
+    """Lo mínimo de un registro del Moto que no alcanzó para el análisis completo."""
+    rows = list(csv.DictReader(open(path)))
+    t = [num(r.get("utc")) for r in rows if num(r.get("utc"))]
+    if len(t) < 2: return None
+    pts = [(num(r["lat"]), num(r["lon"])) for r in rows if num(r.get("lat")) and num(r.get("lon"))]
+    soc = [num(r.get("carga_pct")) for r in rows if num(r.get("carga_pct"))]
+    temp = [num(r.get("temp_c")) for r in rows if num(r.get("temp_c")) is not None]
+    return dict(t0=t[0], t1=t[-1], puntos=pts, km=_dist_km(pts), soc=(soc[0], soc[-1]) if len(soc) >= 2 else None,
+                temp=sum(temp) / len(temp) if temp else None)
+
+def resumen_breve(clave, b):
+    """Guion breve por reglas (sin IA): mapa, de dónde a dónde, tiempo, km, batería, clima y si la ruta es conocida.
+    [b]: t0/t1 (s), puntos [(lat, lon)], km, soc (a, b) o None, temp o None."""
+    pts = b["puntos"]
+    if b["km"] < KM_BREVE or len(pts) < 2: return None
+    paso = max(1, len(pts) // 300); ruta = [[round(p[0], 5), round(p[1], 5)] for p in pts[::paso]] + [[round(pts[-1][0], 5), round(pts[-1][1], 5)]]
+    desde, hasta = lugar(*pts[0]), lugar(*pts[-1])
+    mins = max(1, round((b["t1"] - b["t0"]) / 60)); km = round(b["km"], 1)
+    t0 = dt.datetime.fromtimestamp(b["t0"], TZ); t1 = dt.datetime.fromtimestamp(b["t1"], TZ)
+    h = dict(_t0=b["t0"], minutos=mins, km=km, desde=desde, hasta=hasta, _ruta=ruta, bateria_pct=list(b["soc"]) if b.get("soc") else None)
+    try: contexto(h)
+    except Exception as e: log(f"contexto breve: {e}"); h["_extra"] = []
+    ex = " ".join(h.get("_extra") or [])
+    d0, d1 = desde.split(",")[0], hasta.split(",")[0]
+    km_t = f"{km:g}".replace(".", ",")
+    entrada = random.choice([f"Un viaje cortito: {km_t} kilómetros en {mins} minutos.", f"Resumen breve de este viaje, de {d0} a {d1}.",
+                             f"Viaje corto, pero viaje al fin: {km_t} kilómetros."]) if d0 != d1 else \
+              random.choice([f"Una vuelta por {d0}: {km_t} kilómetros en {mins} minutos.", f"Resumen breve: una vuelta corta por {d0}."])
+    escenas = [dict(texto=entrada, visual="intro")]
+    f = f"Saliste de {d0} a las {t0:%H:%M} y llegaste a {d1} a las {t1:%H:%M}." if d0 != d1 else f"Fueron {mins} minutos dando vueltas por {d0}, entre las {t0:%H:%M} y las {t1:%H:%M}."
+    m = re.search(r"Clima: (-?\d+) °C, ([^.,]+)", ex)
+    if m: f += f" Hacía {m[1]} grados y estaba {m[2]}." if not m[2].startswith("con") else f" Hacía {m[1]} grados, {m[2]}."
+    elif b.get("temp") is not None: f += f" Hacía {round(b['temp'])} grados."
+    if "pilló la noche" in ex: f += " Te pilló la noche en el camino."
+    elif "de noche" in ex: f += " Fue de noche."
+    escenas.append(dict(texto=f, visual="mapa"))
+    bat = h.get("bateria_pct")
+    if bat and abs(bat[0] - bat[1]) >= 1:
+        escenas.append(dict(texto=f"La batería pasó de {bat[0]:.0f} a {bat[1]:.0f} por ciento.", visual="bateria"))
+    m = re.search(r"vez número (\d+) entre .*? (\d+) min(, y esta vez fue la más (rápida|lenta))?", ex)
+    if m: escenas.append(dict(texto=f"Ruta conocida: es la vez número {m[1]}. De costumbre tardas {m[2]} minutos" + (f", y esta fue la más {m[4]}." if m[3] else f"; esta vez fueron {mins}."), visual="mapa"))
+    escenas.append(dict(texto=random.choice(["Eso es todo: un viaje corto no da para más. Hasta la próxima.", "Resumen breve terminado. Nos vemos en el próximo viaje.",
+                                             "Corto y preciso. Hasta la próxima."]), visual="cierre"))
+    guion = dict(tipo="viaje", breve=True, clave=clave, inicio_ms=int(b["t0"] * 1000), fecha=f"{t0:%Y-%m-%d}",
+                 titulo=f"Viaje del {DIAS[t0.weekday()]} {t0.day} de {MESES[t0.month - 1]}, {t0:%H:%M}", version=int(time.time()),
+                 resumen=f"Resumen breve · {km} km · {mins} min", rutas=[ruta], lugares=[[desde, hasta]],
+                 bateria=dict(desde=bat[0] if bat else None, hasta=bat[1] if bat else None, gasto=round(bat[0] - bat[1]) if bat else None, regen=None),
+                 cuestas=dict(perfil=None, subida=None, bajada=None), foco=dict(tipo="ninguno"), escenas=escenas,
+                 eventos_n=0, regen=None, km=km, minutos=mins, eventos=[])
+    fondos = {}
+    caja = fondo_mapa(ruta, 1080, 870, os.path.join(RESUMENES, f"{clave}_mapa.png"))
+    if caja: fondos["mapa"] = dict(archivo=f"{clave}_mapa.png", caja=caja)
+    guion["fondos"] = fondos
+    json.dump(guion, open(os.path.join(RESUMENES, f"{clave}.json"), "w"), ensure_ascii=False)
+    log(f"resumen breve {clave} listo ({len(escenas)} escenas)")
+    return clave
+
 def viaje_de(inicio_ms):
     """El CSV del Moto que empezó en [inicio_ms] (± 15 min), o None."""
     mejor = None
@@ -784,13 +857,22 @@ def viaje_de(inicio_ms):
         if dif < 15 * 60_000 and (not mejor or dif < mejor[0]): mejor = (dif, fn)
     return mejor and mejor[1]
 
-def generar(inicio_ms, moto, tele=None):
-    """Pedido desde la lista de viajes del Moto: el resumen de ese viaje ahora (si falta), al Moto y, si se pidió, a la tele."""
+def generar(inicio_ms, moto, tele=None, datos=None):
+    """Pedido desde la lista de viajes del Moto: el resumen de ese viaje ahora (si falta), al Moto y, si se pidió, a la tele.
+    Sin registro del Moto (viajes antes del 24-nov), [datos] trae lo que la app guardó del viaje: sale un resumen breve."""
     fn = viaje_de(inicio_ms)
-    if not fn: log(f"generar: no hay registro del Moto para {inicio_ms}"); return
-    clave = fn[:-4]
+    if fn: clave = fn[:-4]
+    else: clave = "viaje_" + dt.datetime.fromtimestamp(inicio_ms / 1000, TZ).strftime("%Y%m%d_%H%M")
     if not os.path.exists(os.path.join(RESUMENES, clave + ".json")):
-        log(f"generar {clave} (pedido desde el Moto)"); notas(fn)
+        log(f"generar {clave} (pedido desde el Moto)")
+        if fn: notas(fn)
+        elif datos:
+            j = json.load(open(datos))
+            pts = [tuple(p) for p in j.get("ruta") or []] or [p for p in [(j.get("ini_lat"), j.get("ini_lon")), (j.get("fin_lat"), j.get("fin_lon"))] if p[0]]
+            soc = (j.get("soc_salida"), j.get("soc_llegada"))
+            resumen_breve(clave, dict(t0=j["inicio"] / 1000, t1=(j.get("fin") or j["inicio"]) / 1000, puntos=pts,
+                                      km=float(j.get("km") or _dist_km(pts)), soc=soc if None not in soc else None, temp=j.get("temp_c")))
+        else: log(f"generar: no hay registro del Moto para {inicio_ms}"); return
     if not os.path.exists(os.path.join(RESUMENES, clave + ".json")): log(f"generar {clave}: no salió (viaje muy corto o sin datos)"); return
     if moto:
         subir_resumenes(moto)
@@ -821,7 +903,8 @@ def main():
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
         if n: log(f"Sidekick: {n} archivo(s) nuevo(s)")
     if "--generar" in sys.argv: return generar(int(sys.argv[sys.argv.index("--generar") + 1]), moto,
-                                              sys.argv[sys.argv.index("--tele") + 1] if "--tele" in sys.argv else None)
+                                              sys.argv[sys.argv.index("--tele") + 1] if "--tele" in sys.argv else None,
+                                              sys.argv[sys.argv.index("--datos") + 1] if "--datos" in sys.argv else None)
     if moto:
         try: privados(moto)
         except Exception as e: log(f"datos privados del Moto: {e}")
