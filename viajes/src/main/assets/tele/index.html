@@ -384,10 +384,10 @@ function cuestas(x, W, H, p, cual) {
     if (!punta) x.moveTo(px, py); else x.lineTo(px, py); antes = punta; punta = [px, py];
   }
   x.stroke();
-  // 9-dic: el emoji 🚗 mira a la izquierda; el auto avanza hacia la derecha: se da vuelta y se inclina con la cuesta
+  // 9-dic: autito propio (no el emoji), mirando hacia donde avanza e inclinado con la cuesta
   if (punta) {
     var ang = antes ? Math.atan2(punta[1] - antes[1], punta[0] - antes[0]) : 0;
-    x.save(); x.translate(punta[0], punta[1]); x.rotate(ang); x.scale(-1, 1); texto(x, "🚗", 0, 5, 64, "#fff");   /* las ruedas sobre la línea (antes flotaba) */ x.restore();
+    autito(x, punta[0], punta[1], ang, 110, 8);
   }
   texto(x, fmt(t.grados) + "°", W / 2, H * 0.8, 110, col, true);
   texto(x, t.largo_m + " m · " + t.desnivel_m + " m de desnivel · " + t.lugar.split(",")[0] + " · " + t.hora, W / 2, H * 0.9, 36, GRIS);
@@ -418,6 +418,28 @@ function dibujarEscena() {
   else tituloEscena(x, W, H, p);
 }
 
+/** Autito propio (9-dic, en vez del emoji): mira hacia +x (hacia donde avanza), apoyado sobre la línea (grosor/2 = medio). */
+function autito(x, px, py, ang, L, medio) {
+  var r = L * 0.12, base = -medio, cuerpoAlto = L * 0.2, techo = L * 0.16;
+  x.save(); x.translate(px, py); x.rotate(ang);
+  x.fillStyle = "#E8710A";                                   // carrocería
+  x.beginPath(); x.moveTo(-L / 2, base - r * 0.7); x.lineTo(-L / 2, base - r * 0.7 - cuerpoAlto + 6);
+  x.quadraticCurveTo(-L / 2, base - r * 0.7 - cuerpoAlto, -L / 2 + 8, base - r * 0.7 - cuerpoAlto);
+  x.lineTo(L / 2 - 14, base - r * 0.7 - cuerpoAlto); x.quadraticCurveTo(L / 2, base - r * 0.7 - cuerpoAlto + 4, L / 2, base - r * 0.7 - 6);
+  x.lineTo(L / 2, base - r * 0.7); x.closePath(); x.fill();
+  var y0 = base - r * 0.7 - cuerpoAlto;                       // cabina, más atrás que adelante (el frente es el capó)
+  x.beginPath(); x.moveTo(-L * 0.36, y0); x.lineTo(-L * 0.26, y0 - techo); x.lineTo(L * 0.1, y0 - techo); x.lineTo(L * 0.24, y0); x.closePath(); x.fill();
+  x.fillStyle = "#bfe3ff";                                    // ventanas
+  x.beginPath(); x.moveTo(-L * 0.3, y0 - 3); x.lineTo(-L * 0.23, y0 - techo + 5); x.lineTo(-L * 0.07, y0 - techo + 5); x.lineTo(-L * 0.07, y0 - 3); x.closePath(); x.fill();
+  x.beginPath(); x.moveTo(-L * 0.03, y0 - 3); x.lineTo(-L * 0.03, y0 - techo + 5); x.lineTo(L * 0.08, y0 - techo + 5); x.lineTo(L * 0.18, y0 - 3); x.closePath(); x.fill();
+  x.fillStyle = "#ffe066"; x.fillRect(L / 2 - 7, y0 + 6, 7, 8);   // foco delantero
+  x.fillStyle = "#e0433a"; x.fillRect(-L / 2, y0 + 6, 5, 8);      // luz trasera
+  [-L * 0.3, L * 0.3].forEach(function (cx) {                 // ruedas, tocando la línea
+    x.fillStyle = "#1b1b1b"; x.beginPath(); x.arc(cx, base - r, r, 0, 2 * Math.PI); x.fill();
+    x.fillStyle = "#9aa3ad"; x.beginPath(); x.arc(cx, base - r, r * 0.45, 0, 2 * Math.PI); x.fill();
+  });
+  x.restore();
+}
 function cuadro() { dibujarPersonaje(); dibujarEscena(); requestAnimationFrame(cuadro); }
 
 // ------------------------------------------------------------------ reproducción

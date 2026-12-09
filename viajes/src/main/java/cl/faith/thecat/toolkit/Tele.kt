@@ -163,7 +163,7 @@ object Tele {
             h1{font-size:5vh;margin:3vh 4vw 1vh} h2{font-size:3.4vh;color:#E8710A;margin:3vh 4vw 1vh}
             a{display:block;margin:.8vh 4vw;padding:1.6vh 2vw;background:#1b232d;border-radius:1vh;color:#fff;text-decoration:none;border:.5vh solid transparent;font-size:3.2vh}
             a.v{margin-left:8vw;background:#161b22;font-size:2.8vh} a:focus{border-color:#E8710A;background:#2a3a4c;outline:none}
-            span{color:#aab2bd;font-size:.8em;margin-left:1.5vw}</style></head><body><h1>Resúmenes de The Cat</h1>""")
+            span{color:#aab2bd;font-size:.8em;margin-left:1.5vw}</style></head><body><h1><svg width="7vh" height="7vh" viewBox="0 0 100 100" style="vertical-align:middle;margin-right:1.5vw"><circle cx="50" cy="50" r="48" fill="#E8710A"/><path d="M26 30 L30 12 L44 26 Z M74 30 L70 12 L56 26 Z" fill="#1b1b1b"/><path d="M29 27 L31 18 L38 25 Z M71 27 L69 18 L62 25 Z" fill="#f2a65a"/><ellipse cx="50" cy="52" rx="28" ry="25" fill="#1b1b1b"/><rect x="31" y="42" width="38" height="8" rx="4" fill="#5a0d0d"/><rect x="33" y="43.5" width="8" height="5" rx="2" fill="#e0433a"/><path d="M47 58 L53 58 L50 61 Z" fill="#ff9db0"/><path d="M22 60 L38 58 M22 66 L38 62 M78 60 L62 58 M78 66 L62 62" stroke="#fff" stroke-width="2"/></svg>Resúmenes</h1>""")
         var grupo = ""
         for ((i, f) in orden().withIndex()) {
             val g = Resumen.leer(f) ?: continue

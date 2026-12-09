@@ -687,13 +687,31 @@ class EscenaView(c: Context) : View(c) {
         }
         pa.style = Paint.Style.STROKE; pa.strokeWidth = 6 * d; pa.strokeCap = Paint.Cap.ROUND; pa.color = col
         cv.drawPath(path, pa); pa.style = Paint.Style.FILL
-        // 9-dic: el emoji 🚗 mira a la izquierda y el auto avanza hacia la derecha: se da vuelta y se inclina con la cuesta
+        // 9-dic: autito propio, mirando hacia donde avanza e inclinado con la cuesta
         punta?.let { (x, y) ->
             val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
-            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.scale(-1f, 1f); texto(cv, "🚗", 0f, 1.5f * d, 22f, Color.WHITE)   // las ruedas sobre la línea (antes flotaba); cv.restore()
+            cv.save(); cv.translate(x, y); cv.rotate(ang); autito(cv, 38 * d, 3 * d); cv.restore()
         }
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)
+    }
+
+    /** Autito propio (9-dic, en vez del emoji): mira hacia +x (hacia donde avanza), con las ruedas sobre la línea. */
+    private fun autito(cv: Canvas, L: Float, medio: Float) {
+        val r = L * 0.12f; val base = -medio; val alto = L * 0.2f; val techo = L * 0.16f
+        val y0 = base - r * 0.7f - alto
+        pa.style = Paint.Style.FILL; pa.color = Color.rgb(232, 113, 10)
+        cv.drawRoundRect(RectF(-L / 2, y0, L / 2, base - r * 0.7f), 5 * d, 5 * d, pa)
+        cv.drawPath(Path().apply { moveTo(-L * 0.36f, y0); lineTo(-L * 0.26f, y0 - techo); lineTo(L * 0.1f, y0 - techo); lineTo(L * 0.24f, y0); close() }, pa)
+        pa.color = Color.rgb(191, 227, 255)
+        cv.drawPath(Path().apply { moveTo(-L * 0.3f, y0 - d); lineTo(-L * 0.23f, y0 - techo + 2 * d); lineTo(-L * 0.07f, y0 - techo + 2 * d); lineTo(-L * 0.07f, y0 - d); close() }, pa)
+        cv.drawPath(Path().apply { moveTo(-L * 0.03f, y0 - d); lineTo(-L * 0.03f, y0 - techo + 2 * d); lineTo(L * 0.08f, y0 - techo + 2 * d); lineTo(L * 0.18f, y0 - d); close() }, pa)
+        pa.color = Color.rgb(255, 224, 102); cv.drawRect(L / 2 - 3 * d, y0 + 2 * d, L / 2, y0 + 5 * d, pa)    // foco delantero
+        pa.color = Color.rgb(224, 67, 58); cv.drawRect(-L / 2, y0 + 2 * d, -L / 2 + 2 * d, y0 + 5 * d, pa)  // luz trasera
+        for (cx in listOf(-L * 0.3f, L * 0.3f)) {
+            pa.color = Color.rgb(27, 27, 27); cv.drawCircle(cx, base - r, r, pa)
+            pa.color = Color.rgb(154, 163, 173); cv.drawCircle(cx, base - r, r * 0.45f, pa)
+        }
     }
 
     private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {
