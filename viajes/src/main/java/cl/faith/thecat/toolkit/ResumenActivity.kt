@@ -460,6 +460,7 @@ class EscenaView(c: Context) : View(c) {
             "foco" -> foco(cv, g, p)
             "intro" -> intro(cv, g, p)
             "tendencia" -> tendencia(cv, g, p)
+            "cuestas" -> cuestas(cv, g, p)
             "costo" -> costo(cv, g, p)
             "esquinas" -> esquinas(cv, g, p)
             "salud" -> salud(cv, g, p)
@@ -467,7 +468,7 @@ class EscenaView(c: Context) : View(c) {
             "cierre" -> cierre(cv, g, p)
             else -> tituloEscena(cv, g, p)
         }
-        if (p < 1f || visual in setOf("foco", "mapa", "intro", "esquinas", "record")) postInvalidateOnAnimation()
+        if (p < 1f || visual in setOf("foco", "mapa", "intro", "esquinas", "record", "cuestas")) postInvalidateOnAnimation()
     }
 
     private fun texto(cv: Canvas, s: String, x: Float, y: Float, sp: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
@@ -625,6 +626,44 @@ class EscenaView(c: Context) : View(c) {
             .put("fondos", g.optJSONObject("fondos") ?: JSONObject())
         mapa(cv, copia, RectF(0f, 0f, width.toFloat(), height * 0.8f), p, "mapa")
         texto(cv, "🏆 ${fmt(r.optDouble("km"))} km · ${r.optString("fecha").substringBefore(" ", r.optString("fecha"))}", width / 2f, height * 0.92f, 18f, Color.WHITE, true)
+    }
+
+    /** Cuestas (8-dic, Valparaíso): perfil de altura del viaje; la subida más empinada en naranjo con un auto que trepa
+     *  y la bajada más brava en celeste. */
+    private fun cuestas(cv: Canvas, g: JSONObject, p: Float) {
+        val c = g.optJSONObject("cuestas") ?: return; val pf = c.optJSONArray("perfil") ?: return
+        if (pf.length() < 3) return
+        val w = width.toFloat(); val h = height.toFloat(); val r = RectF(16 * d, 26 * d, w - 16 * d, h * 0.66f)
+        val km1 = pf.getJSONArray(pf.length() - 1).getDouble(0).coerceAtLeast(0.1)
+        var mx = 1.0; for (i in 0 until pf.length()) mx = max(mx, pf.getJSONArray(i).getDouble(1))
+        fun X(k: Double) = (r.left + k / km1 * r.width()).toFloat()
+        fun Y(m: Double) = (r.bottom - m / mx * r.height()).toFloat()
+        val area = Path().apply { moveTo(r.left, r.bottom)
+            for (i in 0 until pf.length()) { val q = pf.getJSONArray(i); lineTo(X(q.getDouble(0)), Y(q.getDouble(1))) }
+            lineTo(r.right, r.bottom); close() }
+        pa.style = Paint.Style.FILL
+        pa.shader = android.graphics.LinearGradient(0f, r.top, 0f, r.bottom, Color.argb(160, 30, 136, 229), Color.argb(20, 30, 136, 229), android.graphics.Shader.TileMode.CLAMP)
+        cv.drawPath(area, pa); pa.shader = null
+        texto(cv, "${Math.round(mx)} m", r.left, r.top - 8 * d, 10f, gris, align = Paint.Align.LEFT)
+        fun tramo(t: JSONObject?, col: Int, desde: Float, hasta: Float, sube: Boolean) {
+            t ?: return
+            val k0 = t.optDouble("km0"); val k1 = t.optDouble("km1")
+            val q = ease((p - desde) / (hasta - desde))
+            if (q <= 0f) return
+            val path = Path(); var primero = true; var punta: Pair<Float, Float>? = null
+            for (i in 0 until pf.length()) {
+                val a = pf.getJSONArray(i); val k = a.getDouble(0)
+                if (k < k0 || k > k0 + (k1 - k0) * q) continue
+                val xy = X(k) to Y(a.getDouble(1)); if (primero) path.moveTo(xy.first, xy.second) else path.lineTo(xy.first, xy.second); primero = false; punta = xy
+            }
+            pa.style = Paint.Style.STROKE; pa.strokeWidth = 6 * d; pa.strokeCap = Paint.Cap.ROUND; pa.color = col
+            cv.drawPath(path, pa); pa.style = Paint.Style.FILL
+            punta?.let { (x, y) -> texto(cv, "🚗", x, y - 6 * d, 20f, Color.WHITE) }
+            val ficha = (if (sube) "↗ " else "↘ ") + "${fmt(t.optDouble("grados"))}° · ${t.optInt("largo_m")} m · ${t.optString("lugar").substringBefore(",")}"
+            texto(cv, ficha, if (sube) 16 * d else w - 16 * d, h * (if (sube) 0.8f else 0.92f), 14f, col, true, if (sube) Paint.Align.LEFT else Paint.Align.RIGHT)
+        }
+        tramo(c.optJSONObject("subida"), Color.rgb(250, 150, 40), 0f, 0.55f, true)
+        tramo(c.optJSONObject("bajada"), Color.rgb(80, 210, 240), 0.45f, 1f, false)
     }
 
     private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {

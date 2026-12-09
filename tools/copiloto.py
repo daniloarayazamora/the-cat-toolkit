@@ -126,6 +126,47 @@ def lugar(lat, lon):
     b, c = _geo[k]
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
+def cuestas_de(filas, vel, tramo=150):
+    """La subida más empinada y la bajada más brava (promedio en ≥ 150 m andando), y el perfil de altura del viaje.
+    La altura sale de integrar la pendiente del Moto por la distancia GPS (la altura del GPS salta mucho)."""
+    dist, elev, d, e, prev = [], [], 0.0, 0.0, None
+    for i, f in enumerate(filas):
+        if f["lat"] is not None and prev is not None:
+            dd = 6371000 * math.dist((math.radians(prev[0]), math.radians(prev[1]) * math.cos(math.radians(prev[0]))),
+                                     (math.radians(f["lat"]), math.radians(f["lon"]) * math.cos(math.radians(f["lat"]))))
+            if dd < 80:                                # saltos del GPS fuera
+                d += dd; e += (f["pend"] or 0) / 100 * dd
+        if f["lat"] is not None: prev = (f["lat"], f["lon"])
+        dist.append(d); elev.append(e)
+    if d < 1000: return {}
+    mejor = {"subida": (0, None), "bajada": (0, None)}
+    j = 0
+    for i in range(len(filas)):
+        while j < len(filas) and dist[j] - dist[i] < tramo: j += 1
+        if j >= len(filas): break
+        if dist[j] - dist[i] > tramo * 2.5 or not (vel[i] or 0) > 5: continue
+        g = (elev[j] - elev[i]) / (dist[j] - dist[i])
+        if g > mejor["subida"][0]: mejor["subida"] = (g, (i, j))
+        if g < mejor["bajada"][0]: mejor["bajada"] = (g, (i, j))
+    out = {}
+    for k, (g, ij) in mejor.items():
+        if not ij or abs(math.degrees(math.atan(g))) < 5: continue
+        i, j = ij
+        while i > 0 and (elev[j] - elev[i - 1]) / max(1, dist[j] - dist[i - 1]) * (1 if g > 0 else -1) >= abs(g) * 0.7: i -= 1     # se alarga mientras siga empinada
+        while j < len(filas) - 1 and (elev[j + 1] - elev[i]) / max(1, dist[j + 1] - dist[i]) * (1 if g > 0 else -1) >= abs(g) * 0.7: j += 1
+        gi = (elev[j] - elev[i]) / max(1, dist[j] - dist[i])
+        f = filas[(i + j) // 2]
+        pot = [filas[x]["pot"] for x in range(i, j + 1) if filas[x]["pot"] is not None]
+        vs = [vel[x] for x in range(i, j + 1) if vel[x] is not None]
+        out[k] = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"),
+                      lugar=lugar(f["lat"], f["lon"]) if f["lat"] is not None else "?",
+                      grados=round(abs(math.degrees(math.atan(gi))), 1), largo_m=round(dist[j] - dist[i]), desnivel_m=round(abs(elev[j] - elev[i])),
+                      vel=round(sum(vs) / len(vs)) if vs else None, potencia_pct=round(sum(pot) / len(pot)) if len(pot) >= 5 else None,
+                      _km0=round(dist[i] / 1000, 3), _km1=round(dist[j] / 1000, 3), _lat=f["lat"], _lon=f["lon"])
+    paso = max(1, len(filas) // 240)
+    perfil = [[round(dist[x] / 1000, 3), round(elev[x] - min(elev), 1)] for x in range(0, len(filas), paso)]
+    return dict(subida=out.get("subida"), bajada=out.get("bajada"), _perfil=perfil)
+
 def analizar(path):
     filas = []
     for r in csv.DictReader(open(path)):
@@ -175,6 +216,7 @@ def analizar(path):
         exceso_dib = dict(_lat=f["lat"], _lon=f["lon"], hora=dt.datetime.fromtimestamp(f["t"], TZ).strftime("%H:%M"),
                           lugar=lugar(f["lat"], f["lon"]) if f["lat"] else "?", _curva=curva(i0, 40, 40),
                           _limite=[[round(filas[j]["t"] - f["t"]), filas[j]["lim"]] for j in range(max(0, i0 - 40), min(len(filas), i0 + 41)) if filas[j]["lim"]])
+    cuestas = cuestas_de(filas, vel)
     ruta, ult = [], None
     for f in filas:                                   # un punto cada ~80 m
         if f["lat"] is None: continue
@@ -193,7 +235,7 @@ def analizar(path):
         bateria_pct=(socs[0], socs[-1]) if socs else None,
         segundos_regenerando=sum(1 for r in reg if r > 3), segundos_con_anillo=len(reg),
         crucero_pct=round(100 * sum(1 for f in filas if f["cru"]) / len(filas)),
-        _ruta=ruta, _exceso=exceso_dib, _t0=t0)
+        _ruta=ruta, _exceso=exceso_dib, _t0=t0, **cuestas)
 
 def publico(h):
     """Sin las claves internas (ruta, curvas, posiciones): lo que ve la IA y lo que queda en la nota."""
@@ -223,6 +265,10 @@ def hechos_texto(h):
     if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
     if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
     L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
+    for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
+        c = h.get(k)
+        if c: L.append(f"- {nom}: a las {c['hora']} en {c['lugar']}, {c['grados']}° durante {c['largo_m']} m ({c['desnivel_m']} m de desnivel)"
+                       + (f", a {c['vel']} km/h" if c.get("vel") else "") + (f", con el {c['potencia_pct']} % de la potencia" if c.get("potencia_pct") and k == "subida" else "") + ".")
     hab = habilidad(h)
     L.append(f"- Habilidad a mejorar: {hab[0]}. Momento: {hab[1]}.")
     return "\n".join(L)
@@ -233,9 +279,12 @@ def ia_viva():
 
 SISTEMA = ("Eres el copiloto de un auto eléctrico y escribes, después del viaje, una nota corta de manejo para el conductor. "
            "Tono: un amigo que sabe de autos, cálido, con humor suave y una imagen ingeniosa; español de Chile natural, tuteando, "
-           "sin garabatos ni modismos forzados. Formato: EXACTAMENTE 3 frases, sin saludo, título, emojis ni listas. "
+           "sin garabatos ni modismos forzados. Formato: 3 frases (4 si hay una cuesta que contar), sin saludo, título, emojis ni listas. "
            "Frase 1: el viaje en una imagen o comparación creativa que calce con los datos. Frase 2: algo que hiciste bien, con un número. "
            "Frase 3: la habilidad a mejorar, citando hora y lugar del momento indicado, con un consejo concreto. "
+           "Si hay datos de subida o bajada empinada, agrega antes de la frase 3 una frase sobre la cuesta más brava, con imaginación "
+           "(por ejemplo: 'esa subida costó', 'esa bajada dio susto', comparaciones con Valparaíso, ascensores o montañas rusas). "
+           "Sé creativo y juguetón: imágenes inesperadas, nada de frases de manual. "
            "Hablas de lo que hizo el conductor (tú, hiciste, frenaste). Casi nunca uses primera persona: a lo más, y solo si el copiloto ayudó, un plural como 'hicimos' o 'logramos'; nunca 'yo' ni verbos en primera persona singular. "
            "Usa solo los datos entregados, con sus números tal cual; las pendientes van en grados. No exageres ni inventes: una batería sobre 20 % no está 'casi vacía', y no supongas lo que el conductor sintió o pensó. No hay datos de lo esperado ni de lo previsto: no digas que algo fue más largo, corto o caro de lo esperado.")
 
@@ -260,7 +309,7 @@ def pedir_nota(datos):
     for d, n in EJEMPLOS: msgs += [{"role": "user", "content": d}, {"role": "assistant", "content": n}]
     msgs.append({"role": "user", "content": datos})
     r = json.loads(urllib.request.urlopen(urllib.request.Request(IA_URL + "/v1/chat/completions",
-        json.dumps({"model": "gemma3-4b", "messages": msgs, "max_tokens": 260, "temperature": 0.6, "top_p": 0.9}).encode(),
+        json.dumps({"model": "gemma3-4b", "messages": msgs, "max_tokens": 320, "temperature": 0.8, "top_p": 0.92}).encode(),
         {"Content-Type": "application/json"}), timeout=1800).read())
     return r["choices"][0]["message"]["content"].strip()
 
@@ -279,7 +328,7 @@ def nota_valida(t):
     """Descarta notas en primera persona, con saludo o fuera del largo pedido."""
     if re.search(r"\b(logré|noté|me sorprendió|me gustó|yo|mi análisis|hola|¡ey)\b", t, re.I): return False
     frases = [f for f in re.split(r"(?<=[.!?])\s+", t) if len(f) > 3]
-    return 2 <= len(frases) <= 4 and len(t) < 700
+    return 2 <= len(frases) <= 5 and len(t) < 900
 
 def nota_ia(hechos):
     prendida_por_mi = None
@@ -398,6 +447,11 @@ def juntar_dia(hs):
              gasto_pct=round(sum(max(0, b[0] - b[1]) for b in socs)),
              segundos_regenerando=sum(h["segundos_regenerando"] for h in hs), segundos_con_anillo=sum(h["segundos_con_anillo"] for h in hs),
              _exceso=max((h for h in hs if h.get("_exceso")), key=lambda h: h["peor_exceso"], default={}).get("_exceso"))
+    for k in ("subida", "bajada"):
+        cand = [h for h in hs if h.get(k)]
+        if cand:
+            hh = max(cand, key=lambda h: h[k]["grados"]); d[k] = hh[k]
+            if k == "subida" or "_perfil" not in d: d["_perfil"] = hh.get("_perfil")
     t0 = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
     d["titulo"] = f"{DIAS[t0.weekday()].capitalize()} {t0.day} de {MESES[t0.month - 1]}"
     tramos = "; ".join(f"{h['desde']} → {h['hasta']}" for h in hs)
@@ -476,7 +530,9 @@ def resumen_dia(dia, viaje=None, texto=None):
     # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
     # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
     for i, f in enumerate(frases):
-        if foco["tipo"] != "ninguno" and (foco.get("hora", "@") in f or (i == len(frases) - 1 and i > 0)): vis = "foco"
+        if i > 0 and (d.get("subida") or d.get("bajada")) and re.search(r"subida|bajada|cuesta|cerro|empinad|pendiente|trepa|baj[aó]", f, re.I) \
+                and not (foco.get("hora", "@") in f): vis = "cuestas"
+        elif foco["tipo"] != "ninguno" and (foco.get("hora", "@") in f or (i == len(frases) - 1 and i > 0)): vis = "foco"
         elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
         else: vis = "mapa"
         escenas.append(dict(texto=f, visual=vis))
@@ -488,6 +544,8 @@ def resumen_dia(dia, viaje=None, texto=None):
                  rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
                  bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
                               gasto=d["gasto_pct"], regen=reg),
+                 cuestas=dict(perfil=d.get("_perfil"), subida={k.lstrip("_"): v for k, v in (d.get("subida") or {}).items()} or None,
+                              bajada={k.lstrip("_"): v for k, v in (d.get("bajada") or {}).items()} or None),
                  foco=foco, escenas=escenas, eventos_n=d["n_frenadas"] + d["n_aceleraciones"], regen=reg, km=d["km"], minutos=d["minutos"],
                  eventos=[dict(tipo=t, lat=e["_lat"], lon=e["_lon"], hora=e["hora"], de=e["de"], a=e["a"])
                           for t, k in (("frenada", "frenadas_bruscas"), ("aceleracion", "aceleraciones_bruscas"))
@@ -517,6 +575,35 @@ def privados(moto):
             open(os.path.join(d, f), "w").write(adb("shell", f"run-as {pkg} cat files/cargas/{f}", s=moto))
     cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
     if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
+
+def videos_a_drive():
+    """Cada guion nuevo (viaje, día, semana, mes, año) como video MP4 en Drive: The Cat análisis/Videos."""
+    py = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
+    if not os.path.exists(py): return
+    hechos = estado.setdefault("videos", {})
+    pend = []
+    for f in sorted(os.listdir(RESUMENES)):
+        if not f.endswith(".json"): continue
+        g = json.load(open(os.path.join(RESUMENES, f)))
+        if hechos.get(f[:-5]) != g.get("version"): pend.append((f[:-5], g))
+    if not pend: return
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from drive_analisis import subir, listar, carpeta, papelera
+    raiz = json.load(open(os.path.join(A, "drive_estado.json")))["raiz"]
+    vid = estado.get("carpeta_videos") or next((x["id"] for x in listar(raiz) if x.get("nombre") == "Videos"), None) or carpeta("Videos", raiz)
+    estado["carpeta_videos"] = vid
+    for clave, g in pend:
+        r = subprocess.run([py, os.path.join(os.path.dirname(os.path.abspath(__file__)), "video_resumen.py"), clave],
+                           capture_output=True, text=True, timeout=1800)
+        if r.returncode != 0: log(f"video {clave}: {r.stderr[-200:]}"); continue
+        mp4 = r.stdout.strip().splitlines()[-1]
+        nombre = f"{g.get('titulo', clave)} ({clave}).mp4"
+        try:
+            for x in listar(vid):
+                if x.get("nombre") == nombre: papelera(x["id"])
+            subir(mp4, vid, nombre, "video/mp4")
+            hechos[clave] = g.get("version"); guardar(); log(f"video {clave} en Drive")
+        except Exception as e: log(f"video {clave} a Drive: {e}")
 
 def avisar_pc(moto):
     """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto y la llave de escucha.py), si cambió."""
@@ -566,6 +653,8 @@ def main():
     try:
         import periodos; periodos.pendientes()
     except Exception as e: log(f"resúmenes largos: {e}")
+    try: videos_a_drive()
+    except Exception as e: log(f"videos: {e}")
     if moto:
         subir_resumenes(moto)
         try: avisar_pc(moto)
