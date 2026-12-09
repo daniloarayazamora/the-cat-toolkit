@@ -318,6 +318,8 @@ def contexto(h):
         la, lo = ru[len(ru) // 2][:2]
         try:
             c = clima(la, lo, t0)
+            if c["temp"] is None: raise ValueError("sin dato de clima para esa hora")
+            c["lluvia"] = c["lluvia"] or 0; c["viento"] = c["viento"] or 0
             out.append(f"Clima: {round(c['temp'])} °C, {_CODIGOS.get(c['codigo'], 'tiempo variable')}" + (f", {c['lluvia']} mm de lluvia en esa hora" if c["lluvia"] >= 0.2 else "")
                        + (f", viento de {round(c['viento'])} km/h" if c["viento"] >= 25 else "") + ".")
         except Exception as e: log(f"clima: {e}")
@@ -435,9 +437,10 @@ CONOCIDOS = {"chile", "valparaíso", "santiago", "the", "cat", "jac", "sidekick"
 
 def lugares_ok(t, datos):
     """Nombres propios (con mayúscula a mitad de frase) que no aparecen en los datos = comparaciones inventadas."""
-    for w in re.findall(r"(?<![.!?¡¿]\s)(?<!^)\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)", t):
-        if w.lower() not in CONOCIDOS and w not in datos:
-            log(f"nota con un nombre que no está en los datos: {w}"); return False
+    for frase in re.split(r"[.!?:;\n¡¿\"«»()]+", t):   # la primera palabra de cada frase va con mayúscula por gramática
+        for w in re.findall(r"\b([A-ZÁÉÍÓÚÑ][a-záéíóúñ]+)", frase.strip())[0 if not re.match(r"^[A-ZÁÉÍÓÚÑ]", frase.strip()) else 1:]:
+          if w.lower() not in CONOCIDOS and w not in datos:
+              log(f"nota con un nombre que no está en los datos: {w}"); return False
     return True
 
 def nota_valida(t):
@@ -637,7 +640,7 @@ def frases_borde(d, n, reg, foco, fin_hora, dia_sem):
         (tranquilo, "Un día sin sustos ni frenadas bruscas. Así da gusto."),
         (tranquilo, "Manejo parejo de principio a fin. Sigue así."),
         (reg is not None and reg >= 60, f"Y no olvides ese {reg} por ciento recuperando energía: buen trabajo."),
-        (hasta is not None, f"Resumen terminado. Quedaste con {round(hasta)} por ciento de batería."),
+        (hasta is not None, f"Resumen terminado. Quedaste con {round(hasta or 0)} por ciento de batería."),
         (fin_hora >= 20, "Eso fue todo. Que descanses."),
         (finde, "Fin del resumen. Que lo que queda del fin de semana sea tranquilo."),
     ]
