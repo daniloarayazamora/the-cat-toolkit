@@ -690,7 +690,7 @@ class EscenaView(c: Context) : View(c) {
         // 9-dic: el emoji 🚗 mira a la izquierda y el auto avanza hacia la derecha: se da vuelta y se inclina con la cuesta
         punta?.let { (x, y) ->
             val ang = antes?.let { (ax, ay) -> Math.toDegrees(atan2((y - ay).toDouble(), (x - ax).toDouble())).toFloat() } ?: 0f
-            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.scale(-1f, 1f); texto(cv, "🚗", 0f, -6 * d, 22f, Color.WHITE); cv.restore()
+            cv.save(); cv.translate(x, y); cv.rotate(ang); cv.scale(-1f, 1f); texto(cv, "🚗", 0f, 1.5f * d, 22f, Color.WHITE)   // las ruedas sobre la línea (antes flotaba); cv.restore()
         }
         texto(cv, "${fmt(t.optDouble("grados"))}°", w / 2, h * 0.8f, 38f, col, true)
         texto(cv, "${t.optInt("largo_m")} m · ${t.optInt("desnivel_m")} m de desnivel · ${t.optString("lugar").substringBefore(",")} · ${t.optString("hora")}", w / 2, h * 0.92f, 12f, gris)

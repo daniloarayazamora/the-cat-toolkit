@@ -163,7 +163,7 @@ object Tele {
             h1{font-size:5vh;margin:3vh 4vw 1vh} h2{font-size:3.4vh;color:#E8710A;margin:3vh 4vw 1vh}
             a{display:block;margin:.8vh 4vw;padding:1.6vh 2vw;background:#1b232d;border-radius:1vh;color:#fff;text-decoration:none;border:.5vh solid transparent;font-size:3.2vh}
             a.v{margin-left:8vw;background:#161b22;font-size:2.8vh} a:focus{border-color:#E8710A;background:#2a3a4c;outline:none}
-            span{color:#aab2bd;font-size:.8em;margin-left:1.5vw}</style></head><body><h1>🐱 Resúmenes</h1>""")
+            span{color:#aab2bd;font-size:.8em;margin-left:1.5vw}</style></head><body><h1>Resúmenes de The Cat</h1>""")
         var grupo = ""
         for ((i, f) in orden().withIndex()) {
             val g = Resumen.leer(f) ?: continue
