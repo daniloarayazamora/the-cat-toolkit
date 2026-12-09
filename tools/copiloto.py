@@ -328,6 +328,8 @@ def notas(solo=None):
         open(os.path.join(NOTAS, fn.replace(".csv", ".txt")), "w").write(cab + "\n" + texto + "\n\nDatos: " + json.dumps(publico(h), ensure_ascii=False) + "\n")
         try: a_drive()
         except Exception as e: log(f"Drive: {e}")
+        try: resumen_dia(fn[6:14], viaje=fn[:-4], texto=texto)
+        except Exception as e: log(f"resumen del viaje {fn}: {e}")
         estado["notas"][fn] = dt.datetime.now().isoformat(timespec="minutes"); guardar(); hechas += 1
         log(f"nota de {fn}: {texto[:80]}…")
     for d in sorted(dias):
@@ -445,14 +447,20 @@ def frases_borde(d, n, reg, foco, fin_hora, dia_sem):
         return t
     return elegir(entradas), elegir(salidas)
 
-def resumen_dia(dia):
-    """Junta los viajes del día (AAAAMMDD), la IA escribe la nota y se arma el guion que anima el Moto."""
+def resumen_dia(dia, viaje=None, texto=None):
+    """Junta los viajes del día (AAAAMMDD), la IA escribe la nota y se arma el guion que anima el Moto.
+    Con [viaje] (viaje_AAAAMMDD_HHMM) y su [texto] ya escrito: el guion de ese viaje solo (botón en la lista de viajes)."""
     hs = []
     for f in sorted(os.listdir(ANALISIS)):
-        if f.startswith(f"viaje_{dia}_"): hs.append(json.load(open(os.path.join(ANALISIS, f))))
+        if (f == f"{viaje}.json") if viaje else f.startswith(f"viaje_{dia}_"):
+            h = json.load(open(os.path.join(ANALISIS, f)))
+            if h: hs.append(h)
     if not hs: return
     d = juntar_dia(hs)
-    texto = nota_ia(d)
+    if viaje:
+        t = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
+        d["titulo"] = f"Viaje del {DIAS[t.weekday()]} {t.day} de {MESES[t.month - 1]}, {t:%H:%M}"
+    texto = texto or nota_ia(d)
     frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", texto) if len(f.strip()) > 3]
     _, _, foco = habilidad(d)
     foco = {k.lstrip("_"): v for k, v in foco.items() if k not in ("_i",)}
@@ -461,6 +469,9 @@ def resumen_dia(dia):
     t_ini = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
     fin_hora = dt.datetime.fromtimestamp(hs[-1]["_t0"] + hs[-1]["minutos"] * 60, TZ).hour
     entrada, salida = frases_borde(d, n, reg, foco, fin_hora, t_ini.weekday())
+    if viaje: entrada = random.choice([f"Resumen del viaje: {round(d['km'])} kilómetros en {_horas(d['minutos'])}.",
+                                        f"Repasemos este viaje: de {hs[0]['desde'].split(',')[0]} a {hs[0]['hasta'].split(',')[0]}, {round(d['km'])} kilómetros.",
+                                        f"Un viaje de {round(d['km'])} kilómetros. Veamos cómo estuvo."])
     escenas = [dict(texto=entrada, visual="intro")]
     # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
     # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
@@ -470,7 +481,9 @@ def resumen_dia(dia):
         else: vis = "mapa"
         escenas.append(dict(texto=f, visual=vis))
     escenas.append(dict(texto=salida, visual="cierre"))
-    guion = dict(fecha=f"{dia[:4]}-{dia[4:6]}-{dia[6:]}", titulo=d["titulo"], version=int(time.time()),
+    clave = viaje or f"dia_{dia}"
+    guion = dict(tipo="viaje" if viaje else "dia", clave=clave, inicio_ms=int(hs[0]["_t0"] * 1000),
+                 fecha=f"{dia[:4]}-{dia[4:6]}-{dia[6:]}", titulo=d["titulo"], version=int(time.time()),
                  resumen=f"{n} viaje{'s' if n > 1 else ''} · {d['km']} km · {d['minutos']} min",
                  rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
                  bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
@@ -483,17 +496,27 @@ def resumen_dia(dia):
     fondos = {}
     todos = [q for h in hs for q in h["_ruta"]]
     if todos:
-        caja = fondo_mapa(todos, 1080, 870, os.path.join(RESUMENES, f"{dia}_mapa.png"))
-        if caja: fondos["mapa"] = dict(archivo=f"{dia}_mapa.png", caja=caja)
+        caja = fondo_mapa(todos, 1080, 870, os.path.join(RESUMENES, f"{clave}_mapa.png"))
+        if caja: fondos["mapa"] = dict(archivo=f"{clave}_mapa.png", caja=caja)
     if foco.get("lat") is not None:
         r = 0.004
         caja = fondo_mapa([(foco["lat"] - r, foco["lon"] - r), (foco["lat"] + r, foco["lon"] + r)], 1080, 366,
-                          os.path.join(RESUMENES, f"{dia}_foco.png"), margen=0.0)
-        if caja: fondos["foco"] = dict(archivo=f"{dia}_foco.png", caja=caja)
+                          os.path.join(RESUMENES, f"{clave}_foco.png"), margen=0.0)
+        if caja: fondos["foco"] = dict(archivo=f"{clave}_foco.png", caja=caja)
     guion["fondos"] = fondos
-    out = os.path.join(RESUMENES, f"{dia}.json")
+    out = os.path.join(RESUMENES, f"{clave}.json")
     json.dump(guion, open(out, "w"), ensure_ascii=False)
     guardar(); log(f"resumen del {dia} listo ({len(escenas)} escenas)")
+
+def privados(moto):
+    """Cargas y capacidad de la batería (datos de la app, con run-as; quedan solo en este PC: tienen la ubicación de la casa)."""
+    d = os.path.join(A, "moto_privado", "cargas"); os.makedirs(d, exist_ok=True)
+    pkg = "cl.faith.thecat.toolkit"
+    for f in adb("shell", f"run-as {pkg} ls files/cargas", s=moto).split():
+        if f.endswith(".json") and not os.path.exists(os.path.join(d, f)) or f.endswith(".json") and time.time() - os.path.getmtime(os.path.join(d, f)) < 86400:
+            open(os.path.join(d, f), "w").write(adb("shell", f"run-as {pkg} cat files/cargas/{f}", s=moto))
+    cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
+    if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
 
 def subir_resumenes(moto):
     """Pasa al Moto los guiones nuevos y le avisa a la app (ella decide cuándo notificar)."""
@@ -513,6 +536,10 @@ def subir_resumenes(moto):
 def main():
     if "--rehacer" in sys.argv: notas(sys.argv[sys.argv.index("--rehacer") + 1]); return
     if "--dia" in sys.argv: resumen_dia(sys.argv[sys.argv.index("--dia") + 1]); return
+    if "--viaje" in sys.argv:                          # guion de un viaje con su nota ya escrita
+        v = sys.argv[sys.argv.index("--viaje") + 1]
+        t = open(os.path.join(NOTAS, v + ".txt")).read().split("\n", 1)[1].split("\n\nDatos:")[0].strip()
+        resumen_dia(v[6:14], viaje=v, texto=t); return
     try: g100, moto = telefonos()
     except Exception as e: log(f"buscando teléfonos: {e}"); g100 = moto = None
     if moto:
@@ -522,7 +549,13 @@ def main():
         n = sincronizar(g100, f"{G100_DIR}/*/lecturas.csv {G100_DIR}/*/acel.csv {G100_DIR}/*/anillo_seg.csv {G100_DIR}/*/anillo.csv",
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
         if n: log(f"Sidekick: {n} archivo(s) nuevo(s)")
+    if moto:
+        try: privados(moto)
+        except Exception as e: log(f"datos privados del Moto: {e}")
     notas()
+    try:
+        import periodos; periodos.pendientes()
+    except Exception as e: log(f"resúmenes largos: {e}")
     if moto: subir_resumenes(moto)
 
 if __name__ == "__main__":

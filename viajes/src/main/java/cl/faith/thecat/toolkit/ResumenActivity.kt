@@ -37,13 +37,15 @@ import kotlin.math.sin
  * visor (los ojos son la barra de luces).
  */
 class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
-    companion object { const val EXTRA_DIA = "dia" }
+    companion object { const val EXTRA_CLAVE = "clave" }
 
     private var tts: TextToSpeech? = null
     private var ttsListo = false
     private var guion: JSONObject? = null
     private var dias: List<java.io.File> = emptyList()
     private var idx = 0
+    private var tipo = "dia"
+    private lateinit var pestanas: LinearLayout
     private var escena = 0
     private var reproduciendo = false
     private lateinit var titulo: TextView
@@ -77,6 +79,9 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         cab.addView(flecha("‹", +1))
         cab.addView(titulo, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         cab.addView(flecha("›", -1))
+        // Pestañas: Viaje · Día · Semana · Mes · Año
+        pestanas = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        raiz.addView(pestanas)
         raiz.addView(cab)
         sub = TextView(this).apply { textSize = 14f; setTextColor(Color.rgb(170, 178, 189)); gravity = Gravity.CENTER }
         raiz.addView(sub)
@@ -97,9 +102,9 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         opciones = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, (14 * d).toInt(), 0, 0) }
         raiz.addView(opciones)
         setContentView(scroll)
-        dias = Resumen.guiones(this)
-        idx = intent.getStringExtra(EXTRA_DIA)?.let { dia -> dias.indexOfFirst { it.nameWithoutExtension == dia } }?.takeIf { it >= 0 } ?: 0
-        cargar()
+        val pedida = intent.getStringExtra(EXTRA_CLAVE)
+        tipo = pedida?.substringBefore("_") ?: (listOf("dia", "viaje", "semana", "mes", "anio").firstOrNull { Resumen.guiones(this, it).isNotEmpty() } ?: "dia")
+        elegirTipo(tipo, pedida)
         armarOpciones()
         tts = TextToSpeech(this, this)
     }
@@ -139,7 +144,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         if (g == null) {
             titulo.text = "Resumen del día"
             sub.text = ""
-            subtitulo.text = "Todavía no hay resúmenes. El copiloto del PC los prepara cuando el Moto está en la casa con la depuración inalámbrica activada."
+            subtitulo.text = "Todavía no hay resúmenes ${Resumen.nombreTipo(tipo + "_")}. El copiloto del PC los prepara cuando el Moto está en la casa con la depuración inalámbrica activada."
             dibujo.guion = null
             return
         }
@@ -147,6 +152,24 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         sub.text = g.optString("resumen")
         dibujo.guion = g
         mostrar(0)
+    }
+
+    private fun elegirTipo(t: String, clave: String? = null) {
+        if (::pestanas.isInitialized && reproduciendo) pausar()
+        tipo = t
+        dias = Resumen.guiones(this, t)
+        idx = clave?.let { k -> dias.indexOfFirst { it.nameWithoutExtension == k } }?.takeIf { it >= 0 } ?: 0
+        pestanas.removeAllViews()
+        listOf("viaje" to "Viaje", "dia" to "Día", "semana" to "Semana", "mes" to "Mes", "anio" to "Año").forEach { (k, n) ->
+            pestanas.addView(Button(this).apply {
+                text = n; textSize = 12f; isAllCaps = false
+                alpha = if (k == tipo) 1f else 0.55f
+                if (k == tipo) setTypeface(typeface, Typeface.BOLD)
+                setOnClickListener { elegirTipo(k) }
+            }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        escena = 0; cargar()
+        if (ttsListo && guion != null && clave == null) reproducir(0)
     }
 
     private fun cambiarDia(delta: Int) {
@@ -354,10 +377,15 @@ class EscenaView(c: Context) : View(c) {
             "bateria" -> bateria(cv, g, p)
             "foco" -> foco(cv, g, p)
             "intro" -> intro(cv, g, p)
+            "tendencia" -> tendencia(cv, g, p)
+            "costo" -> costo(cv, g, p)
+            "esquinas" -> esquinas(cv, g, p)
+            "salud" -> salud(cv, g, p)
+            "record" -> record(cv, g, p)
             "cierre" -> cierre(cv, g, p)
             else -> tituloEscena(cv, g, p)
         }
-        if (p < 1f || visual == "foco" || visual == "mapa" || visual == "intro") postInvalidateOnAnimation()
+        if (p < 1f || visual in setOf("foco", "mapa", "intro", "esquinas", "record")) postInvalidateOnAnimation()
     }
 
     private fun texto(cv: Canvas, s: String, x: Float, y: Float, sp: Float, color: Int, bold: Boolean = false, align: Paint.Align = Paint.Align.CENTER) {
@@ -415,6 +443,106 @@ class EscenaView(c: Context) : View(c) {
             texto(cv, "Hasta la próxima", w / 2, h * 0.82f, 22f, Color.argb(a, 0xE8, 0x71, 0x0A), true)
             texto(cv, "The Cat", w / 2, h * 0.91f, 12f, Color.argb(a, 170, 178, 189))
         }
+    }
+
+    /** Tendencia: barras de km por día/semana/mes y fichas antes → ahora (frenadas cada 100 km, regeneración, consumo). */
+    private fun tendencia(cv: Canvas, g: JSONObject, p: Float) {
+        val t = g.optJSONObject("tendencia") ?: return
+        val km = t.optJSONArray("km") ?: return; val et = t.optJSONArray("etiquetas")
+        val w = width.toFloat(); val h = height.toFloat()
+        val r = RectF(14 * d, 14 * d, w - 14 * d, h * 0.56f)
+        var mx = 1.0; for (i in 0 until km.length()) mx = max(mx, km.optDouble(i))
+        val n = km.length(); val bw = r.width() / n
+        for (i in 0 until n) {
+            val q = ease((p * 1.6f - i.toFloat() / n) * 3)
+            val bh = (km.optDouble(i) / mx * (r.height() - 16 * d) * q).toFloat()
+            pa.style = Paint.Style.FILL; pa.color = Anillo.AZUL
+            cv.drawRoundRect(r.left + i * bw + bw * 0.15f, r.bottom - 14 * d - bh, r.left + (i + 1) * bw - bw * 0.15f, r.bottom - 14 * d, 3 * d, 3 * d, pa)
+            et?.optString(i)?.takeIf { it.isNotEmpty() }?.let { texto(cv, it, r.left + (i + 0.5f) * bw, r.bottom, 10f, gris) }
+        }
+        texto(cv, "km", r.left, r.top + 8 * d, 10f, gris, align = Paint.Align.LEFT)
+        val act = t.optJSONObject("act"); val ant = t.optJSONObject("ant")
+        val fichas = listOf(Triple("frenadas100", "frenadas bruscas / 100 km", true), Triple("regen", "% recuperando energía", false), Triple("kwh100", "kWh / 100 km", true))
+            .filter { act != null && !act.isNull(it.first) && act.has(it.first) }
+        val fw = (w - 16 * d * (fichas.size + 1)) / max(1, fichas.size)
+        fichas.forEachIndexed { i, (k, nom, menosEsMejor) ->
+            val q = ease((p - 0.35f - i * 0.12f) * 4); if (q <= 0f) return@forEachIndexed
+            val fx = 16 * d + i * (fw + 16 * d); val fy = h * 0.64f
+            val a = act!!.optDouble(k); val b = ant?.takeIf { it.has(k) && !it.isNull(k) }?.optDouble(k)
+            val mejor = b != null && (if (menosEsMejor) a < b else a > b)
+            pa.color = Color.argb((255 * q).toInt(), 34, 42, 53); cv.drawRoundRect(fx, fy, fx + fw, fy + h * 0.3f, 10 * d, 10 * d, pa)
+            val col = if (b == null) Color.WHITE else if (mejor) Anillo.VERDE else Color.rgb(250, 190, 50)
+            texto(cv, (if (b != null) "${fmt(b)} → " else "") + fmt(a) + (if (b == null) "" else if (mejor) " ✓" else ""), fx + fw / 2, fy + h * 0.14f, 15f, col, true)
+            texto(cv, nom, fx + fw / 2, fy + h * 0.24f, 9.5f, gris)
+        }
+    }
+    private fun fmt(v: Double) = if (v == Math.floor(v)) v.toLong().toString() else String.format(Locale("es", "CL"), "%.1f", v)
+
+    /** Costo: luz cargada frente a la bencina que habría gastado un auto parecido. */
+    private fun costo(cv: Canvas, g: JSONObject, p: Float) {
+        val c = g.optJSONObject("costo") ?: return
+        val w = width.toFloat(); val h = height.toFloat()
+        val luz = c.optDouble("pesos"); val ben = c.optDouble("bencina"); val mx = max(luz, ben).coerceAtLeast(1.0)
+        val q = ease(p * 1.8f)
+        fun barra(y: Float, v: Double, col: Int, et: String) {
+            pa.style = Paint.Style.FILL; pa.color = Color.argb(45, 128, 128, 128); cv.drawRoundRect(20 * d, y, w - 20 * d, y + 30 * d, 8 * d, 8 * d, pa)
+            pa.color = col; cv.drawRoundRect(20 * d, y, 20 * d + ((w - 40 * d) * (v / mx) * q).toFloat().coerceAtLeast(16 * d), y + 30 * d, 8 * d, 8 * d, pa)
+            texto(cv, et, 24 * d, y - 6 * d, 12f, Color.WHITE, false, Paint.Align.LEFT)
+            texto(cv, Finance.pesos((v * q).toLong()), w - 24 * d, y + 21 * d, 14f, Color.WHITE, true, Paint.Align.RIGHT)
+        }
+        barra(h * 0.16f, luz, Anillo.VERDE, "⚡ Luz: ${fmt(c.optDouble("kwh"))} kWh")
+        barra(h * 0.42f, ben, Color.rgb(230, 120, 60), "⛽ Bencina: ${fmt(c.optDouble("litros"))} litros")
+        if (p > 0.5f) {
+            val a = (255 * ease((p - 0.5f) * 3)).toInt()
+            texto(cv, "Ahorro ${Finance.pesos(c.optLong("ahorro"))}", w / 2, h * 0.76f, 24f, Color.argb(a, 67, 196, 99), true)
+            texto(cv, (if (c.optBoolean("supuesto")) "tarifa supuesta: " else "") + "${Finance.pesos(c.optLong("tarifa"))}/kWh · bencina ${Finance.pesos(c.optLong("precio_bencina"))}/l a ${c.optInt("km_por_litro")} km/l",
+                w / 2, h * 0.88f, 10f, Color.argb(a, 170, 178, 189))
+        }
+    }
+
+    /** Esquinas donde más se repiten las frenadas bruscas, numeradas sobre el mapa. */
+    private fun esquinas(cv: Canvas, g: JSONObject, p: Float) {
+        val es = g.optJSONArray("esquinas") ?: return
+        val proy = mapa(cv, g, RectF(0f, 0f, width.toFloat(), height.toFloat()), 1f, "mapa") ?: return
+        for (i in 0 until es.length()) {
+            val e = es.getJSONObject(i); val q = ease((p * 1.5f - i * 0.25f) * 3); if (q <= 0f) continue
+            val (x, y) = proy(e.optDouble("lat"), e.optDouble("lon"))
+            pa.style = Paint.Style.FILL; pa.color = Color.WHITE; cv.drawCircle(x, y, (13 * q + 2) * d, pa)
+            pa.color = Color.rgb(230, 70, 60); cv.drawCircle(x, y, 13 * q * d, pa)
+            texto(cv, "${i + 1}", x, y + 5 * d, 14f, Color.WHITE, true)
+            if (q >= 1f) texto(cv, "${e.optString("lugar").substringBefore(",")} · ${e.optInt("n")}×", x + 17 * d, y + 5 * d, 12f, Color.WHITE, true, Paint.Align.LEFT)
+        }
+    }
+
+    /** Salud de la batería: capacidad estimada en cada carga completa, frente a la de fábrica. */
+    private fun salud(cv: Canvas, g: JSONObject, p: Float) {
+        val sa = g.optJSONObject("salud") ?: return; val serie = sa.optJSONArray("serie") ?: return
+        if (serie.length() == 0) return
+        val nom = sa.optDouble("nominal", 30.0)
+        val w = width.toFloat(); val h = height.toFloat(); val r = RectF(40 * d, 30 * d, w - 16 * d, h * 0.72f)
+        val lo = nom * 0.85; val hi = nom * 1.03
+        val t0 = serie.getJSONArray(0).getDouble(0); val t1 = max(t0 + 1, serie.getJSONArray(serie.length() - 1).getDouble(0))
+        fun X(t: Double) = (r.left + (t - t0) / (t1 - t0) * r.width()).toFloat()
+        fun Y(v: Double) = (r.bottom - (v - lo) / (hi - lo) * r.height()).toFloat()
+        pa.style = Paint.Style.STROKE; pa.strokeWidth = 2 * d; pa.color = Color.WHITE; pa.pathEffect = DashPathEffect(floatArrayOf(8 * d, 6 * d), 0f)
+        cv.drawLine(r.left, Y(nom), r.right, Y(nom), pa); pa.pathEffect = null
+        texto(cv, "de fábrica ${fmt(nom)} kWh", r.right, Y(nom) - 6 * d, 11f, gris, align = Paint.Align.RIGHT)
+        val hasta = (serie.length() * ease(p * 1.5f)).toInt()
+        pa.color = Anillo.VERDE; pa.strokeWidth = 4 * d
+        for (i in 1 until hasta) { val a = serie.getJSONArray(i - 1); val b = serie.getJSONArray(i); cv.drawLine(X(a.getDouble(0)), Y(a.getDouble(1)), X(b.getDouble(0)), Y(b.getDouble(1)), pa) }
+        pa.style = Paint.Style.FILL
+        for (i in 0 until hasta) { val a = serie.getJSONArray(i); cv.drawCircle(X(a.getDouble(0)), Y(a.getDouble(1)), 5 * d, pa) }
+        val ult = serie.getJSONArray(serie.length() - 1).getDouble(1)
+        if (p > 0.5f) texto(cv, "${fmt(ult)} kWh  (${Math.round(ult / nom * 100)} %)", w / 2, h * 0.88f, 22f, Color.WHITE, true)
+    }
+
+    /** Récord: el viaje más largo del periodo, dibujándose. */
+    private fun record(cv: Canvas, g: JSONObject, p: Float) {
+        val r = g.optJSONObject("record") ?: return
+        val copia = JSONObject().put("rutas", JSONArray().put(r.optJSONArray("ruta") ?: JSONArray())).put("lugares", JSONArray().put(JSONArray().put(r.optString("desde")).put(r.optString("hasta"))))
+            .put("fondos", g.optJSONObject("fondos") ?: JSONObject())
+        mapa(cv, copia, RectF(0f, 0f, width.toFloat(), height * 0.8f), p, "mapa")
+        texto(cv, "🏆 ${fmt(r.optDouble("km"))} km · ${r.optString("fecha").substringBefore(" ", r.optString("fecha"))}", width / 2f, height * 0.92f, 18f, Color.WHITE, true)
     }
 
     private fun tituloEscena(cv: Canvas, g: JSONObject, p: Float) {

@@ -32,7 +32,21 @@ object Resumen {
 
     /** La crea la app (si la crea adb queda de "shell" y la app no puede leerla). */
     fun carpeta(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "resumenes").also { it.mkdirs() }
-    fun guiones(c: Context): List<File> = carpeta(c).listFiles { f -> f.name.endsWith(".json") }?.sortedByDescending { it.name } ?: emptyList()
+    /** Guiones de un tipo (viaje · dia · semana · mes · anio), el más nuevo primero. */
+    fun guiones(c: Context, tipo: String? = null): List<File> = carpeta(c).listFiles { f ->
+        f.name.endsWith(".json") && (tipo == null || f.name.startsWith(tipo + "_"))
+    }?.sortedByDescending { it.name } ?: emptyList()
+
+    /** El guion del viaje que empezó en [inicioMs] (el del Moto parte al mismo tiempo, ± 15 min). */
+    fun claveViaje(c: Context, inicioMs: Long): String? {
+        val cache = indiceViajes ?: guiones(c, "viaje").mapNotNull { f -> leer(f)?.let { it.optLong("inicio_ms") to f.nameWithoutExtension } }.also { indiceViajes = it }
+        return cache.filter { kotlin.math.abs(it.first - inicioMs) < 15 * 60_000L }.minByOrNull { kotlin.math.abs(it.first - inicioMs) }?.second
+    }
+    @Volatile var indiceViajes: List<Pair<Long, String>>? = null
+
+    fun nombreTipo(clave: String) = when (clave.substringBefore("_")) {
+        "viaje" -> "del viaje"; "semana" -> "de la semana"; "mes" -> "del mes"; "anio" -> "del año"; else -> "del día"
+    }
     fun leer(f: File): JSONObject? = runCatching { JSONObject(f.readText()) }.getOrNull()
 
     /** Manejando = el registro por segundo del viaje se escribió hace menos de 5 min. */
@@ -52,39 +66,45 @@ object Resumen {
         val minutos = ahora.get(Calendar.HOUR_OF_DAY) * 60 + ahora.get(Calendar.MINUTE)
         if (!avisar(c)) { programar(c, null); return }
         if (minutos < hora(c)) { programar(c, null); return }
-        val f = File(carpeta(c), "${hoy()}.json")
-        val g = if (f.exists()) leer(f) else null
-        val version = g?.optLong("version") ?: 0L
-        if (g == null || p.getLong("avisado_${hoy()}", 0L) == version) { programar(c, null); return }
+        // El del día de hoy y los de semana/mes/año recién llegados (de los últimos 3 días) que no se han avisado
+        val candidatos = listOf(File(carpeta(c), "dia_${hoy()}.json")) +
+            listOf("semana", "mes", "anio").flatMap { guiones(c, it).take(1) }
+        val pendiente = candidatos.filter { it.exists() }.mapNotNull { f -> leer(f)?.let { f.nameWithoutExtension to it } }
+            .firstOrNull { (k, g) ->
+                val v = g.optLong("version")
+                p.getLong("avisado_$k", 0L) != v && (k.startsWith("dia_") || System.currentTimeMillis() / 1000 - v < 3 * 86400)
+            }
+        if (pendiente == null) { programar(c, null); return }
         if (manejando(c)) {
-            Events.init(c); Events.add("resumen del día: listo, se avisa al terminar de manejar")
+            Events.init(c); Events.add("resumen ${nombreTipo(pendiente.first)}: listo, se avisa al terminar de manejar")
             programar(c, System.currentTimeMillis() + 10 * 60_000L); return
         }
-        notificar(c, g, f.nameWithoutExtension)
-        p.edit().putLong("avisado_${hoy()}", version).apply()
-        programar(c, null)
+        notificar(c, pendiente.second, pendiente.first)
+        p.edit().putLong("avisado_${pendiente.first}", pendiente.second.optLong("version")).apply()
+        programar(c, System.currentTimeMillis() + 2 * 60_000L)      // por si hay otro pendiente (semana y mes el mismo día)
     }
 
     /** Avisar ya el resumen de [dia] (prueba desde el PC: am broadcast … --es dia AAAAMMDD), salvo manejando. */
-    fun avisarYa(c: Context, dia: String) {
-        val f = File(carpeta(c), "$dia.json")
+    fun avisarYa(c: Context, clave0: String) {
+        val clave = if (clave0.all { it.isDigit() }) "dia_$clave0" else clave0
+        val f = File(carpeta(c), "$clave.json")
         val g = (if (f.exists()) leer(f) else null) ?: return
-        if (manejando(c)) { Events.init(c); Events.add("resumen del $dia: no se avisa, estás manejando"); return }
-        notificar(c, g, dia)
+        if (manejando(c)) { Events.init(c); Events.add("resumen $clave: no se avisa, estás manejando"); return }
+        notificar(c, g, clave)
     }
 
-    private fun notificar(c: Context, g: JSONObject, dia: String) {
+    private fun notificar(c: Context, g: JSONObject, clave: String) {
         val nm = c.getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CH) == null)
             nm.createNotificationChannel(NotificationChannel(CH, "Resumen del día", NotificationManager.IMPORTANCE_DEFAULT))
-        val abrir = PendingIntent.getActivity(c, 7301, Intent(c, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_DIA, dia)
+        val abrir = PendingIntent.getActivity(c, 7301, Intent(c, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, clave)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         nm.notify(ID, Notification.Builder(c, CH)
             .setSmallIcon(R.drawable.ic_stat_cat)
-            .setContentTitle("Tu resumen del día está listo")
+            .setContentTitle("Tu resumen ${nombreTipo(clave)} está listo")
             .setContentText(g.optString("resumen") + " · tócalo para verlo")
             .setContentIntent(abrir).setAutoCancel(true).build())
-        Events.init(c); Events.add("resumen del día: avisado (${g.optString("resumen")})")
+        Events.init(c); Events.add("resumen $clave: avisado (${g.optString("resumen")})")
     }
 
     /** Próxima revisión: [en] si se pide (esperando que termines de manejar), si no a la hora elegida (hoy o mañana). */
@@ -106,7 +126,8 @@ object Resumen {
 class ResumenAviso : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (Edition.amigos) return
-        val dia = i.getStringExtra("dia")
-        runCatching { if (dia != null) Resumen.avisarYa(c, dia) else Resumen.revisar(c) }
+        Resumen.indiceViajes = null                       // pudo llegar un guion nuevo
+        val clave = i.getStringExtra("clave") ?: i.getStringExtra("dia")
+        runCatching { if (clave != null) Resumen.avisarYa(c, clave) else Resumen.revisar(c) }
     }
 }

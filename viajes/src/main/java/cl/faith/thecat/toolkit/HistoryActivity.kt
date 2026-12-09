@@ -69,11 +69,20 @@ class HistoryActivity : Activity() {
         list.addView(TextView(this).apply { textSize = 22f; setTypeface(typeface, Typeface.BOLD); text = "Viajes" })
         // Resumen del día animado (8-dic): lo prepara el copiloto del PC; aquí se ve cuando quieras ("lo voy a buscar")
         if (!Edition.amigos) list.addView(Button(this).apply {
-            val g = Resumen.guiones(this@HistoryActivity).firstOrNull()?.let { Resumen.leer(it) }
-            text = if (g != null) "🐱 Resumen del día: ${g.optString("titulo")}" else "🐱 Resumen del día"
+            text = "🐱 Resúmenes: viaje · día · semana · mes · año"
             isAllCaps = false
             setOnClickListener { startActivity(Intent(this@HistoryActivity, ResumenActivity::class.java)) }
         })
+        // ¿Dónde dejé el auto? (8-dic): donde terminó el último viaje, en Maps
+        Store(this).all().firstOrNull { Places.latLon(it, "fin_lat", "fin_lon") != null }?.let { t ->
+            val (la, lo) = Places.latLon(t, "fin_lat", "fin_lon")!!
+            list.addView(Button(this).apply {
+                text = "📍 ¿Dónde dejé el auto? (" + SimpleDateFormat("EEE d HH:mm", es).format(Date(t.optLong("fin"))) + ")"
+                isAllCaps = false
+                setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("geo:$la,$lo?q=$la,$lo(Aquí quedó el auto)"))) }
+            })
+        }
+        Resumen.indiceViajes = null
         val trips = Store(this).all()
         if (trips.isEmpty()) {
             list.addView(TextView(this).apply {
@@ -161,6 +170,14 @@ class HistoryActivity : Activity() {
                     // Con la ruta guardada, el link pasa por 8 puntos del camino real (sirve también en las vueltas)
                     setOnClickListener { TripRoute.mapsUrl(context, t)?.let { u -> startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u))) } }
                 })
+                // 8-dic: el resumen animado de este viaje (lo prepara el copiloto del PC)
+                if (!Edition.amigos) Resumen.claveViaje(context, t.optLong("inicio"))?.let { k ->
+                    addView(TextView(context).apply {
+                        textSize = 15f; setTextColor(android.graphics.Color.rgb(0xE8, 0x71, 0x0A)); setPadding(0, 8, 0, 0)
+                        text = "🐱 Ver resumen del viaje"
+                        setOnClickListener { startActivity(Intent(context, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, k)) }
+                    })
+                }
                 setOnClickListener {
                     startActivity(Intent(this@HistoryActivity, TripSummaryActivity::class.java)
                         .putExtra(TripSummaryActivity.EXTRA_ID, t.optLong("id")))

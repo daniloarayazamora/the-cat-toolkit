@@ -4,7 +4,8 @@ El resumen del día en la tele LG: arma una carpeta con la página animada (tele
 voz de cada frase (Piper, voz neural local en español), la sirve desde el PC por la red de la casa (20 min) y le dice
 a la tele que la abra en su navegador.
 
-  tele_resumen.py [AAAAMMDD] [personaje]     # por omisión el último resumen; personaje: visor | gato | luces
+  tele_resumen.py [clave] [personaje]     # clave: dia_AAAAMMDD, viaje_AAAAMMDD_HHMM, semana_2026-W49, mes_2026-12, anio_2026
+                                          # (o solo AAAAMMDD = ese día; sin clave, el día más nuevo); personaje: visor | gato | luces
 
 Usa el venv ~/.local/share/thecat-venv (piper-tts, websocket-client) y la voz en ~/ia/voces.
 """
@@ -58,9 +59,10 @@ def servir(d, minutos=20):
 
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--servir": servir(sys.argv[2]); sys.exit()
-    dias = sorted(f[:-5] for f in os.listdir(RESUMENES) if re.fullmatch(r"\d{8}\.json", f))
-    dia = next((a for a in sys.argv[1:] if re.fullmatch(r"\d{8}", a)), dias[-1] if dias else None)
-    if not dia: sys.exit("No hay resúmenes todavía")
+    dias = sorted(f[:-5] for f in os.listdir(RESUMENES) if re.fullmatch(r"dia_\d{8}\.json", f))
+    dia = next((a for a in sys.argv[1:] if a not in ("visor", "gato", "luces")), dias[-1] if dias else None)
+    if dia and re.fullmatch(r"\d{8}", dia): dia = "dia_" + dia
+    if not dia or not os.path.exists(os.path.join(RESUMENES, dia + ".json")): sys.exit("No hay ese resumen")
     personaje = next((a for a in sys.argv[1:] if a in ("visor", "gato", "luces")), "visor")
     d = armar(dia)
     pidf = os.path.join(SALIDA, "servidor.pid")                       # un solo servidor a la vez

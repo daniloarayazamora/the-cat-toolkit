@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""
+Resúmenes largos (semana, mes, año) para el copiloto: mismos guiones animados que el del día (Moto, tele y video),
+con escenas propias: tendencia frente al periodo anterior, costo frente a bencina, esquinas donde más frenas,
+salud de la batería y récords. La IA local escribe una frase por tema (en orden) y las cifras se revisan contra los datos.
+
+  periodos.py semana [2026-W49] | mes [2026-12] | anio [2026]     # sin clave: el último periodo completo
+"""
+import datetime as dt, json, math, os, re, sys
+import copiloto as C
+
+PRIV = os.path.join(C.A, "moto_privado")             # cargas y capacidad (bajadas del Moto con run-as; no van a Drive)
+COSTOS = os.path.expanduser("~/.config/thecat/costos.json")
+MESES_C = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+DIAS_C = ["lu", "ma", "mi", "ju", "vi", "sá", "do"]
+NOMINAL_KWH = 30.2                                    # batería del e-JS1 (aprox.); la estimada se compara con esto
+
+
+def costos():
+    """Tarifa de la luz y bencina de referencia (editables en ~/.config/thecat/costos.json)."""
+    c = {"tarifa_kwh": 210, "precio_bencina": 1300, "km_por_litro": 15, "supuesto": True}
+    if os.path.exists(COSTOS): c.update(json.load(open(COSTOS))); c["supuesto"] = c.get("supuesto", False)
+    return c
+
+
+def todos():
+    """Todos los viajes del Moto analizados (con caché en analisis/)."""
+    out = []
+    d = os.path.join(C.A, "moto")
+    for fn in sorted(os.listdir(d)):
+        if not (fn.startswith("viaje_") and fn.endswith(".csv")): continue
+        src, cj = os.path.join(d, fn), os.path.join(C.ANALISIS, fn[:-4] + ".json")
+        if os.path.exists(cj) and os.path.getmtime(cj) >= os.path.getmtime(src): h = json.load(open(cj))
+        else:
+            try: h = C.analizar(src)
+            except Exception as e: C.log(f"analizar {fn}: {e}"); h = None
+            json.dump(h, open(cj, "w"), ensure_ascii=False)
+        if h: h["_archivo"] = fn[:-4]; out.append(h)
+    return out
+
+
+def rango(tipo, clave):
+    """(inicio, fin, título, anterior_inicio, subdivisiones [(etiqueta, ini, fin)])."""
+    if tipo == "semana":
+        a, w = clave.split("-W"); ini = dt.datetime.fromisocalendar(int(a), int(w), 1).replace(tzinfo=C.TZ)
+        fin = ini + dt.timedelta(days=7); f = fin - dt.timedelta(days=1)
+        tit = f"Semana del {ini.day} de {C.MESES[ini.month - 1]} al {f.day} de {C.MESES[f.month - 1]}"
+        subs = [(DIAS_C[i], ini + dt.timedelta(days=i), ini + dt.timedelta(days=i + 1)) for i in range(7)]
+        return ini, fin, tit, ini - dt.timedelta(days=7), subs
+    if tipo == "mes":
+        a, m = map(int, clave.split("-")); ini = dt.datetime(a, m, 1, tzinfo=C.TZ)
+        fin = dt.datetime(a + (m == 12), m % 12 + 1, 1, tzinfo=C.TZ)
+        prev = dt.datetime(a - (m == 1), (m - 2) % 12 + 1, 1, tzinfo=C.TZ)
+        dias = (fin - ini).days
+        subs = [(str(i + 1) if i % 5 == 0 else "", ini + dt.timedelta(days=i), ini + dt.timedelta(days=i + 1)) for i in range(dias)]
+        return ini, fin, f"{C.MESES[m - 1].capitalize()} {a}", prev, subs
+    a = int(clave); ini = dt.datetime(a, 1, 1, tzinfo=C.TZ); fin = dt.datetime(a + 1, 1, 1, tzinfo=C.TZ)
+    subs = [(MESES_C[i], dt.datetime(a, i + 1, 1, tzinfo=C.TZ), dt.datetime(a + (i == 11), (i + 1) % 12 + 1, 1, tzinfo=C.TZ)) for i in range(12)]
+    return ini, fin, f"Tu año {a} en The Cat", dt.datetime(a - 1, 1, 1, tzinfo=C.TZ), subs
+
+
+def metricas(hs):
+    km = sum(h["km"] for h in hs)
+    fr = sum(h["n_frenadas"] for h in hs)
+    reg_s = sum(h["segundos_regenerando"] for h in hs); ani = sum(h["segundos_con_anillo"] for h in hs)
+    usado = [(h["bateria_pct"][0] - h["bateria_pct"][1], h["km"]) for h in hs if h.get("bateria_pct") and h["bateria_pct"][0] >= h["bateria_pct"][1]]
+    kmu = sum(k for _, k in usado)
+    return dict(km=round(km, 1), viajes=len(hs), minutos=sum(h["minutos"] for h in hs),
+                frenadas=fr, frenadas100=round(100 * fr / km, 1) if km >= 20 else None,
+                regen=round(100 * reg_s / ani) if ani >= 600 else None,
+                kwh100=round(sum(p for p, _ in usado) / 100 * NOMINAL_KWH / kmu * 100, 1) if kmu >= 20 else None)
+
+
+def esquinas(hs, n=3):
+    """Lugares (celdas de ~200 m) donde más se repiten las frenadas bruscas."""
+    celdas = {}
+    for h in hs:
+        for e in h["frenadas_bruscas"]:
+            if e.get("_lat") is None: continue
+            k = (round(e["_lat"] / 0.002), round(e["_lon"] / 0.002))
+            celdas.setdefault(k, []).append(e)
+    top = sorted((v for v in celdas.values() if len(v) >= 2), key=len, reverse=True)[:n]
+    return [dict(lat=round(sum(e["_lat"] for e in v) / len(v), 5), lon=round(sum(e["_lon"] for e in v) / len(v), 5), n=len(v),
+                 lugar=v[0]["lugar"]) for v in top]
+
+
+def cargas(ini, fin):
+    out = []
+    d = os.path.join(PRIV, "cargas")
+    if not os.path.isdir(d): return out
+    for f in os.listdir(d):
+        try: j = json.load(open(os.path.join(d, f)))
+        except Exception: continue
+        if ini.timestamp() * 1000 <= j.get("inicio", 0) < fin.timestamp() * 1000 and j.get("kwh"): out.append(j)
+    return out
+
+
+def salud():
+    f = os.path.join(PRIV, "capacidad.json")
+    if not os.path.exists(f): return []
+    return [[e["t"], round(e["kwh"] * 0.9 / ((e["hasta"] - e["desde"]) / 100), 1)] for e in json.load(open(f)) if e["hasta"] - e["desde"] >= 25]
+
+
+def ruta_liviana(hs, paso):
+    out = []
+    for h in hs:
+        r, ult = [], None
+        for q in h["_ruta"]:
+            if ult is None or abs(q[0] - ult[0]) + abs(q[1] - ult[1]) > paso: r.append(q); ult = q
+        out.append(r)
+    return out
+
+
+SISTEMA_P = ("Eres el copiloto de un auto eléctrico y narras el resumen de un periodo (semana, mes o año) para el conductor. "
+             "Tono: un amigo que sabe de autos, cálido y con humor suave; español de Chile natural, tuteando, sin garabatos. "
+             "Escribe EXACTAMENTE una frase por tema, en el orden pedido, cada una en su línea empezando con su número (1., 2., …). "
+             "Habla de lo que hizo el conductor (tú); casi nunca en primera persona (a lo más un 'hicimos'). "
+             "Usa solo los datos entregados, con sus números tal cual; no inventes ni exageres; no hay datos de lo esperado.")
+
+
+def redactar(temas, datos):
+    pedido = "Temas, en orden:\n" + "\n".join(f"{i + 1}. {t}" for i, t in enumerate(temas)) + "\n\nDatos:\n" + datos
+    viva = C.ia_viva(); pr = None
+    if not viva:
+        pr = C.subprocess.Popen([C.IA_INICIO], stdout=C.subprocess.DEVNULL, stderr=C.subprocess.DEVNULL)
+        for _ in range(90):
+            if C.ia_viva(): break
+            C.time.sleep(2)
+    try:
+        for intento in range(4):
+            r = json.loads(C.urllib.request.urlopen(C.urllib.request.Request(C.IA_URL + "/v1/chat/completions",
+                json.dumps({"model": "gemma3-4b", "messages": [{"role": "system", "content": SISTEMA_P}, {"role": "user", "content": pedido}],
+                            "max_tokens": 120 * len(temas), "temperature": 0.6}).encode(), {"Content-Type": "application/json"}), timeout=1800).read())
+            t = r["choices"][0]["message"]["content"]
+            frases = {int(m[1]): m[2].strip() for m in re.finditer(r"^\s*(\d+)[.)]\s*(.+)$", t, re.M)}
+            lista = [frases.get(i + 1) for i in range(len(temas))]
+            if all(lista) and C.nota_valida(" ".join(lista)) and C.cifras_ok(" ".join(lista), datos): return lista
+            C.log(f"resumen largo descartado ({intento + 1}): {t[:80]}…")
+        return lista if all(lista) else None
+    finally:
+        if pr: pr.terminate()
+
+
+def resumen(tipo, clave):
+    ini, fin, titulo, prev_ini, subs = rango(tipo, clave)
+    hs_all = todos()
+    def en(h, a, b): return a.timestamp() <= h["_t0"] < b.timestamp()
+    hs = [h for h in hs_all if en(h, ini, fin)]
+    prev = [h for h in hs_all if en(h, prev_ini, ini)]
+    if not hs: C.log(f"resumen {tipo} {clave}: sin viajes"); return None
+    m, mp = metricas(hs), metricas(prev) if prev else None
+    nombre = {"semana": "semana", "mes": "mes", "anio": "año"}[tipo]
+    temas, visuales, datos = [], [], []
+    datos.append(f"- {titulo}: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min al volante.")
+    temas.append(f"panorama del {nombre} con una imagen creativa (kilómetros y viajes)"); visuales.append("mapa")
+    tend = dict(etiquetas=[s[0] for s in subs], km=[round(sum(h["km"] for h in hs if en(h, a, b)), 1) for _, a, b in subs],
+                act=m, ant=mp)
+    if mp and (m["frenadas100"] is not None or m["regen"] is not None):
+        partes = []
+        if m["frenadas100"] is not None and mp["frenadas100"] is not None: partes.append(f"frenadas bruscas cada 100 km: {mp['frenadas100']} el {nombre} anterior y {m['frenadas100']} este")
+        if m["regen"] is not None and mp["regen"] is not None: partes.append(f"regeneración: {mp['regen']} % antes y {m['regen']} % ahora")
+        if m["kwh100"] is not None and mp["kwh100"] is not None: partes.append(f"consumo: {mp['kwh100']} kWh cada 100 km antes y {m['kwh100']} ahora")
+        if partes:
+            datos.append("- Comparado con el " + nombre + " anterior: " + "; ".join(partes) + ".")
+            temas.append("cómo te fue comparado con el periodo anterior (mejor o peor, con los números)"); visuales.append("tendencia")
+    cs = cargas(ini, fin); co = costos(); costo = None
+    if cs:
+        kwh = round(sum(c["kwh"] for c in cs), 1); pesos = round(kwh * co["tarifa_kwh"])
+        litros = round(m["km"] / co["km_por_litro"], 1); bencina = round(litros * co["precio_bencina"])
+        costo = dict(kwh=kwh, pesos=pesos, tarifa=co["tarifa_kwh"], litros=litros, bencina=bencina, ahorro=bencina - pesos, supuesto=co["supuesto"],
+                     precio_bencina=co["precio_bencina"], km_por_litro=co["km_por_litro"])
+        datos.append(f"- Cargaste {kwh} kWh: unos ${pesos:,} de luz".replace(",", ".") + f"; en bencina habrían sido {litros} litros, unos ${bencina:,}".replace(",", ".")
+                     + f"; ahorro de ${bencina - pesos:,}.".replace(",", "."))
+        temas.append("el costo en luz comparado con la bencina y el ahorro"); visuales.append("costo")
+    es = esquinas(hs)
+    if es:
+        datos.append("- Lugares donde más se repiten tus frenadas bruscas: " + "; ".join(f"{e['lugar']} ({e['n']} veces)" for e in es) + ".")
+        temas.append("las esquinas donde más frenas brusco y un consejo para ellas"); visuales.append("esquinas")
+    sa = salud()
+    if sa and tipo != "semana":
+        ult = sa[-1][1]
+        datos.append(f"- Capacidad estimada de la batería en la última carga completa: {ult} kWh (de unos {NOMINAL_KWH} kWh de fábrica).")
+        temas.append("la salud de la batería, con calma y sin alarmar"); visuales.append("salud")
+    largo = max(hs, key=lambda h: h["km"])
+    datos.append(f"- Viaje más largo: {largo['fecha']}, de {largo['desde']} a {largo['hasta']}, {largo['km']} km.")
+    temas.append("el récord del periodo (el viaje más largo)"); visuales.append("record")
+    frases = redactar(temas, "\n".join(datos))
+    if not frases: C.log(f"resumen {tipo} {clave}: la IA no logró el formato"); return None
+    rutas = ruta_liviana(hs, {"semana": 0.0015, "mes": 0.003, "anio": 0.006}[tipo])
+    entrada = C.random.choice([f"Llegó el resumen de tu {nombre}: {round(m['km'])} kilómetros en {m['viajes']} viajes.",
+                               f"Repasemos tu {nombre}: {m['viajes']} viajes y {round(m['km'])} kilómetros.",
+                               f"{round(m['km'])} kilómetros este {nombre}. Ponte cómodo, que aquí va el resumen."])
+    salida = C.random.choice([f"Eso fue tu {nombre}. A seguir sumando kilómetros.", "Fin del resumen. Nos vemos en el próximo.",
+                              f"Hasta aquí tu {nombre} en The Cat. Buen trabajo."])
+    escenas = [dict(texto=entrada, visual="intro")] + [dict(texto=f, visual=v) for f, v in zip(frases, visuales)] + [dict(texto=salida, visual="cierre")]
+    guion = dict(tipo=tipo, clave=f"{tipo}_{clave}", fecha=ini.strftime("%Y-%m-%d"), titulo=titulo, version=int(C.time.time()),
+                 resumen=f"{m['viajes']} viajes · {m['km']} km · {m['minutos'] // 60} h", km=m["km"], minutos=m["minutos"],
+                 eventos_n=m["frenadas"], regen=m["regen"], rutas=rutas, lugares=[[hs[0]["desde"], hs[-1]["hasta"]]],
+                 bateria=dict(desde=None, hasta=None, gasto=None, regen=m["regen"]), foco=dict(tipo="ninguno"), eventos=[],
+                 tendencia=tend, costo=costo, esquinas=es, salud=dict(serie=sa, nominal=NOMINAL_KWH),
+                 record=dict(fecha=largo["fecha"], desde=largo["desde"], hasta=largo["hasta"], km=largo["km"], ruta=largo["_ruta"][::3]),
+                 escenas=escenas)
+    base = f"{tipo}_{clave}"
+    todos_pts = [q for r in rutas for q in r]
+    fondos = {}
+    caja = C.fondo_mapa(todos_pts, 1080, 870, os.path.join(C.RESUMENES, f"{base}_mapa.png"))
+    if caja: fondos["mapa"] = dict(archivo=f"{base}_mapa.png", caja=caja)
+    guion["fondos"] = fondos
+    json.dump(guion, open(os.path.join(C.RESUMENES, f"{base}.json"), "w"), ensure_ascii=False)
+    C.log(f"resumen {tipo} {clave} listo ({len(escenas)} escenas)")
+    return base
+
+
+def anterior(tipo, hoy=None):
+    """Clave del último periodo completo."""
+    hoy = hoy or dt.datetime.now(C.TZ)
+    if tipo == "semana": a, w, _ = (hoy - dt.timedelta(days=7)).isocalendar(); return f"{a}-W{w:02d}"
+    if tipo == "mes": p = hoy.replace(day=1) - dt.timedelta(days=1); return f"{p.year}-{p.month:02d}"
+    return str(hoy.year - 1)
+
+
+def pendientes():
+    """Los periodos recién cerrados que faltan (lo llama el copiloto en cada pasada)."""
+    for tipo in ("semana", "mes", "anio"):
+        k = anterior(tipo)
+        if os.path.exists(os.path.join(C.RESUMENES, f"{tipo}_{k}.json")) or C.estado.setdefault("periodos", {}).get(f"{tipo}_{k}"): continue
+        r = resumen(tipo, k)
+        C.estado["periodos"][f"{tipo}_{k}"] = r or "sin datos"; C.guardar()
+
+
+if __name__ == "__main__":
+    tipo = sys.argv[1] if len(sys.argv) > 1 else "semana"
+    print(resumen(tipo, sys.argv[2] if len(sys.argv) > 2 else anterior(tipo)))

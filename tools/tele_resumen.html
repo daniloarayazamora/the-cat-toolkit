@@ -258,6 +258,86 @@ function cierre(x, W, H, p) {
   x.globalAlpha = 1;
 }
 
+function fmt(v) { return (Math.round(v * 10) / 10).toString().replace(".", ","); }
+function pesos(v) { return "$" + Math.round(v).toString().replace(/\B(?=(\d{3})+(?!\d))/g, "."); }
+
+function tendencia(x, W, H, p) {
+  var t = G.tendencia; if (!t) return;
+  var km = t.km, et = t.etiquetas || [], n = km.length, r = [40, 40, W - 80, H * 0.52], mx = 1, i;
+  for (i = 0; i < n; i++) mx = Math.max(mx, km[i]);
+  var bw = r[2] / n;
+  for (i = 0; i < n; i++) {
+    var q = ease((p * 1.6 - i / n) * 3), bh = km[i] / mx * (r[3] - 40) * q;
+    x.fillStyle = AZUL; redondo(x, r[0] + i * bw + bw * 0.15, r[1] + r[3] - 36 - bh, bw * 0.7, Math.max(1, bh), 6); x.fill();
+    if (et[i]) texto(x, et[i], r[0] + (i + 0.5) * bw, r[1] + r[3], 24, GRIS);
+  }
+  texto(x, "km", r[0], r[1] + 10, 24, GRIS, false, "left");
+  var act = t.act, ant = t.ant, defs = [["frenadas100", "frenadas bruscas / 100 km", true], ["regen", "% recuperando energía", false], ["kwh100", "kWh / 100 km", true]];
+  var fichas = defs.filter(function (d) { return act && act[d[0]] != null; });
+  var fw = (W - 40 * (fichas.length + 1)) / Math.max(1, fichas.length);
+  fichas.forEach(function (d, k) {
+    var q = ease((p - 0.35 - k * 0.12) * 4); if (q <= 0) return;
+    var fx = 40 + k * (fw + 40), fy = H * 0.64, a = act[d[0]], b = ant ? ant[d[0]] : null, mejor = b != null && (d[2] ? a < b : a > b);
+    x.globalAlpha = q; x.fillStyle = "#222a35"; redondo(x, fx, fy, fw, H * 0.3, 18); x.fill();
+    texto(x, (b != null ? fmt(b) + " → " : "") + fmt(a) + (mejor ? " ✓" : ""), fx + fw / 2, fy + H * 0.14, 46, b == null ? "#fff" : (mejor ? VERDE : "rgb(250,190,50)"), true);
+    texto(x, d[1], fx + fw / 2, fy + H * 0.24, 26, GRIS); x.globalAlpha = 1;
+  });
+}
+
+function costo(x, W, H, p) {
+  var c = G.costo; if (!c) return;
+  var mx = Math.max(c.pesos, c.bencina, 1), q = ease(p * 1.8);
+  function barra(y, v, col, et) {
+    x.fillStyle = "rgba(128,128,128,.18)"; redondo(x, 50, y, W - 100, 80, 20); x.fill();
+    x.fillStyle = col; redondo(x, 50, y, Math.max(40, (W - 100) * v / mx * q), 80, 20); x.fill();
+    texto(x, et, 56, y - 16, 32, "#fff", false, "left"); texto(x, pesos(v * q), W - 64, y + 54, 40, "#fff", true, "right");
+  }
+  barra(H * 0.16, c.pesos, VERDE, "⚡ Luz: " + fmt(c.kwh) + " kWh");
+  barra(H * 0.42, c.bencina, "rgb(230,120,60)", "⛽ Bencina: " + fmt(c.litros) + " litros");
+  if (p > 0.5) {
+    x.globalAlpha = ease((p - 0.5) * 3);
+    texto(x, "Ahorro " + pesos(c.ahorro), W / 2, H * 0.76, 72, VERDE, true);
+    texto(x, (c.supuesto ? "tarifa supuesta: " : "") + pesos(c.tarifa) + "/kWh · bencina " + pesos(c.precio_bencina) + "/l a " + c.km_por_litro + " km/l", W / 2, H * 0.88, 28, GRIS);
+    x.globalAlpha = 1;
+  }
+}
+
+function esquinas(x, W, H, p) {
+  var es = G.esquinas; if (!es) return;
+  var proy = mapa(x, [0, 0, W, H], 1, "mapa"); if (!proy) return;
+  es.forEach(function (e, i) {
+    var q = ease((p * 1.5 - i * 0.25) * 3); if (q <= 0) return;
+    var c = proy(e.lat, e.lon);
+    x.fillStyle = "#fff"; ovalo(x, c[0], c[1], 36 * q + 5, 36 * q + 5); x.fillStyle = ROJO; ovalo(x, c[0], c[1], 36 * q, 36 * q);
+    texto(x, "" + (i + 1), c[0], c[1] + 14, 40, "#fff", true);
+    if (q >= 1) texto(x, e.lugar.split(",")[0] + " · " + e.n + "×", c[0] + 48, c[1] + 12, 34, "#fff", true, "left");
+  });
+}
+
+function salud(x, W, H, p) {
+  var sa = G.salud; if (!sa || !sa.serie || !sa.serie.length) return;
+  var s = sa.serie, nom = sa.nominal || 30, lo = nom * 0.85, hi = nom * 1.03, r = [100, 80, W - 140, H * 0.62];
+  var t0 = s[0][0], t1 = Math.max(t0 + 1, s[s.length - 1][0]);
+  function X(t) { return r[0] + (t - t0) / (t1 - t0) * r[2]; }
+  function Y(v) { return r[1] + r[3] - (v - lo) / (hi - lo) * r[3]; }
+  x.setLineDash([18, 12]); x.strokeStyle = "#fff"; x.lineWidth = 4; x.beginPath(); x.moveTo(r[0], Y(nom)); x.lineTo(r[0] + r[2], Y(nom)); x.stroke(); x.setLineDash([]);
+  texto(x, "de fábrica " + fmt(nom) + " kWh", r[0] + r[2], Y(nom) - 16, 28, GRIS, false, "right");
+  var n = Math.floor(s.length * ease(p * 1.5)), i;
+  x.strokeStyle = VERDE; x.lineWidth = 8; x.beginPath();
+  for (i = 0; i < n; i++) { if (i === 0) x.moveTo(X(s[i][0]), Y(s[i][1])); else x.lineTo(X(s[i][0]), Y(s[i][1])); }
+  x.stroke(); x.fillStyle = VERDE;
+  for (i = 0; i < n; i++) ovalo(x, X(s[i][0]), Y(s[i][1]), 12, 12);
+  var ult = s[s.length - 1][1];
+  if (p > 0.5) texto(x, fmt(ult) + " kWh  (" + Math.round(ult / nom * 100) + " %)", W / 2, H * 0.88, 64, "#fff", true);
+}
+
+function record(x, W, H, p) {
+  var r = G.record; if (!r) return;
+  var copia = G; G = { rutas: [r.ruta], lugares: [[r.desde, r.hasta]], fondos: copia.fondos, eventos: [] };
+  try { mapa(x, [0, 0, W, H * 0.82], p, "mapa"); } finally { G = copia; }
+  texto(x, "🏆 " + fmt(r.km) + " km · " + r.fecha.split(" ").slice(0, 2).join(" "), W / 2, H * 0.93, 52, "#fff", true);
+}
+
 function tituloEscena(x, W, H, p) {
   var a = ease(p * 3);
   texto(x, G.titulo, W / 2, H * 0.45, 80, "rgba(255,255,255," + a + ")", true);
@@ -273,6 +353,11 @@ function dibujarEscena() {
   else if (e.visual === "bateria") bateria(x, W, H, p);
   else if (e.visual === "foco") foco(x, W, H, p);
   else if (e.visual === "intro") intro(x, W, H, p);
+  else if (e.visual === "tendencia") tendencia(x, W, H, p);
+  else if (e.visual === "costo") costo(x, W, H, p);
+  else if (e.visual === "esquinas") esquinas(x, W, H, p);
+  else if (e.visual === "salud") salud(x, W, H, p);
+  else if (e.visual === "record") record(x, W, H, p);
   else if (e.visual === "cierre") cierre(x, W, H, p);
   else tituloEscena(x, W, H, p);
 }
