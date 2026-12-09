@@ -171,11 +171,53 @@ object Resumen {
 class ResumenAviso : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         if (Edition.amigos) return
+        i.getStringExtra("video")?.let { v -> val pr = goAsync(); Thread { runCatching { VideoListo.publicar(c, v) }; pr.finish() }.start(); return }
         Resumen.indiceViajes = null                       // pudo llegar un guion nuevo
         Resumen.cola = null                               // o cambiar la cola del PC
         Resumen.alLlegar?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f() } }
         if (i.hasExtra("pendientes")) return              // solo cambió la cola: basta con redibujar
         val clave = i.getStringExtra("clave") ?: i.getStringExtra("dia")
         runCatching { if (clave != null) Resumen.avisarYa(c, clave) else Resumen.revisar(c) }
+    }
+}
+
+/**
+ * Video de un resumen que grabó el PC (9-dic, botón 🎬 Video): llega por adb a files/videos/<clave>.mp4; se copia a
+ * Películas/The Cat (queda en Fotos y se comparte desde ahí) y se avisa con una notificación que lo abre o lo comparte.
+ */
+object VideoListo {
+    private const val CH = "videos"
+    fun publicar(c: Context, clave0: String) {
+        val clave = clave0.replace(Regex("[^\\w-]"), "")
+        val src = File(File(c.getExternalFilesDir(null) ?: c.filesDir, "videos"), "$clave.mp4")
+        if (!src.exists()) return
+        val cr = c.contentResolver
+        val nombre = "The Cat - $clave.mp4"
+        // si ya estaba (otro video del mismo resumen), se reemplaza
+        cr.delete(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+            "${android.provider.MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${android.provider.MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf(nombre, "Movies/The Cat%"))
+        val uri = cr.insert(android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI, android.content.ContentValues().apply {
+            put(android.provider.MediaStore.MediaColumns.DISPLAY_NAME, nombre)
+            put(android.provider.MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+            put(android.provider.MediaStore.MediaColumns.RELATIVE_PATH, "Movies/The Cat")
+            put(android.provider.MediaStore.MediaColumns.IS_PENDING, 1)
+        }) ?: return
+        cr.openOutputStream(uri)?.use { o -> src.inputStream().use { it.copyTo(o) } }
+        cr.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        src.delete()
+        val nm = c.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH) == null) nm.createNotificationChannel(NotificationChannel(CH, "Videos de resúmenes", NotificationManager.IMPORTANCE_DEFAULT))
+        val ver = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        val compartir = Intent.createChooser(Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Compartir el video").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        val n = clave.hashCode()
+        nm.notify(n, Notification.Builder(c, CH)
+            .setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle("🎬 Tu video está listo")
+            .setContentText("Quedó en Fotos, en Películas/The Cat · tócalo para verlo")
+            .setContentIntent(PendingIntent.getActivity(c, n, ver, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .addAction(Notification.Action.Builder(null, "Compartir", PendingIntent.getActivity(c, n + 1, compartir, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
+            .setAutoCancel(true).build())
+        Events.init(c); Events.add("video $clave listo en Películas/The Cat")
     }
 }

@@ -101,6 +101,18 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         pausa = Button(this).apply { text = "▶ Reproducir"; setOnClickListener { if (reproduciendo) pausar() else reproducir(escena) } }
         botones.addView(pausa)
         botones.addView(Button(this).apply { text = "↺ Inicio"; setOnClickListener { reproducir(0) } })
+        // 9-dic: video MP4 para compartir. Lo graba el PC de la casa (solo tu edición y con el PC conocido); avisa al terminar
+        if (!Edition.amigos && Pc.conocido(this)) botones.addView(Button(this).apply {
+            text = "🎬 Video"
+            setOnClickListener {
+                val k = dias.getOrNull(idx)?.nameWithoutExtension ?: return@setOnClickListener
+                java.io.File(getExternalFilesDir(null) ?: filesDir, "videos").mkdirs()   // la carpeta la crea la app (si la crea adb, la app no puede leerla)
+                subtitulo.text = "Pidiéndole el video al PC…"
+                Pc.pedir(this@ResumenActivity, "/video", org.json.JSONObject().put("clave", k).put("personaje", Resumen.personaje(this@ResumenActivity))) { r ->
+                    subtitulo.text = r.optString("respuesta")
+                }
+            }
+        })
         raiz.addView(botones)
         // 9-dic: los de la tele en su propia fila (en una sola no cabían: "Catálogo" salía en vertical)
         val botonesTele = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }

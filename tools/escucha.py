@@ -4,6 +4,7 @@ El PC escucha al Moto por el Wi-Fi de la casa (puerto 8344; solo con la llave qu
 
   POST /tele      {"clave": "viaje_…|dia_…|semana_…", "personaje": "visor"}  → abre ese resumen en la tele
   POST /pregunta  {"texto": "...", "soc": 80, "lat": .., "lon": ..}          → respuesta (y a veces un plan de carga)
+  POST /video     {"clave": "...", "personaje": "visor"}                     → graba el MP4 y lo deja en Películas/The Cat del Moto
 
 Preguntas que entiende por reglas (sin IA, para que no invente): "¿me alcanza para ir a X (y volver)?" y
 "mañana salgo a las 9 a X" (propone meta de carga y a qué hora empezar; el Moto lo aplica solo si tocas "Aplicar").
@@ -158,6 +159,25 @@ def libre(texto):
         if pr: pr.terminate()
 
 
+_videos = threading.Lock()
+
+def video(clave, personaje):
+    """Graba el video del resumen (tools/video_resumen.py), lo pasa al Moto y le avisa (lo copia a Películas/The Cat)."""
+    with _videos:                                      # de a uno: cada uno usa Chrome y la voz
+        C.log(f"video {clave} (pedido desde el Moto)")
+        r = subprocess.run([PY, os.path.join(AQUI, "video_resumen.py"), clave, personaje], capture_output=True, text=True, timeout=1800)
+        mp4 = os.path.join(C.A, "videos", f"{clave}.mp4")
+        if r.returncode != 0 or not os.path.exists(mp4): C.log(f"video {clave}: no salió ({r.stderr[-200:]})"); return
+        try: _, moto = C.telefonos()
+        except Exception as e: C.log(f"video {clave}: buscando el Moto: {e}"); return
+        if not moto: C.log(f"video {clave}: listo en el PC, el Moto no está a mano"); return
+        dest = f"/sdcard/Android/data/cl.faith.thecat.toolkit/files/videos/{clave}.mp4"
+        if subprocess.run([C.ADB, "-s", moto, "push", mp4, dest], capture_output=True, timeout=300).returncode != 0:
+            C.log(f"video {clave}: no pude pasarlo al Moto"); return
+        C.adb("shell", f"am broadcast -n cl.faith.thecat.toolkit/.ResumenAviso --es video {clave}", s=moto)
+        C.log(f"video {clave} en el Moto")
+
+
 def responder(j):
     texto = (j.get("texto") or "").strip()
     soc = float(j.get("soc") or 0); desde = (j["lat"], j["lon"]) if j.get("lat") else casa()
@@ -207,6 +227,12 @@ class H(http.server.BaseHTTPRequestHandler):
             subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return self._json(200, {"respuesta": "El PC lo está preparando (unos minutos; si está ocupado con otros, espera su turno). Te llega un aviso cuando esté"
                                                  + (" y se abre en la tele." if j.get("tele") else ".")})
+        if self.path == "/video":                       # 9-dic: botón 🎬 Video del resumen
+            clave = re.sub(r"[^\w-]", "", j.get("clave", ""))
+            personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"
+            if not os.path.exists(os.path.join(C.RESUMENES, clave + ".json")): return self._json(404, {"respuesta": "El PC no tiene ese resumen"})
+            threading.Thread(target=video, args=(clave, personaje), daemon=True).start()
+            return self._json(200, {"respuesta": "El PC está grabando el video (dura lo mismo que el resumen, más un poco). Te llega un aviso cuando esté."})
         if self.path == "/pregunta": return self._json(200, responder(j))
         self._json(404, {"respuesta": "?"})
 
