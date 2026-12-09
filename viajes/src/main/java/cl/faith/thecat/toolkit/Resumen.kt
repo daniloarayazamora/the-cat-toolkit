@@ -79,12 +79,12 @@ object Resumen {
     fun carpeta(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "resumenes").also { it.mkdirs() }
     /** Guiones de un tipo (viaje · dia · semana · mes · anio), el más nuevo primero. */
     fun guiones(c: Context, tipo: String? = null): List<File> = carpeta(c).listFiles { f ->
-        f.name.endsWith(".json") && (tipo == null || f.name.startsWith(tipo + "_"))
+        f.name.endsWith(".json") && f.name != "pendientes.json" && (tipo == null || f.name.startsWith(tipo + "_"))
     }?.sortedByDescending { it.name } ?: emptyList()
 
     /** El guion del viaje que empezó en [inicioMs] (el del Moto parte al mismo tiempo, ± 15 min). */
     fun claveViaje(c: Context, inicioMs: Long): String? {
-        val cache = indiceViajes ?: guiones(c, "viaje").mapNotNull { f -> leer(f)?.let { it.optLong("inicio_ms") to f.nameWithoutExtension } }.also { indiceViajes = it }
+        val cache = indiceViajes ?: guiones(c, "viaje").filterNot { it.name.endsWith("_largo.json") }.mapNotNull { f -> leer(f)?.let { it.optLong("inicio_ms") to f.nameWithoutExtension } }.also { indiceViajes = it }
         return cache.filter { kotlin.math.abs(it.first - inicioMs) < 15 * 60_000L }.minByOrNull { kotlin.math.abs(it.first - inicioMs) }?.second
     }
     @Volatile var indiceViajes: List<Pair<Long, String>>? = null

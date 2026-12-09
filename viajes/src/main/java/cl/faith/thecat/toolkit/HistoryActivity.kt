@@ -214,6 +214,8 @@ class HistoryActivity : Activity() {
         val diaClave = SimpleDateFormat("yyyyMMdd", Locale.US)
         val ripple = TypedValue().also { theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId
         val diasConResumen = Resumen.guiones(this, "dia").map { it.nameWithoutExtension.removePrefix("dia_") }.toSet()
+        // Viajes largos cuyo primer tramo ya tiene su propio resumen: van en el encabezado del día en que partiste
+        val largos = Resumen.guiones(this, "viaje").filter { it.name.endsWith("_largo.json") }.associate { it.nameWithoutExtension.substring(6, 14) to it.nameWithoutExtension }
         var diaActual = ""
         for ((i, tu) in trips.zip(uses).withIndex()) {
             if (i >= shownCount) {
@@ -240,6 +242,11 @@ class HistoryActivity : Activity() {
                 if (!Edition.amigos && dk in diasConResumen) fila.addView(chip("▶ Día", NARANJO, relleno = false) {
                     startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, "dia_$dk"))
                 })
+                if (!Edition.amigos) largos[dk]?.let { kl ->
+                    fila.addView(chip("▶ Viaje largo", NARANJO, relleno = !Resumen.prefs(this).getBoolean("visto_$kl", false)) {
+                        startActivity(Intent(this, ResumenActivity::class.java).putExtra(ResumenActivity.EXTRA_CLAVE, kl))
+                    }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = px(8) })
+                }
                 list.addView(fila)
             }
 

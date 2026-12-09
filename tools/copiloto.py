@@ -730,6 +730,19 @@ def privados(moto):
     for f in adb("shell", f"run-as {pkg} ls files/cargas", s=moto).split():
         if f.endswith(".json") and not os.path.exists(os.path.join(d, f)) or f.endswith(".json") and time.time() - os.path.getmtime(os.path.join(d, f)) < 86400:
             open(os.path.join(d, f), "w").write(adb("shell", f"run-as {pkg} cat files/cargas/{f}", s=moto))
+    # Los viajes de la app (también la Cronología de Google), una vez al día, para armar los viajes largos
+    if time.time() - estado.get("viajes_app_t", 0) > 20 * 3600:
+        dv = os.path.join(A, "moto_privado"); os.makedirs(dv, exist_ok=True)
+        tar = subprocess.run([ADB, "-s", moto, "exec-out", f"run-as {pkg} tar -cf - files/viajes"], capture_output=True, timeout=300).stdout
+        if len(tar) > 10240:
+            import io, tarfile
+            tarfile.open(fileobj=io.BytesIO(tar)).extractall(dv, filter="data")
+            estado["viajes_app_t"] = time.time(); guardar()
+            try:
+                import travesia
+                n = travesia.automatico(os.path.join(dv, "files", "viajes"))
+                if n: log(f"{n} viaje(s) largo(s) nuevo(s)")
+            except Exception as e: log(f"viajes largos: {e}")
     cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
     if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
 

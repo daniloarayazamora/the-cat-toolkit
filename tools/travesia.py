@@ -40,14 +40,19 @@ def fecha(ms):
     d = dt.datetime.fromtimestamp(ms / 1000, C.TZ); return f"{C.DIAS[d.weekday()]} {d.day} de {C.MESES[d.month - 1]}"
 
 
-def armar(carpeta, desde, hasta, destino):
+def armar(carpeta, desde, hasta, destino=None):
     ts = tramos(carpeta, desde, hasta)
     if not ts: sys.exit("sin tramos en esas fechas")
+    return armar_tramos(ts, destino)
+
+
+def armar_tramos(ts, destino=None, sufijo=""):
     # El destino: donde más horas quedó estacionado el auto entre tramos
     paradas = [(ts[i + 1]["inicio"] - ts[i]["fin"], i) for i in range(len(ts) - 1)]
     _, k = max(paradas)
     dest = (ts[k]["fin_lat"], ts[k]["fin_lon"])
     def cerca(t, campo): return math.dist((t[campo + "_lat"], t[campo + "_lon"]), dest) < 0.08
+    destino = destino or corto(C.lugar(*dest))
     ida = ts[:k + 1]; resto = ts[k + 1:]
     # Las vueltas cortas antes de partir (salir y volver al mismo punto) no son parte de la ida
     origen = (ida[0]["ini_lat"], ida[0]["ini_lon"])
@@ -116,7 +121,7 @@ def armar(carpeta, desde, hasta, destino):
     escenas.append(dict(texto=random.choice([f"{kms(km_total)} kilómetros de costa y desierto. Hasta el próximo viaje largo.",
                                              f"Eso fue {destino}. Que se repita pronto."]), visual="cierre"))
 
-    clave = "viaje_" + dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).strftime("%Y%m%d_%H%M")
+    clave = "viaje_" + dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ).strftime("%Y%m%d_%H%M") + sufijo
     rutas = [[[round(t["ini_lat"], 4), round(t["ini_lon"], 4)], [round(t["fin_lat"], 4), round(t["fin_lon"], 4)]] for t in ts]
     d0 = dt.datetime.fromtimestamp(ts[0]["inicio"] / 1000, C.TZ); d1 = dt.datetime.fromtimestamp(ts[-1]["fin"] / 1000, C.TZ)
     titulo = f"Viaje a {destino}, {d0.day} de {C.MESES[d0.month - 1]} al {d1.day} de {C.MESES[d1.month - 1]}"
@@ -132,7 +137,66 @@ def armar(carpeta, desde, hasta, destino):
     return clave, guion
 
 
+# ------------------------------------------------------------------ viajes largos a criterio (8-dic)
+def km_entre(a, b):
+    return 6371 * math.dist((math.radians(a[0]), math.radians(a[1]) * math.cos(math.radians(a[0]))),
+                            (math.radians(b[0]), math.radians(b[1]) * math.cos(math.radians(b[0]))))
+
+
+def detectar(viajes, lejos_km=150, max_dias=40):
+    """Viajes largos: sales de la casa, duermes al menos una noche a más de [lejos_km] de ella y vuelves.
+    La casa = el punto donde más terminan los viajes (se calcula aquí, no se guarda)."""
+    ts = sorted([t for t in viajes if t.get("ini_lat") and t.get("fin_lat") and t.get("km", 0) >= 1], key=lambda t: t["inicio"])
+    if not ts: return []
+    from collections import Counter
+    casa = Counter((round(t["fin_lat"], 2), round(t["fin_lon"], 2)) for t in ts).most_common(1)[0][0]
+    en_casa = lambda p: km_entre(p, casa) < 15
+    out, i = [], 0
+    while i < len(ts):
+        if not en_casa((ts[i]["ini_lat"], ts[i]["ini_lon"])) or en_casa((ts[i]["fin_lat"], ts[i]["fin_lon"])): i += 1; continue
+        j = i
+        while j < len(ts) and not en_casa((ts[j]["fin_lat"], ts[j]["fin_lon"])): j += 1
+        if j >= len(ts): break                          # todavía no vuelve
+        seg = ts[i:j + 1]
+        lejos = max(km_entre((t["fin_lat"], t["fin_lon"]), casa) for t in seg)
+        noches = any(dt.datetime.fromtimestamp(b["inicio"] / 1000, C.TZ).date() > dt.datetime.fromtimestamp(a["fin"] / 1000, C.TZ).date()
+                     and km_entre((a["fin_lat"], a["fin_lon"]), casa) >= lejos_km for a, b in zip(seg, seg[1:]))
+        dias = (seg[-1]["fin"] - seg[0]["inicio"]) / 86400000
+        # un solo tramo de la Cronología que se tragó la noche también cuenta si llegó lejos y tardó más de 8 h
+        noches = noches or any(t.get("minutos", 0) > 8 * 60 and km_entre((t["fin_lat"], t["fin_lon"]), casa) >= lejos_km for t in seg)
+        if lejos >= lejos_km and noches and dias <= max_dias and len(seg) >= 2: out.append(seg)
+        i = j + 1
+    return out
+
+
+def automatico(carpeta):
+    """Lo llama el copiloto una vez al día: arma los viajes largos que falten (sin pisar el resumen de un viaje que ya lo tenga)."""
+    viajes = []
+    for f in glob.glob(os.path.join(carpeta, "*.json")):
+        try: viajes.append(json.load(open(f)))
+        except Exception: pass
+    hechos = C.estado.setdefault("travesias", {})
+    nuevos = 0
+    for seg in detectar(viajes):
+        clave = "viaje_" + dt.datetime.fromtimestamp(seg[0]["inicio"] / 1000, C.TZ).strftime("%Y%m%d_%H%M")
+        firma = f"{len(seg)}:{seg[-1]['fin']}"
+        if hechos.get(clave) == firma: continue
+        g = os.path.join(C.RESUMENES, clave + ".json")
+        sufijo = "_largo" if os.path.exists(g) and not json.load(open(g)).get("travesia") else ""   # el primer tramo ya tiene su resumen
+        if C.viaje_de(seg[0]["inicio"]): sufijo = "_largo"                                           # o lo tendrá (registro del Moto)
+        try: armar_tramos(seg, sufijo=sufijo); hechos[clave] = firma; nuevos += 1
+        except Exception as e: C.log(f"travesía {clave}: {e}")
+        C.guardar()
+    return nuevos
+
+
 if __name__ == "__main__":
+    if sys.argv[1] == "--detectar":
+        vs = [json.load(open(f)) for f in glob.glob(os.path.join(sys.argv[2], "*.json"))]
+        for seg in detectar(vs):
+            print(dt.datetime.fromtimestamp(seg[0]["inicio"] / 1000, C.TZ).strftime("%Y-%m-%d %H:%M"), "→",
+                  dt.datetime.fromtimestamp(seg[-1]["fin"] / 1000, C.TZ).strftime("%Y-%m-%d"), len(seg), "tramos", round(sum(t["km"] for t in seg)), "km")
+        sys.exit()
     clave, g = armar(*sys.argv[1:5])
     print(clave)
     for e in g["escenas"]: print(e["visual"], "|", e["texto"])
