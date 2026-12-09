@@ -268,10 +268,96 @@ def habilidad(h):
         return "acelerar progresivo, que gasta menos batería", ev(e, "aceleraste"), dict(e, tipo="aceleracion")
     return "seguir así: manejo parejo; probar el crucero en tramos largos", "todo el viaje", dict(tipo="ninguno")
 
+# ------------------------------------------------------------------ Contexto extra de cada viaje (lo que se deduce de lo que ya hay)
+CLIMA = os.path.join(A, "clima_cache.json")
+_CODIGOS = {0: "despejado", 1: "casi despejado", 2: "parcial nublado", 3: "nublado", 45: "con niebla", 48: "con niebla", 51: "con llovizna",
+            53: "con llovizna", 55: "con llovizna", 61: "con lluvia débil", 63: "con lluvia", 65: "con lluvia fuerte", 80: "con chubascos",
+            81: "con chubascos", 82: "con chubascos fuertes", 95: "con tormenta"}
+
+def clima(lat, lon, t):
+    """Clima de esa hora (Open-Meteo); solo se manda la zona redondeada a ~10 km. Caché por zona y día."""
+    c = json.load(open(CLIMA)) if os.path.exists(CLIMA) else {}
+    la, lo = round(lat, 1), round(lon, 1); dia = dt.datetime.fromtimestamp(t, TZ).strftime("%Y-%m-%d")
+    k = f"{la},{lo},{dia}"
+    if k not in c:
+        q = urllib.parse.urlencode(dict(latitude=la, longitude=lo, start_date=dia, end_date=dia, timezone="America/Santiago",
+                                        hourly="temperature_2m,precipitation,wind_speed_10m,weather_code"))
+        r = json.loads(urllib.request.urlopen(urllib.request.Request("https://api.open-meteo.com/v1/forecast?" + q, headers={"User-Agent": "thecat-copiloto/1.0"}), timeout=20).read())
+        c[k] = r["hourly"]; json.dump(c, open(CLIMA, "w"))
+    hr = c[k]; i = min(23, dt.datetime.fromtimestamp(t, TZ).hour)
+    return dict(temp=hr["temperature_2m"][i], lluvia=hr["precipitation"][i], viento=hr["wind_speed_10m"][i], codigo=hr["weather_code"][i])
+
+def altura_sol(lat, lon, t):
+    """Grados del sol sobre el horizonte (fórmula aproximada, suficiente para saber si era de día)."""
+    d = dt.datetime.fromtimestamp(t, dt.timezone.utc); n = d.timetuple().tm_yday
+    decl = math.radians(-23.44 * math.cos(math.radians(360 / 365 * (n + 10))))
+    hora_solar = d.hour + d.minute / 60 + lon / 15
+    h = math.radians(15 * (hora_solar - 12)); la = math.radians(lat)
+    return math.degrees(math.asin(math.sin(la) * math.sin(decl) + math.cos(la) * math.cos(decl) * math.cos(h)))
+
+def tablero_sidekick(t0, t1):
+    """Batería y odómetro que el Sidekick leyó del tablero durante el viaje (carpetas AAAAMMDD_HHMMSS/lecturas.csv)."""
+    bat, odo = [], []
+    for c in sorted(os.listdir(A)):
+        f = os.path.join(A, c, "lecturas.csv")
+        if not re.fullmatch(r"\d{8}_\d{6}", c) or not os.path.exists(f): continue
+        ini = dt.datetime.strptime(c, "%Y%m%d_%H%M%S").replace(tzinfo=TZ).timestamp()
+        if ini > t1 or ini < t0 - 6 * 3600: continue
+        for r in csv.DictReader(open(f)):
+            t = int(r["t_ms"]) / 1000
+            if t0 - 60 <= t <= t1 + 60:
+                if num(r.get("bateria_pct")): bat.append(num(r["bateria_pct"]))
+                if num(r.get("odo_km")): odo.append(num(r["odo_km"]))
+    return (bat[0], bat[-1]) if len(bat) >= 2 else None, (odo[0], odo[-1]) if odo else None
+
+def contexto(h):
+    """Frases de contexto para la nota: clima, de día o de noche, batería y consumo, la misma ruta otras veces, carga previa."""
+    out = []; t0 = h["_t0"]; t1 = t0 + h["minutos"] * 60
+    ru = h.get("_ruta") or []
+    if ru:
+        la, lo = ru[len(ru) // 2][:2]
+        try:
+            c = clima(la, lo, t0)
+            out.append(f"Clima: {round(c['temp'])} °C, {_CODIGOS.get(c['codigo'], 'tiempo variable')}" + (f", {c['lluvia']} mm de lluvia en esa hora" if c["lluvia"] >= 0.2 else "")
+                       + (f", viento de {round(c['viento'])} km/h" if c["viento"] >= 25 else "") + ".")
+        except Exception as e: log(f"clima: {e}")
+        s0, s1 = altura_sol(la, lo, t0), altura_sol(la, lo, t1)
+        if s0 < -6 and s1 < -6: out.append("Fue un viaje de noche.")
+        elif s0 >= 0 > s1: out.append("Saliste de día y te pilló la noche.")
+        elif s0 < 0 <= s1: out.append("Saliste antes del amanecer y llegaste de día.")
+    bat = h.get("bateria_pct")
+    if not bat:
+        bat, odo = tablero_sidekick(t0, t1)
+        if bat: h["bateria_pct"] = list(bat)
+    if bat and bat[0] - bat[1] >= 3 and h["km"] >= 5:
+        import periodos as P
+        k = (bat[0] - bat[1]) / 100 * P.NOMINAL_KWH / h["km"] * 100
+        out.append(f"Consumo del viaje: {k:.1f} kWh cada 100 km (gastaste {bat[0] - bat[1]:.0f} % de batería).")
+    otros = []
+    for f in os.listdir(ANALISIS):
+        if f.endswith(".json") and f != f"viaje_{dt.datetime.fromtimestamp(t0, TZ):%Y%m%d_%H%M}.json":
+            try: o = json.load(open(os.path.join(ANALISIS, f)))
+            except Exception: continue
+            if o and {o.get("desde"), o.get("hasta")} == {h["desde"], h["hasta"]} and o["desde"] != o["hasta"] and o.get("_t0", 0) < t0: otros.append(o)
+    if len(otros) >= 2:
+        ms = sorted(o["minutos"] for o in otros); prom = sum(ms) / len(ms)
+        txt = f"Ruta conocida: es la vez número {len(otros) + 1} entre {h['desde']} y {h['hasta']}; antes tardaste en promedio {round(prom)} min"
+        if h["minutos"] < ms[0]: txt += ", y esta vez fue la más rápida"
+        elif h["minutos"] > ms[-1]: txt += ", y esta vez fue la más lenta"
+        out.append(txt + ".")
+    try:
+        import periodos as P
+        cs = [c for c in P.cargas(dt.datetime.fromtimestamp(t0 - 12 * 3600, TZ), dt.datetime.fromtimestamp(t0, TZ)) if c.get("kwh")]
+        if cs: out.append(f"Antes de salir cargaste {round(sum(c['kwh'] for c in cs), 1)} kWh.")
+    except Exception as e: log(f"cargas previas: {e}")
+    h["_extra"] = out
+    return h
+
 def hechos_texto(h):
     """Los datos en frases simples y la habilidad elegida por reglas (la IA solo redacta: no elige ni calcula)."""
     L = [h["_linea_dia"]] if h.get("_linea_dia") else [f"- Viaje: {h['fecha']}, de {h['desde']} a {h['hasta']}, {h['km']} km en {h['minutos']} min, velocidad media andando {h['vel_media_andando']} km/h, máxima {h['vel_max']} km/h."]
     if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
+    L += [f"- {x}" for x in h.get("_extra") or []]
     if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
     L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
     for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
@@ -377,14 +463,20 @@ def a_drive():
         if f.get("nombre") == nombre: papelera(f["id"])
     subir(todas, raiz, nombre, "text/plain")
 
-def notas(solo=None):
+def notas(solo=None, maximo=3):
+    """Notas y guiones de los viajes que faltan: primero los más nuevos; a lo más [maximo] por pasada (la IA es lenta),
+    así los viajes antiguos se van completando solos de a poco."""
     hechas = 0; dias = set()
-    for fn in sorted(os.listdir(os.path.join(A, "moto"))):
+    for k in [k for k, v in estado["notas"].items() if v == "anterior"]: del estado["notas"][k]      # antes se saltaban: ahora también tienen resumen
+    for fn in sorted(os.listdir(os.path.join(A, "moto")), reverse=True):
+        if not solo and hechas >= maximo: break
         if not fn.startswith("viaje_") or (solo and fn != solo) or (not solo and fn in estado["notas"]): continue
         p = os.path.join(A, "moto", fn)
         if not solo and time.time() - os.path.getmtime(p) < 600: continue           # puede seguir grabándose (el Moto abre otro archivo tras 10 min sin filas)
-        if not solo and fn < "viaje_20261209": estado["notas"][fn] = "anterior"; continue   # solo viajes desde que existe el copiloto
         h = analizar(p)
+        if h:
+            try: contexto(h)
+            except Exception as e: log(f"contexto {fn}: {e}")
         if not h: estado["notas"][fn] = "corto"; guardar(); continue
         json.dump(h, open(os.path.join(ANALISIS, fn.replace(".csv", ".json")), "w"), ensure_ascii=False)
         dias.add(fn[6:14])
@@ -548,6 +640,8 @@ def resumen_dia(dia, viaje=None, texto=None):
             if h: hs.append(h)
     if not hs: return
     d = juntar_dia(hs)
+    d["_extra"] = list(dict.fromkeys(x for h in hs for x in (h.get("_extra") or []) if x.startswith(("Clima", "Fue un viaje", "Saliste"))))[:2] \
+        if len(hs) > 1 else (hs[0].get("_extra") or [])
     if viaje:
         t = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
         d["titulo"] = f"Viaje del {DIAS[t.weekday()]} {t.day} de {MESES[t.month - 1]}, {t:%H:%M}"
@@ -628,6 +722,7 @@ def videos_a_drive():
         g = json.load(open(os.path.join(RESUMENES, f)))
         if hechos.get(f[:-5]) != g.get("version"): pend.append((f[:-5], g))
     if not pend: return
+    pend.sort(key=lambda x: x[1].get("inicio_ms") or 0, reverse=True); pend = pend[:3]     # de a poco: primero los más nuevos
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from drive_analisis import subir, listar, carpeta, papelera
     raiz = json.load(open(os.path.join(A, "drive_estado.json")))["raiz"]
