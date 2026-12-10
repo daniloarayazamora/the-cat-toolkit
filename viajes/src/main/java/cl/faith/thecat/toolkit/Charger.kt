@@ -426,11 +426,12 @@ object Charger {
 
     /**
      * Por qué una lectura del tablero de las [at] NO sirve como % actual (null = sirve). 10-dic (pedido del usuario: la
-     * lectura del Sidekick es exacta y manda): solo la invalida una carga que empezó después, o el cargador cargando ahora.
+     * lectura del Sidekick es exacta y manda): solo la invalida una carga que empezó después (con la carga en curso vale).
      * Una carga que quedó "en curso" sin respuesta del cargador (fuera del Wi-Fi, nunca se cerró) no la bloquea.
      */
     fun readingProblem(c: Context, at: Long): String? {
-        if (homeCharging()) return "el cargador está cargando ahora"
+        // Con el cargador cargando la lectura también vale (10-dic, pedido del usuario: el Sidekick queda puesto mientras
+        // carga y a ratos lee el tablero): setArrival la toma como % de ahora y lo cargado se suma desde ella
         if (at <= prefs(c).getLong("arrival_ms", 0L)) return "hay un % confirmado más nuevo"
         val after = runCatching { ChargeLog(c).all().any { it.optLong("inicio") > at } }.getOrDefault(false)
         return if (after) "hubo una carga después" else null
