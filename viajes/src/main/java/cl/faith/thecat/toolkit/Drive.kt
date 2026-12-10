@@ -574,8 +574,6 @@ object Drive {
                 Sensor.TYPE_ACCELEROMETER -> {
                     val t = e.timestamp / 1_000_000
                     engine?.onAccel(t, vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
-                    // Resaltos (10-dic): los dos golpes de los ejes
-                    runCatching { Resaltos.onAccel(app, t, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble(), engine?.speedNow(t), location) }
                 }
                 Sensor.TYPE_PRESSURE -> { pressureHpa = e.values[0]; pressureAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble() }
             }
