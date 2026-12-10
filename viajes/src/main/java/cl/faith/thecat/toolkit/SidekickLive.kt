@@ -28,16 +28,30 @@ object SidekickLive {
     @Volatile var connected = false; private set
     @Volatile private var since = 0L
     @Volatile private var lastMsgAt = 0L
+    @Volatile private var lastStatusAt = 0L
+    @Volatile private var device: BluetoothDevice? = null
     private val buf = java.io.ByteArrayOutputStream()
 
-    /** Hay enlace y llegó algo hace poco (el Sidekick manda su estado cada 10 s). */
-    val alive get() = connected && System.currentTimeMillis() - lastMsgAt < 30_000
+    /**
+     * Hay enlace y llegó el ESTADO hace poco (el Sidekick lo manda cada 10 s). 10-dic: antes valía cualquier mensaje, y
+     * si el Sidekick soltaba al Moto (un envío lento) y seguía avisando por internet, el Moto creía el enlace vivo, no
+     * volvía a buscarlo y la barrita quedaba en "--" con el verboso sonando.
+     */
+    val alive get() = connected && System.currentTimeMillis() - maxOf(lastStatusAt, since) < 30_000
+
+    /** Llamado seguido: con el enlace conectado pero sin estado hace 30 s, se reconecta al mismo Sidekick. */
+    fun watchdog(c: Context) {
+        val d = device ?: return
+        if (gatt == null || alive || System.currentTimeMillis() - since < 40_000) return
+        runCatching { ensure(c, d) }
+    }
 
     /** Con el Sidekick visto por Bluetooth: conectarse si no lo está (o si el enlace quedó mudo). */
     @Synchronized fun ensure(c: Context, device: BluetoothDevice) {
         val now = System.currentTimeMillis()
         if (gatt != null && (alive || now - since < 20_000)) return
-        if (gatt != null) { Events.init(c); Events.add("enlace en vivo con el Sidekick: mudo, se reconecta") }
+        if (gatt != null) { Events.init(c); Events.add("enlace en vivo con el Sidekick: sin su estado hace 30 s, se reconecta") }
+        this.device = device
         close()
         since = now
         val app = c.applicationContext
@@ -79,6 +93,7 @@ object SidekickLive {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return
         val j = Fcm.unpack(mapOf("m" to o.optString("m"), "s" to o.optString("s"))) ?: return   // firma u hora inválida
         if (j.optString("t") == "vivo") {
+            lastStatusAt = System.currentTimeMillis()
             val b = android.util.Base64.decode(j.optString("b"), android.util.Base64.DEFAULT)
             runCatching { CarPhoneWatch.onStatus(c, b, System.currentTimeMillis()) }
         } else runCatching { Vigilancia.onMessage(c, j) }

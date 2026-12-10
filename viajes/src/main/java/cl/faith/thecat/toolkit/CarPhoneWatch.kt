@@ -37,7 +37,11 @@ object CarPhoneWatch {
                 var waited = 0
                 // Manejando y 20 min después (para la lectura final y el fin de viaje): cada ~30 s
                 if (Drive.active) afterTripUntil = System.currentTimeMillis() + 20 * 60_000L
-                while (waited < 120_000 && !((fast || Drive.active || System.currentTimeMillis() < maxOf(nearUntil, afterTripUntil)) && waited >= 22_000)) { Thread.sleep(2_000); waited += 2_000 }
+                while (waited < 120_000 && !((fast || Drive.active || System.currentTimeMillis() < maxOf(nearUntil, afterTripUntil)) && waited >= 22_000)) {
+                    Thread.sleep(2_000); waited += 2_000
+                    // Enlace conectado pero sin estado: reconectar sin esperar el escaneo (el Sidekick conectado no se anuncia)
+                    runCatching { SidekickLive.watchdog(c.applicationContext) }
+                }
             }
         }.apply { isDaemon = true; name = "telefono-auto" }.start()
     }
