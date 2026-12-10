@@ -28,9 +28,9 @@ import kotlin.math.sqrt
  * AVISOS en el camino que viene ([Drive] lastAhead), 10-dic con bips (si la voz está activa):
  *  - Visual: señas de color en la ventanita de alturas (los 4 km que vienen); la próxima, más grande desde donde hay
  *    que empezar a soltar (velocidad del nivel: alto 15, medio 25, bajo 35 km/h). Sin recuadro aparte.
- *  - Bips: 3 lejos (para soltar el acelerador); otros 3 donde frenando suave llegas a la velocidad del nivel (medio:
- *    20–30 km/h) y después bips cada vez más seguidos hasta el resalto. Se callan si ya vas a esa velocidad o si vienes
- *    frenando lo suficiente. También en el tramo anunciado por voz (pedido del usuario: la voz y los bips).
+ *  - Bips: 3 lejos (yendo ya a la velocidad del nivel, medio 20–30 km/h, es lo único que suena); rápido, otros 3 donde
+ *    frenando suave llegas bien, y después bips más seguidos y agudos mientras más pasado vengas (la frenada que haría
+ *    falta contra una suave). Se callan si vienes frenando lo suficiente. También en el tramo anunciado por voz (pedido del usuario: la voz y los bips).
  *  - Voz: 3 o más en el próximo kilómetro → "Tienes 3 resaltos en el próximo kilómetro" (en ese tramo la seña no se agranda).
  */
 object Resaltos {
@@ -279,7 +279,7 @@ object Resaltos {
         val decel = speeds.first().let { (t, v1) -> if (now - t >= 1_500) (v1 - v) / ((now - t) / 1000.0) else 0.0 }
         // 10-dic: los bips van siempre, también en el tramo anunciado por voz (la ventanita no)
         val first = ahead.firstOrNull()
-        if (first == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, false); return }
+        if (first == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, 0.0); return }
         val (r, d) = first
         val n = r.nivel()
         val vt = n.kmh / 3.6
@@ -291,14 +291,17 @@ object Resaltos {
         val vis = next?.takeIf { it.first.id == r.id }
         show(c, if (vis != null && d <= max(far, 40.0) && d <= 400) n else null, d)
         if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
-        val sound = voiceOn
-        if (!sound || v <= ok) { bips(c, null, 0.0, 0.0, false); return }
-        if (!farDone && d <= far && d > near) { farDone = true; play(c, rafaga) }
+        if (!voiceOn) { bips(c, null, 0.0, 0.0, 0.0); return }
+        // 3 bips siempre, una vez por resalto: yendo ya a la velocidad correcta es lo único que suena (a ~5 s o 60 m)
+        if (!farDone && d <= (if (v <= ok) max(5 * v, 60.0) else far)) { farDone = true; play(c, rafaga) }
+        if (v <= ok) { bips(c, null, 0.0, 0.0, 0.0); return }
+        // Rápido: otros 3 donde frenando suave llegas bien
         if (!nearDone && d <= near) { nearDone = true; farDone = true; play(c, rafaga); nearAt = now }
-        // Después de la ráfaga de cerca, bips cada vez más seguidos hasta el resalto; se callan si ya vienes bajando bien
+        // Y después bips según lo pasado que vengas (10-dic, pedido del usuario: la velocidad más que la distancia):
+        // se callan si vienes frenando lo suficiente
         val req = (v * v - ok * ok) / (2 * max(d, 1.0))
         val good = decel > 0.3 && decel >= 0.8 * req
-        bips(c, if (nearDone && now - nearAt > 600 && !good) r.id else null, d, v, true)
+        bips(c, if (nearDone && now - nearAt > 600 && !good) r.id else null, d, v, ok)
     }
 
     // ------------------------------------------------------------ bips (10-dic, pedido del usuario)
@@ -331,10 +334,15 @@ object Resaltos {
     private fun play(c: Context, id: Int, rate: Float = 1f) { runCatching { sounds(c).play(id, 1f, 1f, 1, 0, rate) } }
 
     /** Bips acercándose al resalto [id] (null = callar), con la distancia y velocidad del último segundo. */
-    private fun bips(c: Context, id: String?, d: Double, v: Double, @Suppress("UNUSED_PARAMETER") x: Boolean) {
+    /**
+     * Bips hacia el resalto [id] (null = callar) con la distancia y velocidad del último segundo. Lo que manda es cuánto
+     * habría que frenar para llegar a [ok] m/s: hasta una frenada suave (1,2 m/s²) no suena nada; al doble, un bip cada
+     * ~0,2 s; desde 4 veces, seguidos (~0,07 s) y más agudos.
+     */
+    private fun bips(c: Context, id: String?, d: Double, v: Double, ok: Double) {
         sounds(c)
         if (id == null) { loopId = null; handler.removeCallbacksAndMessages(null); return }
-        loopD = d; loopV = v; loopAt = SystemClock.elapsedRealtime()
+        loopD = d; loopV = v; loopOk = ok; loopAt = SystemClock.elapsedRealtime()
         if (loopId == id) return
         loopId = id
         handler.removeCallbacksAndMessages(null)
@@ -343,14 +351,17 @@ object Resaltos {
                 if (loopId != id) return
                 val left = loopD - loopV * (SystemClock.elapsedRealtime() - loopAt) / 1000.0
                 if (left <= 3) { loopId = null; return }
-                // Segundos que faltan / 5: lejos ~0,5 s entre bips, encima ~0,07 s; el tono sube un poco al acercarse
-                val secs = left / max(loopV, 1.0)
-                play(c, bip, (1.25 - 0.25 * (secs / 6).coerceIn(0.0, 1.0)).toFloat())
-                handler.postDelayed(this, (secs / 5 * 1000).toLong().coerceIn(70, 500))
+                val u = (loopV * loopV - loopOk * loopOk) / (2 * left) / COMFORT
+                if (u < 1) { handler.postDelayed(this, 250); return }
+                play(c, bip, (1 + 0.25 * ((u - 1) / 3).coerceIn(0.0, 1.0)).toFloat())
+                handler.postDelayed(this, (600 * Math.pow(u, -1.55)).toLong().coerceIn(70, 600))
             }
         }
         handler.post(step)
     }
+
+    private const val COMFORT = 1.2
+    private var loopOk = 0.0
 
     private fun miss(c: Context, id: String): Unit { synchronized(lock) {
         val r = learned.firstOrNull { it.id == id } ?: osmTiles.values.flatten().firstOrNull { it.id == id }?.let { o ->
