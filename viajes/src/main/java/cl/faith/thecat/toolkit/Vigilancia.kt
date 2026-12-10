@@ -183,8 +183,10 @@ object Vigilancia {
      */
     fun syncFromSidekick(c: Context): String {
         if (Drive.active) return "Hay un viaje en curso: la lectura del Sidekick se usa sola al terminar."
-        val p = Drive.prefs(c)
-        val soc = p.getInt("sidekick_soc", -1); val at = p.getLong("sidekick_ms", 0L)
+        // La más nueva entre la guardada en los viajes (sidekick_soc) y la última recibida por Bluetooth (ultima_soc)
+        val dp = Drive.prefs(c); val vp = c.getSharedPreferences("vigilancia", 0)
+        val (at, soc) = listOf(dp.getLong("sidekick_ms", 0L) to dp.getInt("sidekick_soc", -1),
+            vp.getLong("ultima_soc_ms", 0L) to vp.getInt("ultima_soc", -1)).filter { it.second in 0..100 }.maxByOrNull { it.first } ?: (0L to -1)
         if (soc !in 0..100 || at == 0L) return "Aún no llega ninguna lectura del tablero desde el Sidekick."
         val min = (System.currentTimeMillis() - at) / 60_000
         val ago = if (min >= 120) "hace ${min / 60} h" else "hace $min min"

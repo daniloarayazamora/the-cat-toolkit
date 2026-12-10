@@ -91,6 +91,13 @@ class MainActivity : Activity() {
             // Tocar la pila abre la pantalla completa del cargador (si hay)
             if (hasCharger) { isClickable = true; setOnClickListener { startActivity(Intent(this@MainActivity, ChargerActivity::class.java)) } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
+        // 10-dic: la pila es una estimación y hay una lectura del tablero: botón para usarla como % de todos
+        if (Bateria.actual(this)?.exacto != true && !Drive.active) PilaImagen.ultimaLectura(this)?.let { l ->
+            list.addView(Button(this).apply {
+                isAllCaps = false; textSize = 16f; text = "🔋 Usar la lectura del " + l
+                setOnClickListener { Toast.makeText(this@MainActivity, Vigilancia.syncFromSidekick(this@MainActivity), Toast.LENGTH_LONG).show(); list.postDelayed({ render() }, 300) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         ChargeSummary.from(this).takeIf { it.fullAtMs == null }?.eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
         Charger.external(this)?.let { e -> list.addView(Button(this).apply {
             isAllCaps = false; textSize = 18f
