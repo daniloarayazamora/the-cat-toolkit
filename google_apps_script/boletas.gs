@@ -215,6 +215,7 @@ function actualizarBoletas() {
     const props = PropertiesService.getScriptProperties();
     try { r.bencina = actualizarBencina(); } catch (e) { r.bencina = { error: String(e) }; }
     try { r.peajes = actualizarPeajes(); } catch (e) { r.peajes = { error: String(e) }; }
+    try { r.estacionamientos = actualizarEstacionamientos(); } catch (e) { r.estacionamientos = { error: String(e) }; }
     if (!r.pendientes && props.getProperty('CARTOLA_NUEVA')) {
       try { r.ingresos = actualizarIngresos(); props.deleteProperty('CARTOLA_NUEVA'); } catch (e) { r.ingresos = { error: String(e) }; }
     }
