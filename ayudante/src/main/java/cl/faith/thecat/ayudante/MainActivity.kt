@@ -787,7 +787,7 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); lastShotAt = System.currentTimeMillis(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     // Con la pantalla apagada la cámara sigue abierta (graba y lee el tablero igual)
     override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); if (!screenOffMode) cam.close() }
-    override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.detector.stop(); super.onDestroy() }
+    override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.stop(); if (prueba.active) prueba.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {

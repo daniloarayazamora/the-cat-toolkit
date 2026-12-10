@@ -74,17 +74,29 @@ class Guard(
         detector.start()
         if (robbery) startRobbery()
         Thread { batteryWatch() }.apply { isDaemon = true; name = "bateria" }.start()
-        Thread { while (true) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
+        Thread { while (!stopped) { runCatching { if (outboxFile.exists()) flushOutbox() }; Thread.sleep(30_000) } }.apply { isDaemon = true; name = "pendientes" }.start()
         // Los informes por Wi-Fi (4-dic: ahorro de datos); con la orden "registro" salen igual por datos
-        Thread { Thread.sleep(60_000); while (true) { if (cheapNet()) runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
+        Thread { Thread.sleep(60_000); while (!stopped) { if (cheapNet()) runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
         // Estado en vivo al Moto por Bluetooth cada 10 s (y al tiro cuando cambia algo)
-        Thread { Thread.sleep(8_000); while (true) { runCatching { live?.ensure(); publishStatus() }; Thread.sleep(10_000) } }.apply { isDaemon = true; name = "vivo" }.start()
+        Thread { Thread.sleep(8_000); while (!stopped) { runCatching { live?.ensure(); publishStatus() }; Thread.sleep(10_000) } }.apply { isDaemon = true; name = "vivo" }.start()
+    }
+
+    /**
+     * Al cerrarse la pantalla (10-dic): antes sus hilos y su enlace Bluetooth seguían vivos, y con cada reapertura se sumaba
+     * otro vigilante (el 9-dic, 10 a la vez: los avisos llegaban repetidos al Moto y el enlace se caía).
+     */
+    @Volatile private var stopped = false
+    fun stop() {
+        stopped = true
+        runCatching { live?.stop() }; live = null
+        runCatching { detector.stop() }
+        if (instance === this) instance = null
     }
 
     /** Avisa al Moto cuando la batería del teléfono del auto baja de 20, 10 y 5 % sin estar cargando (una vez cada umbral). */
     private fun batteryWatch() {
         var warned = 101
-        while (true) {
+        while (!stopped) {
             runCatching {
                 val b = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
                 val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 100
@@ -206,7 +218,8 @@ class Guard(
     /** Texto informativo al Moto (por la cola: si no hay internet sale después). */
     fun tellMoto(texto: String, type: String = "info", fields: JSONObject = JSONObject()) = work.execute { notifyMoto(type, fields.put("texto", texto)) }
 
-    private val outboxLock = Any()
+    // 10-dic: uno para todo el proceso (con dos vigilantes vivos, cada uno con su candado mandaba los mismos pendientes)
+    private val outboxLock get() = OUTBOX_LOCK
     private val outboxFile get() = File(ctx.filesDir, "pendientes.json")
     private fun outbox(): org.json.JSONArray = runCatching { org.json.JSONArray(outboxFile.readText()) }.getOrDefault(org.json.JSONArray())
     private fun saveOutbox(q: org.json.JSONArray) {
@@ -723,6 +736,7 @@ class Guard(
         const val CALL_AFTER_MS = 120_000L
         const val CALLS = 5
         @Volatile var instance: Guard? = null
+        private val OUTBOX_LOCK = Any()
         const val DEFAULT_MSG = "Este vehículo está siendo vigilado por un sistema inteligente y tenemos fotos de sus rostros. Recomiendo desistir."
     }
 }

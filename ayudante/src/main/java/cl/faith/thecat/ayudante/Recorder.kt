@@ -240,7 +240,8 @@ class Recorder(
                     }
                     val crop = runCatching { save(jpg, t0, burst) }.onFailure { log("grabador: guardar $it") }.getOrNull()
                     // 7-dic: cada ~5 s (antes 15): más lecturas del %, la velocidad y el anillo para aprender la potencia
-                    if (frames % 5 == 1) runCatching { look(jpg, crop) }.onFailure { log("grabador: lectura $it") }
+                    // 10-dic: cada ~3 s, como el modo prueba (el usuario notaba que el verboso se ajustaba más: luz y lectura)
+                    if (frames % 3 == 1) runCatching { look(jpg, crop) }.onFailure { log("grabador: lectura $it") }
                     // Anillo en cada foto (ubicado por el OCR): potencia por segundo
                     if (crop != null) runCatching { ring(crop.first, crop.second, t0, burst) }.onFailure { log("grabador: anillo $it") }
                     crop?.first?.recycle()
@@ -260,7 +261,9 @@ class Recorder(
             dec.decodeRegion(r, BitmapFactory.Options().apply { inSampleSize = if (r.width() > 2400) 2 else 1 }).also { dec.recycle() }
         } else BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
         bmp ?: return
-        Exposicion.update(cam, bmp, sure && z != null)?.let { log("grabador: $it") }
+        // Con el modo prueba/verboso andando, la luz la ajusta él (10-dic: los dos a la vez se la peleaban)
+        if (!Exposicion.prueba) Exposicion.update(cam, bmp, sure && z != null)?.let { log("grabador: $it") }
+        val cw = bmp.width; val ch = bmp.height
         val (o, flipped) = Vision.ocrEitherWay(bmp)
         // Auto Hold: el ícono junto a READY, en la misma imagen enderezada que leyó el OCR
         o.words.firstOrNull { Regex("""^R[EF]A[DO0]Y$""", RegexOption.IGNORE_CASE).matches(it.t) }?.let { rw ->
@@ -298,6 +301,7 @@ class Recorder(
         Vision.saw(seen == true || ok, ok)
         if (ok) Senales.mark(Senales.S.TABLERO_ENC)
         if (ok) cam.zone?.let { Encuadre.read(ctx, it) }
+        if (ok && z != null) tighten(o.words, cw, ch, flipped, z)
         if (ok) {
             val d = Vision.parse(o.words)
             rememberMount()
@@ -307,6 +311,7 @@ class Recorder(
                 AutoHold.departing(ctx)?.let { t -> log("Auto Hold: no se vio activado al partir"); runCatching { onAutoHold?.invoke(t) } }
             }
             if (d.speed == 0) { zeroAt = lastPhotoAt; Vision.quieto() }
+            if (d.bat != null || d.odo != null || d.rangeKm != null) Encuadre.full()
             // Batería: solo de la fila del ODO (con el ODO o la autonomía: la pantalla del Moto también muestra un %), y
             // validada (7-dic, [SocCheck]: nada bajo 10, que cuadre con la autonomía y con la última, dos iguales)
             val ok = if (d.bat != null && (d.odo != null || d.rangeKm != null) && mountedNow())
@@ -338,6 +343,22 @@ class Recorder(
 
     @Volatile private var sure = false
     private var searchFlip = 0
+
+    /**
+     * 10-dic: si el encuadre bloqueado es grande (el 9-dic quedó medio parabrisas por 40 min y casi solo se leía la
+     * velocidad), se achica a lo que abarcan los textos del tablero, como hace el modo prueba: letras más grandes en el
+     * recorte, ráfaga liviana y la luz medida sobre la pantalla y no sobre el tapiz.
+     */
+    private fun tighten(words: List<Vision.Word>, cw: Int, ch: Int, flipped: Boolean, m: android.graphics.RectF) {
+        val cur = cam.zone ?: return
+        if (cur.width() < 0.3f && cur.height() < 0.3f) return
+        val b = Tablero.textBox(words, cw, ch, (Giro.turn + if (flipped) 180 else 0) % 360) ?: return
+        val all = android.graphics.RectF(m.left + b.left * m.width(), m.top + b.top * m.height(), m.left + b.right * m.width(), m.top + b.bottom * m.height())
+        val g = Giro.toSensor(Tablero.margin(Giro.toUpright(all), 0.1f))
+        if (!Tablero.plausible(g) || g.width() * g.height() > 0.6f * cur.width() * cur.height()) return
+        log("grabador: encuadre grande, lo achico a los textos del tablero")
+        cam.setZone(g); Encuadre.read(ctx, g)
+    }
 
     private fun moved(r: android.graphics.RectF): Boolean {
         val z = cam.zone ?: return true
@@ -500,7 +521,9 @@ class Recorder(
         }.getOrNull()
         val first = region(jpg) ?: return null
         var crop = first.first
-        if (burst != null && burst.jpgs.size >= 2 && crop.width <= 2400) {
+        // 10-dic: solo con recortes de hasta ~1,5 Mpx. El 9-dic, con un encuadre de medio parabrisas (2400×2500), combinar 3
+        // arrastraba ~140 MB a la memoria Java y Android cerraba la pantalla (y el grabador) cada ~40 s por "poca memoria"
+        if (burst != null && burst.jpgs.size >= 2 && crop.width.toLong() * crop.height <= 1_500_000L) {
             val rest = burst.jpgs.drop(1).mapNotNull { region(it)?.first }.filter { it.width == crop.width && it.height == crop.height }
             if (rest.isNotEmpty()) {
                 val t1 = System.currentTimeMillis()

@@ -47,7 +47,7 @@ class Prueba(
 
     fun start() {
         if (active) return
-        active = true; val g = ++gen
+        active = true; Exposicion.prueba = true; val g = ++gen
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         val dir = File(ctx.getExternalFilesDir(null), "prueba/" +
             java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US).format(java.util.Date())).apply { mkdirs() }
@@ -61,7 +61,7 @@ class Prueba(
         }.apply { isDaemon = true; name = "prueba" }.start()
     }
 
-    fun stop() { active = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); batSent = null; batSentAt = 0L; log("prueba: terminada") }
+    fun stop() { active = false; Exposicion.prueba = false; sm.unregisterListener(this); crop = null; mainFix = null; spoken = null; hist.clear(); batSent = null; batSentAt = 0L; log("prueba: terminada") }
 
     override fun onSensorChanged(e: SensorEvent) { for (i in 0..2) grav[i] = grav[i] * 0.9f + e.values[i] * 0.1f; Encuadre.gravity(e.values[0], e.values[1], e.values[2]) }
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}

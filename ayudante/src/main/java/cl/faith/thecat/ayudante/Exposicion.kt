@@ -13,6 +13,8 @@ object Exposicion {
     @Volatile var iso = 400; private set
     @Volatile var active = false; private set
     @Volatile private var lastSeen = 0L
+    /** El modo prueba/verboso está midiendo: el grabador no toca la luz (10-dic). */
+    @Volatile var prueba = false
     private const val TARGET = 215.0
 
     /** Con el recorte del tablero recién fotografiado (con los ajustes actuales). Devuelve un texto si cambió algo. */

@@ -25,6 +25,11 @@ object Encuadre {
     private var movedSince = 0L
     private const val MOVED_DEG = 6.0
     private const val NO_READ_MS = 45_000L
+    private const val PARTIAL_MS = 120_000L
+    @Volatile private var lastFullAt = System.currentTimeMillis()
+
+    /** Se leyó la batería, el ODO o la autonomía (no solo la velocidad). */
+    fun full() { lastFullAt = System.currentTimeMillis() }
     @Volatile private var log: ((String) -> Unit)? = null
 
     /** Al partir: la última zona buena (o la fijada a mano) como bloqueo inicial. */
@@ -56,6 +61,8 @@ object Encuadre {
         val now = System.currentTimeMillis()
         if (movedSince > 0 && now - movedSince > 15_000) return "el teléfono se movió en el soporte"
         if (now - lastReadAt > NO_READ_MS) return "no leo el tablero " + hace()
+        // 10-dic: lee algo (la velocidad) pero hace rato nada más: quizás el bloqueo no es el mejor; se busca alternando con él
+        if (now - lastFullAt > PARTIAL_MS && now - lockedAt > PARTIAL_MS) return "leo solo partes del tablero"
         return null
     }
 
@@ -63,7 +70,8 @@ object Encuadre {
     @Synchronized fun read(c: Context, r: RectF) {
         val now = System.currentTimeMillis()
         val cur = zona
-        val other = cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.03f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.03f
+        val other = cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.03f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.03f ||
+            r.width() < cur.width() * 0.7f || r.height() < cur.height() * 0.7f   // 10-dic: también al achicarse (ver Recorder.tighten)
         if (other) {
             if (!Tablero.plausible(r)) return
             zona = RectF(r); lockedAt = now
