@@ -228,9 +228,11 @@ def recuperado_kwh(filas, vel):
     % del tiempo; el anillo casi nunca queda registrado). Cada segundo, la potencia que pide el auto: masa·aceleración
     (velocidad alisada en 11 s) + subir o bajar (altura del terreno, Copernicus, en el punto GPS; la pendiente del Moto
     viene sesgada por el soporte) + rodadura + aire. Si es negativa (frenando o bajando) la toma la regeneración hasta
-    21 kW en las ruedas (100 % del arco Charge, provisorio) y llega a la batería ~75 %; bajo 10 km/h no regenera y lo
+    21 kW en las ruedas (100 % del arco Charge, provisorio) y llega a la batería ~85 %; bajo 10 km/h no regenera y lo
     que pasa de 21 kW va a los frenos. Aproximado: None si no hay alturas."""
-    M, G, CRR, CDA, RHO, MAXW, EF, W = 1250, 9.81, 0.011, 0.74, 1.2, 21000, 0.75, 5
+    # EF 0,85 (10-dic noche): bajada a Santos Ossa (348→12 m, 10 km) quedó con neto 0 en el tablero (cruzó el mismo
+    # borde de % al empezar y al terminar); con esta física eso pide ~82–93 % de regeneración a la batería
+    M, G, CRR, CDA, RHO, MAXW, EF, W = 1250, 9.81, 0.011, 0.74, 1.2, 21000, 0.85, 5
     n = len(filas)
     vs = [None if x is None else x / 3.6 for x in vel]
     hs = [altura_dem(f["lat"], f["lon"]) if f["lat"] is not None else None for f in filas]
