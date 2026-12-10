@@ -480,7 +480,7 @@ object CloudSync {
     /** Lo que ve Mini Cat: % estimado, si carga, meta y eficiencia (sin hora: cambia solo si cambia algo). */
     private fun sharedState(c: Context): JSONObject {
         val st = Charger.last?.takeIf { it.fresh() }
-        val soc = Charger.estimatedSoc
+        val soc = Bateria.pct(c)
         return JSONObject()
             .put("v", 1)
             .put("soc", soc?.let { Math.round(it * 10) / 10.0 } ?: JSONObject.NULL)

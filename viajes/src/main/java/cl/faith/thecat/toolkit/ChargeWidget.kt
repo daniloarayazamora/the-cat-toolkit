@@ -28,7 +28,7 @@ class ChargeWidget : AppWidgetProvider() {
         private fun render(c: Context, m: AppWidgetManager, ids: IntArray) {
             val s = ChargeSummary.from(c)
             val v = RemoteViews(c.packageName, R.layout.widget_carga)
-            val exact = s.soc != null && Charger.socExact(c) && Charger.estimatedSoc?.let { kotlin.math.round(it).toInt() } == s.soc
+            val exact = s.soc != null && Bateria.actual(c)?.let { it.exacto && Math.round(it.pct).toInt() == s.soc } == true
             v.setTextViewText(R.id.w_soc, s.soc?.let { (if (exact) "" else "≈ ") + "$it %" } ?: "— %")
             v.setTextViewText(R.id.w_title, if (s.active) "Cargando" else s.title.substringAfter(" · ", s.title))
             v.setProgressBar(R.id.w_bar, 100, s.soc ?: 0, false)

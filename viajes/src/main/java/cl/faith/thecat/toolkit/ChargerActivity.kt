@@ -111,7 +111,7 @@ class ChargerActivity : Activity() {
         list.removeAllViews()
         if (!Charger.configured(this)) { list.addView(TextView(this).apply { textSize = 16f; text = "Cargador no configurado" }); return }
         val st = Charger.last
-        val soc = Charger.estimatedSoc
+        val soc = Bateria.pct(this)
         // La misma pila de la pantalla principal; tocarla vuelve a la principal
         list.addView(BatteryView(this).apply {
             PilaImagen.configure(this@ChargerActivity, this, live = true)

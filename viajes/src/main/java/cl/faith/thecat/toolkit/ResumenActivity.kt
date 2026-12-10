@@ -303,7 +303,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         if (reproduciendo) pausar()
         respuesta.text = "Pensando… (la IA del PC se demora hasta un par de minutos)"; aplicar.visibility = View.GONE
         val datos = JSONObject().put("texto", t)
-        Charger.estimatedSoc?.let { datos.put("soc", it) }
+        Bateria.pct(this)?.let { datos.put("soc", it) }
         Pc.pedir(this, "/pregunta", datos, esperaS = 300) { r ->
             val txt = r.optString("respuesta")
             respuesta.text = txt

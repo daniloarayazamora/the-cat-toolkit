@@ -168,6 +168,8 @@ object Drive {
     /** Última lectura aceptada del tablero, para el registro por segundo (7-dic: carga_pct salía siempre vacía). */
     @Volatile private var readSoc: Int? = null
     @Volatile private var readSocAt = 0L
+    /** La última lectura del tablero es de hace menos de 2 min: el % del viaje es un dato, no una estimación. */
+    val lecturaReciente get() = readSoc != null && System.currentTimeMillis() - readSocAt < 120_000
     private var doubtSoc: Int? = null
     private var doubtAt = 0L
     private var dashKm = 0.0
@@ -542,6 +544,8 @@ object Drive {
         Log.i(TAG, "fin")
         Events.add("viaje terminó")
         notifyListeners()
+        // Si el viaje no dejó % de llegada, la última lectura del Sidekick pasa a ser el % de todos (10-dic)
+        main.postDelayed({ Thread { runCatching { Vigilancia.autoSyncFromSidekick(app) } }.start() }, 30_000)
     }
 
     fun recalibrate() { engine?.recalibrate(); saveCalibration() }

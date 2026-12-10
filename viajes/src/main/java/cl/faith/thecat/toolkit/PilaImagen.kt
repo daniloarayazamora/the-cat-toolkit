@@ -41,14 +41,18 @@ object PilaImagen {
         val st = Charger.last
         val now = System.currentTimeMillis()
         val ext = Charger.external(c)?.takeIf { it.showing(now) }
-        soc = Charger.estimatedSoc ?: ext?.socAt(now) ?: (if (hasCharger) null else Charger.lastConfirmed(c)?.toDouble())
+        // El mismo % de todos (Bateria): manejando, el del viaje; detenido, el del cargador
+        val b = Bateria.actual(c)
+        soc = b?.pct
         charging = (st != null && st.fresh(now) && st.charging) || ext != null
         target = Charger.target(c)
-        exact = soc != null && soc == Charger.estimatedSoc && Charger.socExact(c)
-        blink = live && soc != null && soc == Charger.estimatedSoc && Charger.fullUnverified(c)
-        base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(c) else null
+        exact = b?.exacto == true
+        val delCargador = b != null && !b.manejando && soc == Charger.estimatedSoc
+        blink = live && delCargador && Charger.fullUnverified(c)
+        base = if (delCargador) Charger.chargeBase(c) else null
         if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; ChargeSummary.from(c).let { fullAt = it.fullAtText(); fullAtPct = it.goal } }
-        if (!compact && !slim) lectura = ultimaLectura(c)
+        // La última lectura del tablero arriba, solo si el % grande no es ella misma (estimado después: carga o viaje)
+        if (!compact && !slim && !exact) lectura = ultimaLectura(c)
         pauseUntil = ChargePause.until(c)
         liveCountdown = live
         link = if (!hasCharger) null else when {

@@ -39,7 +39,7 @@ data class ChargeSummary(
             }
             val fresh = st != null && st.fresh()
             val active = fresh && (st!!.charging || st.state == "charger_pause")
-            val soc = Charger.estimatedSoc?.let { Math.round(it).toInt() }
+            val soc = Bateria.entero(c)
             val target = Charger.target(c)
             val goal = if (target in 1..99) target else 100
             // Potencia: la medida en vivo (W) si hay; si no, la del estado (kW enteros)

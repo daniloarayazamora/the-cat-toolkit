@@ -83,7 +83,7 @@ class MainActivity : Activity() {
         val hasCharger = Charger.configured(this)
         if (!hasCharger && !Charger.socKnown(this)) return
         val st = Charger.last
-        val soc = Charger.estimatedSoc ?: (if (hasCharger) null else Charger.lastConfirmed(this)?.toDouble())
+        val soc = Bateria.pct(this)
         // Pila con el % del auto
         list.addView(BatteryView(this).apply {
             PilaImagen.configure(this@MainActivity, this, live = true)
@@ -180,7 +180,7 @@ class MainActivity : Activity() {
                 setOnClickListener {
                     if (!android.provider.Settings.canDrawOverlays(this@MainActivity))
                         Toast.makeText(this@MainActivity, "Falta el permiso \"Mostrar sobre otras apps\"", Toast.LENGTH_LONG).show()
-                    val now = Charger.estimatedSoc?.let { Math.round(it).toInt() } ?: Charger.lastConfirmed(this@MainActivity) ?: 50
+                    val now = Bateria.entero(this@MainActivity) ?: Charger.lastConfirmed(this@MainActivity) ?: 50
                     ArrivalPanel.show(this@MainActivity, now, System.currentTimeMillis())
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
