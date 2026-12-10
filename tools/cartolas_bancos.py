@@ -19,13 +19,14 @@ CARPETA = os.path.expanduser('~/Drive/The Cat Toolkit/Banco/Cartolas')
 
 # (categoría, patrón, nota). Lo que calza con "fuera" no se toma.
 CATEGORIAS = [
-    ('Estacionamiento', r'PARKING|PARKEN|ESTACIONAM|PARQU[IÍ]METR|PARQUEADERO|\bPARK\b', 'en la pestaña Estacionamientos'),
+    ('Estacionamiento', r'PARKING|PARKEN|ESTACIONAM|PARQU[IÍ]METR|PARQUEADERO|\bPARK\b|\bP MARINA', 'en la pestaña Estacionamientos'),
     ('Crédito', r'SANTANDER CONSUMER', 'cuota del crédito del auto (se resta del neto)'),
     ('Revisar', r'PJ ONECLICK', 'no reconocido: revisar (no se cuenta)'),
     ('Carga', r'ENEL ?X|VOLTEX|\bENEX\b|ELECTROLINERA|CARGA VEHIC', 'solo si tiene factura en Boletas (la planilla quita las demás)'),
     ('Accesorios/insumos', r'AUTOPLANET', 'accesorios e insumos del auto'),
     ('Auto (EAuto)', r'EAUTO', 'pago a EAuto SpA por el auto'),
-    ('Seguro', r'BCI SEGUROS', 'seguro del auto o SOAP (Bci Seguros)'),
+    ('Seguro', r'BCI SEGUROS|CONSORCIO NAC', 'seguro del auto (Bci Seguros; Consorcio desde may-2026) o SOAP'),
+    ('Mantención', r'ECO ?RYS', 'mantención en Gildemeister (cobra Eco RYS)'),
     ('Peaje', r'AUTOPISTA|RUTA ?PASS|COSTANERA|VESPUCIO|AUTOPASE|PEAJE|\bTAG\b', 'ya está en Peajes si llegó la boleta'),
 ]
 FUERA = r'PARKING DIGITAL|\bPRONTO\b'          # Parking Digital: ya llega por correo (con la fecha del ticket); Pronto: tienda de Copec, no peaje

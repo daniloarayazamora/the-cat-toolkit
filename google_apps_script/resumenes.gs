@@ -101,7 +101,7 @@ function enviar(tipo, desde, hasta, prueba) {
     fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
     (b.est || bAnt.est ? fila('Estacionamientos', pesos(b.est), pesos(bAnt.est)) : '') +
     (b.cre || bAnt.cre ? fila('Crédito del auto', pesos(b.cre), pesos(bAnt.cre)) : '') +
-    (b.otr || bAnt.otr ? fila('Seguro, accesorios y otros', pesos(b.otr), pesos(bAnt.otr)) : '') +
+    (b.otr || bAnt.otr ? fila('Seguro, mantención y otros', pesos(b.otr), pesos(bAnt.otr)) : '') +
     fila('<b>Neto</b>', signo(neto(b)), signo(neto(bAnt))) +
     fila('Bencina que habría gastado un Kia Morning', pesos(b.ben), pesos(bAnt.ben)) +
     fila('<b>Ahorro vs bencina</b>', signo(b.ben - b.gas), signo(bAnt.ben - bAnt.gas)));
@@ -189,7 +189,7 @@ function balance(ingresos, cargas, desde, hasta, bencina, estac, movs) {
   const mv = cats => (movs || []).filter(f => cats.includes(String(f['Categoría'])) && entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0);
   return {
     cre: mv(['Crédito']),
-    otr: mv(['Seguro', 'Auto (EAuto)', 'Accesorios/insumos']),
+    otr: mv(['Seguro', 'Mantención', 'Auto (EAuto)', 'Accesorios/insumos']),
     est: (estac || []).filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
     ben: (bencina || []).filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
     ing: ingresos.filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
