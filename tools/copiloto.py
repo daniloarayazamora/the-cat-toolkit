@@ -199,6 +199,68 @@ def cuestas_de(filas, vel, tramo=150):
     perfil = [[round(dist[x] / 1000, 3), round(elev[x] - min(elev), 1)] for x in range(0, len(filas), paso)]
     return dict(subida=out.get("subida"), bajada=out.get("bajada"), _perfil=perfil)
 
+def fmt_kwh(x): return f"{x:.1f}".replace(".", ",")
+
+_dem = {}
+def altura_dem(lat, lon):
+    """Altura del terreno (Copernicus GLO-30) desde los bloques de 0,25° de datos/dem, como Dem.kt; None sin datos."""
+    import zlib, array
+    if lat is None or lon is None: return None
+    B, N = 0.25, 900
+    fi, co = math.floor(lat / B), math.floor(lon / B); k = f"{fi}_{co}"
+    if k not in _dem:
+        f = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "datos", "dem", k + ".dem")
+        try:
+            a = array.array("h"); a.frombytes(zlib.decompress(open(f, "rb").read()))
+            if sys.byteorder == "little": a.byteswap()
+            _dem[k] = a
+        except Exception: _dem[k] = None
+    b = _dem[k]
+    if b is None: return None
+    y = ((fi + 1) * B - lat) / B * N - 0.5; x = (lon - co * B) / B * N - 0.5
+    x0 = min(max(int(math.floor(x)), 0), N - 2); y0 = min(max(int(math.floor(y)), 0), N - 2)
+    fx = min(max(x - x0, 0), 1); fy = min(max(y - y0, 0), 1)
+    v = lambda i, j: b[j * N + i]
+    return v(x0, y0) * (1 - fx) * (1 - fy) + v(x0 + 1, y0) * fx * (1 - fy) + v(x0, y0 + 1) * (1 - fx) * fy + v(x0 + 1, y0 + 1) * fx * fy
+
+def recuperado_kwh(filas, vel):
+    """kWh que la regeneración devolvió a la batería, estimados con física (10-dic, pedido del usuario: en kWh, no en
+    % del tiempo; el anillo casi nunca queda registrado). Cada segundo, la potencia que pide el auto: masa·aceleración
+    (velocidad alisada en 11 s) + subir o bajar (altura del terreno, Copernicus, en el punto GPS; la pendiente del Moto
+    viene sesgada por el soporte) + rodadura + aire. Si es negativa (frenando o bajando) la toma la regeneración hasta
+    21 kW en las ruedas (100 % del arco Charge, provisorio) y llega a la batería ~75 %; bajo 10 km/h no regenera y lo
+    que pasa de 21 kW va a los frenos. Aproximado: None si no hay alturas."""
+    M, G, CRR, CDA, RHO, MAXW, EF, W = 1250, 9.81, 0.011, 0.74, 1.2, 21000, 0.75, 5
+    n = len(filas)
+    vs = [None if x is None else x / 3.6 for x in vel]
+    hs = [altura_dem(f["lat"], f["lon"]) if f["lat"] is not None else None for f in filas]
+    if sum(1 for h in hs if h is not None) < n * 0.5: return None
+    def alis(xs, i):
+        w = [xs[j] for j in range(max(0, i - W), min(n, i + W + 1)) if xs[j] is not None]
+        return sum(w) / len(w) if w else None
+    V = [alis(vs, i) for i in range(n)]
+    # Altura alisada en ±100 m de camino (el modelo de 30 m salta con el error del GPS en laderas, cortes y puentes)
+    dist, d = [], 0.0
+    for i, f in enumerate(filas):
+        if i and f["lat"] is not None and filas[i - 1]["lat"] is not None:
+            d += 6371000 * math.hypot(math.radians(f["lat"] - filas[i - 1]["lat"]), math.radians(f["lon"] - filas[i - 1]["lon"]) * math.cos(math.radians(f["lat"])))
+        dist.append(d)
+    H, j0, j1 = [], 0, 0
+    for i in range(n):
+        while dist[j0] < dist[i] - 100: j0 += 1
+        while j1 < n - 1 and dist[j1 + 1] <= dist[i] + 100: j1 += 1
+        w = [hs[k] for k in range(j0, j1 + 1) if hs[k] is not None]
+        H.append(sum(w) / len(w) if w else None)
+    e = 0.0
+    for i in range(1, n):
+        dt_ = filas[i]["t"] - filas[i - 1]["t"]
+        if V[i] is None or V[i - 1] is None or H[i] is None or H[i - 1] is None or not (0.5 <= dt_ <= 3): continue
+        v = (V[i] + V[i - 1]) / 2
+        if v < 10 / 3.6: continue
+        p = M * (V[i] - V[i - 1]) / dt_ * v + M * G * (H[i] - H[i - 1]) / dt_ + (M * G * CRR + 0.5 * RHO * CDA * v * v) * v
+        if p < 0: e += min(-p, MAXW) * EF * dt_
+    return round(e / 3.6e6, 2)
+
 def analizar(path):
     filas = []
     for r in csv.DictReader(open(path)):
@@ -268,6 +330,7 @@ def analizar(path):
         segundos_sobre_limite_mas_10=len(exceso), peor_exceso=max((round(v - l) for v, l in exceso), default=0),
         bateria_pct=(socs[0], socs[-1]) if socs else None,
         segundos_regenerando=sum(1 for r in reg if r > 3), segundos_con_anillo=len(reg),
+        regen_kwh=recuperado_kwh(filas, vel),
         crucero_pct=round(100 * sum(1 for f in filas if f["cru"]) / len(filas)),
         _ruta=ruta, _exceso=exceso_dib, _t0=t0, **cuestas)
 
@@ -425,7 +488,7 @@ def hechos_texto(h):
     L = [h["_linea_dia"]] if h.get("_linea_dia") else [f"- Viaje: {h['fecha']}, de {h['desde']} a {h['hasta']}, {h['km']} km en {h['minutos']} min, velocidad media andando {h['vel_media_andando']} km/h, máxima {h['vel_max']} km/h."]
     if h.get("bateria_pct"): L.append(f"- Batería: de {h['bateria_pct'][0]:.0f} % a {h['bateria_pct'][1]:.0f} %.")
     L += [f"- {x}" for x in h.get("_extra") or []]
-    if h["segundos_con_anillo"]: L.append(f"- Regeneraste en el {100 * h['segundos_regenerando'] // max(1, h['segundos_con_anillo'])} % del tiempo con el anillo a la vista.")
+    if h.get("regen_kwh"): L.append(f"- Energía recuperada frenando y en bajadas (estimada): {fmt_kwh(h['regen_kwh'])} kWh. Decirla en kWh, nunca en porcentaje.")
     L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
     for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
         c = h.get(k)
@@ -512,10 +575,10 @@ def destacados(hs, nombre):
         h = max(limpios, key=lambda h: h["km"])
         L.append(f"Viaje más parejo {nombre}: {h['km']} km de {h['desde']} a {h['hasta']} sin ninguna frenada ni aceleración brusca"
                  + (f" ({len(limpios)} viajes así en total)" if len(limpios) > 1 else "") + ".")
-    rg = [h for h in hs if h["segundos_con_anillo"] >= 300]
+    rg = [h for h in hs if h.get("regen_kwh")]
     if rg and len(hs) > 1:
-        h = max(rg, key=lambda h: h["segundos_regenerando"] / h["segundos_con_anillo"])
-        L.append(f"Viaje con más regeneración {nombre}: {round(100 * h['segundos_regenerando'] / h['segundos_con_anillo'])} % del tiempo, de {h['desde']} a {h['hasta']}.")
+        h = max(rg, key=lambda h: h["regen_kwh"])
+        L.append(f"Viaje con más energía recuperada {nombre}: {fmt_kwh(h['regen_kwh'])} kWh, de {h['desde']} a {h['hasta']}.")
     return L
 
 SISTEMA_DIA = (SISTEMA_CLAUDE
@@ -735,6 +798,7 @@ def juntar_dia(hs):
              bateria_pct=(socs[0][0], socs[-1][1]) if socs and sin_carga else None,
              gasto_pct=round(sum(max(0, b[0] - b[1]) for b in socs)),
              segundos_regenerando=sum(h["segundos_regenerando"] for h in hs), segundos_con_anillo=sum(h["segundos_con_anillo"] for h in hs),
+             regen_kwh=round(sum(h.get("regen_kwh") or 0 for h in hs), 2) if any(h.get("regen_kwh") for h in hs) else None,
              _exceso=max((h for h in hs if h.get("_exceso")), key=lambda h: h["peor_exceso"], default={}).get("_exceso"))
     for k in ("subida", "bajada"):
         cand = [h for h in hs if h.get(k)]
@@ -798,7 +862,7 @@ def frases_borde(d, n, reg, foco, fin_hora, dia_sem):
         (not tranquilo, "Fin del resumen. Para el próximo viaje, un solo foco: lo que vimos recién."),
         (tranquilo, "Un día sin sustos ni frenadas bruscas. Así da gusto."),
         (tranquilo, "Manejo parejo de principio a fin. Sigue así."),
-        (reg is not None and reg >= 60, f"Y no olvides ese {reg} por ciento recuperando energía: buen trabajo."),
+        (reg is not None and reg >= 1, f"Y no olvides esos {fmt_kwh(reg)} kWh recuperados frenando y en bajadas: buen trabajo."),
         (hasta is not None, f"Resumen terminado. Quedaste con {round(hasta or 0)} por ciento de batería."),
         (fin_hora >= 20, "Eso fue todo. Que descanses."),
         (finde, "Fin del resumen. Que lo que queda del fin de semana sea tranquilo."),
@@ -830,7 +894,7 @@ def resumen_dia(dia, viaje=None, texto=None):
     frases = [f.strip() for f in re.split(r"(?<=[.!?])\s+", texto) if len(f.strip()) > 3]
     _, _, foco = habilidad(d)
     foco = {k.lstrip("_"): v for k, v in foco.items() if k not in ("_i",)}
-    reg = round(100 * d["segundos_regenerando"] / d["segundos_con_anillo"]) if d["segundos_con_anillo"] else None
+    reg = d.get("regen_kwh")        # 10-dic: kWh recuperados (antes % del tiempo con el anillo en verde)
     n = len(hs)
     t_ini = dt.datetime.fromtimestamp(hs[0]["_t0"], TZ)
     fin_hora = dt.datetime.fromtimestamp(hs[-1]["_t0"] + hs[-1]["minutos"] * 60, TZ).hour
@@ -842,7 +906,8 @@ def resumen_dia(dia, viaje=None, texto=None):
     # Cada frase con la imagen de lo que dice: el momento a mejorar (su hora) → foco; batería/regeneración → batería;
     # la primera → el mapa del día. Si la IA juntó todo en pocas frases, igual se ven las imágenes que correspondan.
     for i, f in enumerate(frases):
-        if i > 0 and d.get("bajada") and re.search(r"bajada|baj[aó]|descen", f, re.I) and not (foco.get("hora", "@") in f): vis = "bajada"
+        if i > 0 and "°" not in f and re.search(r"recuper|regener|kwh|bater", f, re.I): vis = "bateria"   # "recuperaste 2 kWh … en bajadas"
+        elif i > 0 and d.get("bajada") and re.search(r"bajada|baj[aó]|descen", f, re.I) and not (foco.get("hora", "@") in f): vis = "bajada"
         elif i > 0 and d.get("subida") and re.search(r"subida|cuesta|cerro|empinad|pendiente|trep|sub[ií]", f, re.I) and not (foco.get("hora", "@") in f): vis = "subida"
         elif foco["tipo"] != "ninguno" and (foco.get("hora", "@") in f or (i == len(frases) - 1 and i > 0)): vis = "foco"
         elif i > 0 and re.search(r"bater|regener|recuper|energ|%", f, re.I): vis = "bateria"
@@ -860,10 +925,10 @@ def resumen_dia(dia, viaje=None, texto=None):
                          else f"{'Un viaje' if n == 1 else f'{n} viajes'} · {d['km']} km · {d['minutos']} min",   # 9-dic: no "1 viaje" (se leía "uno viaje")
                  rutas=[h["_ruta"] for h in hs], lugares=[[h["desde"], h["hasta"]] for h in hs],
                  bateria=dict(desde=d["bateria_pct"][0] if d["bateria_pct"] else None, hasta=d["bateria_pct"][1] if d["bateria_pct"] else None,
-                              gasto=d["gasto_pct"], regen=reg),
+                              gasto=d["gasto_pct"], regen_kwh=reg),
                  cuestas=dict(perfil=d.get("_perfil"), subida={k.lstrip("_"): v for k, v in (d.get("subida") or {}).items()} or None,
                               bajada={k.lstrip("_"): v for k, v in (d.get("bajada") or {}).items()} or None),
-                 foco=foco, escenas=escenas, eventos_n=d["n_frenadas"] + d["n_aceleraciones"], regen=reg, km=d["km"], minutos=d["minutos"],
+                 foco=foco, escenas=escenas, eventos_n=d["n_frenadas"] + d["n_aceleraciones"], regen_kwh=reg, km=d["km"], minutos=d["minutos"],
                  eventos=[dict(tipo=t, lat=e["_lat"], lon=e["_lon"], hora=e["hora"], de=e["de"], a=e["a"])
                           for t, k in (("frenada", "frenadas_bruscas"), ("aceleracion", "aceleraciones_bruscas"))
                           for e in d[k] if e.get("_lat") is not None])

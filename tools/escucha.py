@@ -127,7 +127,7 @@ def libre(texto):
     ult = sorted(hs, key=lambda h: h["_t0"])[-8:]
     datos = [f"- Últimos 30 días: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min; frenadas bruscas: {m['frenadas']}"
              + (f" ({m['frenadas100']} cada 100 km)" if m["frenadas100"] is not None else "")
-             + (f"; regeneración {m['regen']} %" if m["regen"] is not None else "") + (f"; consumo {m['kwh100']} kWh cada 100 km" if m["kwh100"] else "") + "."]
+             + (f"; energía recuperada {m['regen_kwh100']} kWh cada 100 km" if m["regen_kwh100"] is not None else "") + (f"; consumo {m['kwh100']} kWh cada 100 km" if m["kwh100"] else "") + "."]
     datos += [f"- Viaje {h['fecha']}: de {h['desde']} a {h['hasta']}, {h['km']} km, {h['minutos']} min, {h['n_frenadas']} frenadas bruscas." for h in ult]
     sa = P.salud()
     if sa: datos.append(f"- Capacidad estimada de la batería: {sa[-1][1]} kWh (de unos {P.NOMINAL_KWH} kWh de fábrica).")

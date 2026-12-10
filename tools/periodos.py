@@ -30,8 +30,8 @@ def todos():
     for fn in sorted(os.listdir(d)):
         if not (fn.startswith("viaje_") and fn.endswith(".csv")): continue
         src, cj = os.path.join(d, fn), os.path.join(C.ANALISIS, fn[:-4] + ".json")
-        if os.path.exists(cj) and os.path.getmtime(cj) >= os.path.getmtime(src): h = json.load(open(cj))
-        else:
+        h = json.load(open(cj)) if os.path.exists(cj) and os.path.getmtime(cj) >= os.path.getmtime(src) else None
+        if h is None or "regen_kwh" not in h:            # 10-dic: la caché vieja no traía la energía recuperada
             try: h = C.analizar(src)
             except Exception as e: C.log(f"analizar {fn}: {e}"); h = None
             json.dump(h, open(cj, "w"), ensure_ascii=False)
@@ -62,12 +62,12 @@ def rango(tipo, clave):
 def metricas(hs):
     km = sum(h["km"] for h in hs)
     fr = sum(h["n_frenadas"] for h in hs)
-    reg_s = sum(h["segundos_regenerando"] for h in hs); ani = sum(h["segundos_con_anillo"] for h in hs)
+    rk = [(h["regen_kwh"], h["km"]) for h in hs if h.get("regen_kwh") is not None]; kmr = sum(k for _, k in rk)
     usado = [(h["bateria_pct"][0] - h["bateria_pct"][1], h["km"]) for h in hs if h.get("bateria_pct") and h["bateria_pct"][0] >= h["bateria_pct"][1]]
     kmu = sum(k for _, k in usado)
     return dict(km=round(km, 1), viajes=len(hs), minutos=sum(h["minutos"] for h in hs),
                 frenadas=fr, frenadas100=round(100 * fr / km, 1) if km >= 20 else None,
-                regen=round(100 * reg_s / ani) if ani >= 600 else None,
+                regen_kwh100=round(sum(r for r, _ in rk) / kmr * 100, 1) if kmr >= 20 else None,   # kWh recuperados cada 100 km
                 kwh100=round(sum(p for p, _ in usado) / 100 * NOMINAL_KWH / kmu * 100, 1) if kmu >= 20 else None)
 
 
@@ -191,11 +191,10 @@ def resumen(tipo, clave):
                 act=m, ant=mp)
     if mp:
         partes, cambio = [], 0.0
-        for k, nom, unidad, menos_es_mejor in (("frenadas100", "frenadas bruscas cada 100 km", "", True), ("regen", "regeneración", " %", False),
+        for k, nom, unidad, menos_es_mejor in (("frenadas100", "frenadas bruscas cada 100 km", "", True), ("regen_kwh100", "energía recuperada", " kWh cada 100 km", False),
                                                ("kwh100", "consumo", " kWh cada 100 km", True)):
             if m.get(k) is None or mp.get(k) is None: continue
             rel = abs(m[k] - mp[k]) / max(abs(mp[k]), 0.1)
-            if k == "regen": rel = abs(m[k] - mp[k]) / 50          # puntos de regeneración: 10 puntos ≈ 20 %
             mejor = (m[k] < mp[k]) == menos_es_mejor
             marca = " (igual)" if m[k] == mp[k] else (" (mejor)" if mejor else " (peor)")
             partes.append(f"{nom}: {mp[k]}{unidad} {'la' if nombre == 'semana' else 'el'} {nombre} anterior y {m[k]}{unidad} {'esta' if nombre == 'semana' else 'este'}{marca}")
@@ -253,8 +252,8 @@ def resumen(tipo, clave):
     escenas = [dict(texto=entrada, visual="intro")] + [dict(texto=f, visual=v) for f, v in zip(frases, visuales)] + [dict(texto=salida, visual="cierre")]
     guion = dict(tipo=tipo, clave=f"{tipo}_{clave}", fecha=ini.strftime("%Y-%m-%d"), titulo=titulo, version=int(C.time.time()),
                  resumen=f"{m['viajes']} viajes · {m['km']} km · {m['minutos'] // 60} h", km=m["km"], minutos=m["minutos"],
-                 eventos_n=m["frenadas"], regen=m["regen"], rutas=rutas, lugares=[[hs[0]["desde"], hs[-1]["hasta"]]],
-                 bateria=dict(desde=None, hasta=None, gasto=None, regen=m["regen"]), foco=dict(tipo="ninguno"), eventos=[],
+                 eventos_n=m["frenadas"], regen_kwh=None, rutas=rutas, lugares=[[hs[0]["desde"], hs[-1]["hasta"]]],
+                 bateria=dict(desde=None, hasta=None, gasto=None), foco=dict(tipo="ninguno"), eventos=[],
                  tendencia=tend, costo=costo, esquinas=es, salud=dict(serie=sa, nominal=NOMINAL_KWH),
                  record=dict(fecha=largo["fecha"], desde=largo["desde"], hasta=largo["hasta"], km=largo["km"], ruta=largo["_ruta"][::3]),
                  escenas=escenas, detalle=detalle)

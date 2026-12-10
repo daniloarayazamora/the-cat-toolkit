@@ -563,7 +563,7 @@ class EscenaView(c: Context) : View(c) {
         val mins = g.optInt("minutos")
         val fichas = mutableListOf("${Math.round(g.optDouble("km", 0.0))} km" to "recorridos",
             (if (mins >= 60) "${mins / 60} h ${mins % 60} min" else "$mins min") to "al volante")
-        if (!g.isNull("regen") && g.has("regen")) fichas.add("♻ ${g.optInt("regen")} %" to "recuperando energía")
+        if (!g.isNull("regen_kwh") && g.has("regen_kwh")) fichas.add("♻ ${fmt(g.optDouble("regen_kwh"))} kWh" to "recuperados")
         else g.optJSONObject("bateria")?.let { fichas.add("${it.optInt("gasto")} %" to "de batería") }
         val ev = g.optInt("eventos_n"); if (!g.optBoolean("breve")) fichas.add("$ev" to if (ev == 1) "evento brusco" else "eventos bruscos")
         val w = width.toFloat(); val h = height.toFloat()
@@ -601,7 +601,7 @@ class EscenaView(c: Context) : View(c) {
         }
         texto(cv, "km", r.left, r.top + 8 * d, 10f, gris, align = Paint.Align.LEFT)
         val act = t.optJSONObject("act"); val ant = t.optJSONObject("ant")
-        val fichas = listOf(Triple("frenadas100", "frenadas bruscas / 100 km", true), Triple("regen", "% recuperando energía", false), Triple("kwh100", "kWh / 100 km", true))
+        val fichas = listOf(Triple("frenadas100", "frenadas bruscas / 100 km", true), Triple("regen_kwh100", "kWh recuperados / 100 km", false), Triple("kwh100", "kWh / 100 km", true))
             .filter { act != null && !act.isNull(it.first) && act.has(it.first) }
         val fw = (w - 16 * d * (fichas.size + 1)) / max(1, fichas.size)
         fichas.forEachIndexed { i, (k, nom, menosEsMejor) ->
@@ -878,11 +878,11 @@ class EscenaView(c: Context) : View(c) {
         texto(cv, "${v.toInt()} %", width / 2f, y + h / 2 + 9 * d, 26f, Color.WHITE, true)
         val linea = if (desde != null && hasta != null) "${desde.toInt()} % → ${hasta.toInt()} %" else "Gastaste ${b.optInt("gasto")} %"
         texto(cv, linea, width / 2f, y + h + 28 * d, 16f, gris)
-        if (!b.isNull("regen")) {
-            val rg = b.optInt("regen"); val yy = height * 0.72f
-            pa.color = Color.argb(50, 128, 128, 128); cv.drawRoundRect(x, yy, x + w, yy + 16 * d, 8 * d, 8 * d, pa)
-            pa.color = Anillo.VERDE; cv.drawRoundRect(x, yy, x + w * rg / 100f * ease(p), yy + 16 * d, 8 * d, 8 * d, pa)
-            texto(cv, "♻ Recuperando energía el ${(rg * ease(p)).toInt()} % del tiempo", width / 2f, yy + 40 * d, 14f, Color.WHITE)
+        // 10-dic: lo recuperado en kWh (estimado), no el % del tiempo con el anillo en verde
+        if (b.has("regen_kwh") && !b.isNull("regen_kwh")) {
+            val yy = height * 0.74f
+            texto(cv, "♻ Recuperaste ${fmt(b.optDouble("regen_kwh") * ease(p))} kWh", width / 2f, yy, 20f, Anillo.VERDE, true)
+            texto(cv, "frenando y en bajadas (estimado)", width / 2f, yy + 22 * d, 12f, gris)
         }
     }
 
