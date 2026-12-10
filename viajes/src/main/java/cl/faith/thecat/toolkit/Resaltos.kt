@@ -38,7 +38,7 @@ import kotlin.math.sqrt
  *    hasta la velocidad del nivel (alto 15, medio 25, bajo 35 km/h).
  *  - Bips: 3 lejos (para soltar el acelerador); otros 3 donde frenando suave llegas a la velocidad del nivel (medio:
  *    20–30 km/h) y después bips cada vez más seguidos hasta el resalto. Se callan si ya vas a esa velocidad o si vienes
- *    frenando lo suficiente.
+ *    frenando lo suficiente. También en el tramo anunciado por voz (pedido del usuario: la voz y los bips).
  *  - Voz: 3 o más en el próximo kilómetro → "Tienes 3 resaltos en el próximo kilómetro", y en ese tramo sin la ventanita.
  */
 object Resaltos {
@@ -285,8 +285,10 @@ object Resaltos {
         // Frenada medida (para saber si ya vienes bajando bien): de la velocidad de hace ~2 s
         speeds.addLast(now to v); while (speeds.size > 3) speeds.removeFirst()
         val decel = speeds.first().let { (t, v1) -> if (now - t >= 1_500) (v1 - v) / ((now - t) / 1000.0) else 0.0 }
-        if (next == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, false); return }
-        val (r, d) = next
+        // 10-dic: los bips van siempre, también en el tramo anunciado por voz (la ventanita no)
+        val first = ahead.firstOrNull()
+        if (first == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, false); return }
+        val (r, d) = first
         val n = r.nivel()
         val vt = n.kmh / 3.6
         val ok = (n.kmh + 5) / 3.6                     // medio: llegar a 20–30 km/h
@@ -294,7 +296,8 @@ object Resaltos {
         // Lejos: bastante antes (4 s o 60 m más), para empezar a soltar el acelerador con calma.
         val near = max(0.0, v * v - vt * vt) / (2 * 1.2) + v
         val far = near + max(4 * v, 60.0)
-        show(c, if (d <= max(far, 40.0) && d <= 400) n else null, d)
+        val vis = next?.takeIf { it.first.id == r.id }
+        show(c, if (vis != null && d <= max(far, 40.0) && d <= 400) n else null, d)
         if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
         val sound = voiceOn
         if (!sound || v <= ok) { bips(c, null, 0.0, 0.0, false); return }
