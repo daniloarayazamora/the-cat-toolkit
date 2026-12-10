@@ -7,18 +7,34 @@ import android.os.SystemClock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * Resaltos (lomos de toro, pasos peatonales elevados), 10-dic, pedido del usuario.
  *
- * 10-dic, pedido del usuario: la medición con el acelerómetro (detección de resaltos y calibración con los del mapa)
- * se quitó porque no funcionaba bien; lo que había medido se borra una vez del teléfono.
+ * 10-dic noche, pedido del usuario: se borró todo lo medido y se parte de cero. PRIMERO se miden 100 resaltos del mapa
+ * (calibración); mientras tanto no se detecta nada por cuenta propia ni se descartan los del mapa. Desde el 100, sí.
  *
- * MAPA: solo los de OpenStreetMap (traffic_calming hump/bump/table/cushion), bajados con las calles. Nivel según el
- * tipo: bump alto, cushion bajo, el resto medio.
+ * DETECCIÓN (acelerómetro del Moto, ~50 Hz, en el soporte): la aceleración vertical (sobre la gravedad promedio) da
+ * dos golpes seguidos, uno por eje, separados por distancia entre ejes / velocidad (e-JS1: 2,39 m), y antes la calle
+ * venía tranquila (en adoquines o calles rotas no se detecta nada). El lugar es donde iba el auto en el primer golpe.
+ * Nivel (alto, medio, bajo): golpe / velocidad², que crece con la altura del resalto y no con lo rápido que se pase;
+ * se usa la mediana de las pasadas. Umbrales provisorios: cada detección queda en resaltos_log.csv para afinarlos.
+ *
+ * MAPA: además los de OpenStreetMap (traffic_calming hump/bump/table/cushion), bajados con las calles. Lo detectado
+ * manda: si se pasa 3 veces a 20 km/h o más por uno sin sentir nada, deja de avisarse.
+ *
+ * CALIBRACIÓN CON EL MAPA (10-dic, pedido del usuario: "cuando hay uno en el mapa, lo mides y esa es la altura correcta
+ * de un lomo de toro, en vez del ruido del teléfono"): al pasar por uno del mapa se toma el golpe más fuerte de esos
+ * segundos (golpe / velocidad²) y se guarda en resaltos_calib.json (y resaltos_calib.csv). Con 100 o más medidos:
+ *  - lo detectado fuera del mapa con índice bajo la mitad del cuartil inferior de los medidos es ruido (no se guarda);
+ *  - el nivel sale de la mediana de los medidos (≥ 1,6× alto, ≥ 0,6× medio, si no bajo).
+ * Además, 3 o más "golpes" seguidos a menos de 60 m uno de otro son calle mala, no resaltos: se borran.
+ * Lo detectado que no está en el mapa se guarda y se avisa después; sin calibración, recién desde la 2.ª vez que se siente.
  *
  * AVISOS en el camino que viene ([Drive] lastAhead), 10-dic con bips (si la voz está activa):
  *  - Visual: señas de color en la ventanita de alturas (los 4 km que vienen); la próxima, más grande desde donde hay
@@ -35,38 +51,159 @@ object Resaltos {
         BAJO("bajo", 35, Color.rgb(200, 170, 20)),
     }
 
+    private const val WHEELBASE_M = 2.39
+    private const val TRIG = 1.6            // m/s² verticales para el primer golpe
+    private const val CALM = 0.9            // calle tranquila antes (promedio de |vertical|)
+    private const val MERGE_M = 18.0
     private const val PATH_M = 12.0         // a cuánto del camino que viene cuenta como "en el camino"
     private const val WINDOW_M = 1_000.0
     private const val VOICE_MIN = 3
+    private const val ALTO_IDX = 0.12
+    private const val MEDIO_IDX = 0.05
 
-    class R(val id: String, val lat: Double, val lon: Double, val osm: String) {
-        fun nivel(): Nivel = when (osm) { "bump" -> Nivel.ALTO; "cushion" -> Nivel.BAJO; else -> Nivel.MEDIO }
+    class R(
+        val id: String, var lat: Double, var lon: Double,
+        var hits: Int = 0, var misses: Int = 0,
+        val idx: MutableList<Double> = mutableListOf(), var last: Long = 0L, var osm: String? = null,
+    ) {
+        val learned get() = hits > 0 || misses > 0
+        val mediana get() = if (idx.isEmpty()) null else idx.sorted()[idx.size / 2]
+        fun nivel(): Nivel {
+            mediana?.let { m ->
+                val ref = calibMedian()
+                val alto = ref?.times(1.6) ?: ALTO_IDX; val medio = ref?.times(0.6) ?: MEDIO_IDX
+                return if (m >= alto) Nivel.ALTO else if (m >= medio) Nivel.MEDIO else Nivel.BAJO
+            }
+            return when (osm) { "bump" -> Nivel.ALTO; "cushion" -> Nivel.BAJO; else -> Nivel.MEDIO }
+        }
+        /**
+         * Se avisa: del mapa, o detectado y creíble (con calibración: índice sobre el mínimo de un resalto de verdad;
+         * sin ella: sentido 2 o más veces), y no descartado por pasadas sin golpe.
+         */
+        val activo get(): Boolean {
+            if (misses >= 3 && misses > hits * 2) return false
+            if (osm != null) return true
+            if (hits == 0) return false
+            val min = minIdx()
+            return if (min != null) (mediana ?: 0.0) >= min else hits >= 2
+        }
     }
 
     // ------------------------------------------------------------ datos
 
+    private var app: Context? = null
+
+    // ------------------------------------------------------------ calibración con los del mapa
+
+    private class Cal(val id: String, val peak: Double, val v: Double, val idx: Double, val ts: Long)
+    private val calib = mutableListOf<Cal>()
+    /** 10-dic noche (pedido del usuario): primero se miden 100 resaltos del mapa; recién ahí se detecta por cuenta propia. */
+    private const val CALIB_MIN = 100
+    private fun calibFile(c: Context) = File(c.filesDir, "resaltos_calib.json")
+
+    /** Índice típico de un resalto del mapa medido (mediana), o null si aún hay menos de [CALIB_MIN]. */
+    fun calibMedian(): Double? = synchronized(lock) {
+        if (calib.size < CALIB_MIN) null else calib.map { it.idx }.sorted()[calib.size / 2]
+    }
+    /** Mínimo para creer que un golpe es un resalto: la mitad del cuartil inferior de los medidos. */
+    fun minIdx(): Double? = synchronized(lock) {
+        if (calib.size < CALIB_MIN) null else calib.map { it.idx }.sorted()[calib.size / 4] * 0.5
+    }
+    fun calibCount(): Int = synchronized(lock) { calib.size }
+
+    // Vertical de los últimos ~12 s (reloj desde el encendido): para medir el golpe al pasar por uno del mapa
+    private val vbuf = ArrayDeque<Pair<Long, Double>>()
+
+    /** Golpe más fuerte cerca de [tMs] (la hora del GPS va atrasada y desplazada: ventana de −4 s a +2,5 s). */
+    private fun peakAround(tMs: Long): Double = synchronized(vbuf) {
+        vbuf.filter { it.first in (tMs - 4_000)..(tMs + 2_500) }.maxOfOrNull { it.second } ?: 0.0
+    }
+
+    /** Se pasó por un resalto del mapa a [v] m/s: se mide el golpe y queda como referencia. Devuelve si se sintió. */
+    private fun calibrate(c: Context, r: R, tMs: Long, v: Double): Boolean {
+        if (v < 2.5 || v > 15.0) return false               // 9–54 km/h: más lento no golpea, más rápido el GPS falla más
+        val peak = peakAround(tMs)
+        if (peak < 1.0) return false                        // nada: puede estar mal puesto en el mapa (cuenta como pasada sin golpe)
+        val idx = peak / (v * v)
+        synchronized(lock) {
+            calib += Cal(r.id, peak, v, idx, System.currentTimeMillis())
+            while (calib.size > 300) calib.removeAt(0)
+            val a = JSONArray()
+            for (k in calib) a.put(JSONObject().put("id", k.id).put("peak", k.peak).put("v", k.v).put("idx", k.idx).put("ts", k.ts))
+            runCatching { calibFile(c).writeText(a.toString()) }
+        }
+        runCatching {
+            val f = File(c.getExternalFilesDir(null) ?: c.filesDir, "resaltos_calib.csv")
+            if (!f.exists()) f.writeText("hora,id,lat,lon,golpe_ms2,vel_kmh,indice,tipo_mapa\n")
+            f.appendText(String.format(java.util.Locale.US, "%d,%s,%.6f,%.6f,%.2f,%.1f,%.4f,%s\n", System.currentTimeMillis(), r.id, r.lat, r.lon, peak, v * 3.6, idx, r.osm ?: ""))
+        }
+        Events.init(c); Events.add(String.format(java.util.Locale.US, "resalto del mapa medido: golpe %.1f a %.0f km/h (%d de %d)", peak, v * 3.6, calibCount(), CALIB_MIN))
+        return true
+    }
+
+    // Detecciones recientes (para reconocer calle mala: golpes seguidos a pocos metros)
+    private class Det(val t: Long, val lat: Double, val lon: Double, val created: String?)
+    private val recent = ArrayDeque<Det>()
+    private val learned = mutableListOf<R>()
     private val osmTiles = HashMap<String, List<R>>()
     private val lock = Any()
     private var loaded = false
 
+    private fun file(c: Context) = File(c.filesDir, "resaltos.json")
     private fun osmDir(c: Context) = File(c.getExternalFilesDir(null) ?: c.filesDir, "velocidades").apply { mkdirs() }
 
-    /** Una vez (10-dic, pedido del usuario): se borra lo medido con el acelerómetro. */
     private fun load(c: Context): Unit { synchronized(lock) {
         if (loaded) return
-        loaded = true
+        loaded = true; app = c.applicationContext
+        // Una vez (10-dic noche, pedido del usuario): se borra todo lo medido y se parte de cero con los del mapa
+        val pr0 = c.getSharedPreferences("resaltos", 0)
+        if (!pr0.getBoolean("desde_cero_100", false)) {
+            val ext = c.getExternalFilesDir(null) ?: c.filesDir
+            val n = listOf(file(c), calibFile(c), File(ext, "resaltos_log.csv"), File(ext, "resaltos_calib.csv")).count { it.exists() && it.delete() }
+            pr0.edit().putBoolean("desde_cero_100", true).putBoolean("limpio_rafagas", true).apply()
+            Events.init(c); Events.add("resaltos: mediciones borradas ($n archivos); se miden $CALIB_MIN del mapa antes de detectar por cuenta propia")
+        }
+        runCatching {
+            val a = JSONArray(file(c).readText())
+            for (i in 0 until a.length()) {
+                val o = a.getJSONObject(i)
+                val ix = o.optJSONArray("idx")
+                learned += R(o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.optInt("hits"), o.optInt("misses"),
+                    MutableList(ix?.length() ?: 0) { ix!!.getDouble(it) }, o.optLong("last"), o.optString("osm").ifEmpty { null })
+            }
+        }
+        runCatching {
+            val a = JSONArray(calibFile(c).readText())
+            for (i in 0 until a.length()) a.getJSONObject(i).let { calib += Cal(it.getString("id"), it.getDouble("peak"), it.getDouble("v"), it.getDouble("idx"), it.getLong("ts")) }
+        }
+        // Una vez (10-dic): fuera las ráfagas de ruido ya guardadas (3+ detectados fuera del mapa a < 60 m y < 30 s)
         val pr = c.getSharedPreferences("resaltos", 0)
-        if (pr.getBoolean("sin_mediciones", false)) return
-        val ext = c.getExternalFilesDir(null) ?: c.filesDir
-        val n = listOf(File(c.filesDir, "resaltos.json"), File(c.filesDir, "resaltos_calib.json"),
-            File(ext, "resaltos_log.csv"), File(ext, "resaltos_calib.csv")).count { it.exists() && it.delete() }
-        pr.edit().clear().putBoolean("sin_mediciones", true).apply()
-        if (n > 0) { Events.init(c); Events.add("resaltos: mediciones del acelerómetro borradas ($n archivos); quedan solo los del mapa") }
+        if (!pr.getBoolean("limpio_rafagas", false)) {
+            val solo = learned.filter { it.osm == null && it.hits > 0 }
+            val ruido = solo.filter { r -> solo.count { o -> o !== r && abs(o.last - r.last) < 30_000 && meters(r.lat, r.lon, o.lat, o.lon) < 60 } >= 2 }.toSet()
+            if (ruido.isNotEmpty()) { learned.removeAll(ruido); Events.init(c); Events.add("resaltos: ${ruido.size} detecciones de calle mala borradas") }
+            pr.edit().putBoolean("limpio_rafagas", true).apply()
+            if (ruido.isNotEmpty()) saveLater = true
+        }
     } }
 
-    /** Los del mapa a menos de [radiusM] de (lat, lon). */
+    private var saveLater = false
+
+    private fun save(c: Context) = synchronized(lock) {
+        saveLater = false
+        val a = JSONArray()
+        for (r in learned) a.put(JSONObject().put("id", r.id).put("lat", r.lat).put("lon", r.lon).put("hits", r.hits)
+            .put("misses", r.misses).put("idx", JSONArray(r.idx.takeLast(9))).put("last", r.last).apply { r.osm?.let { put("osm", it) } })
+        runCatching { file(c).writeText(a.toString()) }
+    }
+
+    fun count(c: Context): Pair<Int, Int> { load(c); return synchronized(lock) { learned.count { it.hits > 0 } to osmTiles.values.sumOf { it.size } } }
+
+    /** Todos los que se avisan cerca de (lat, lon): lo detectado y lo del mapa que no tenga uno detectado al lado. */
     private fun near(lat: Double, lon: Double, radiusM: Double): List<R> = synchronized(lock) {
-        osmTiles.values.flatten().filter { meters(lat, lon, it.lat, it.lon) < radiusM }
+        val l = learned.filter { meters(lat, lon, it.lat, it.lon) < radiusM }
+        val o = osmTiles.values.flatten().filter { meters(lat, lon, it.lat, it.lon) < radiusM && learned.none { x -> meters(x.lat, x.lon, it.lat, it.lon) < MERGE_M } }
+        (l + o).filter { it.activo }
     }
 
     // ------------------------------------------------------------ OpenStreetMap
@@ -101,7 +238,7 @@ object Resaltos {
                 }
                 val el = JSONObject(text).optJSONArray("elements") ?: JSONArray()
                 val list = (0 until el.length()).map { el.getJSONObject(it) }.filter { it.has("lat") }.map {
-                    R("osm" + it.optLong("id"), it.getDouble("lat"), it.getDouble("lon"), it.optJSONObject("tags")?.optString("traffic_calming") ?: "yes")
+                    R("osm" + it.optLong("id"), it.getDouble("lat"), it.getDouble("lon"), osm = it.optJSONObject("tags")?.optString("traffic_calming") ?: "yes")
                 }
                 synchronized(lock) { osmTiles[key] = list }
             } catch (_: Throwable) {
@@ -109,11 +246,120 @@ object Resaltos {
         }
     }
 
+    // ------------------------------------------------------------ detección
+
+    private val g = DoubleArray(3)
+    private var gOk = false
+    private var lastT = 0L
+    private var rough = 0.0
+    private var state = 0               // 0 nada, 1 primer golpe, 2 esperando el segundo
+    private var t0 = 0L
+    private var peak1 = 0.0
+    private var peak2 = 0.0
+    private var v0 = 0.0
+    private var roughAt0 = 0.0
+    private var pos0: DoubleArray? = null
+    private var quietUntil = 0L
+
+    /** Muestra del acelerómetro (m/s², [tMs] reloj desde el encendido) con la velocidad (m/s) y la última posición. */
+    fun onAccel(c: Context, tMs: Long, x: Double, y: Double, z: Double, speed: Double?, loc: Location?) {
+        val dt = if (lastT == 0L) 0.02 else ((tMs - lastT).coerceIn(1, 500)) / 1000.0
+        lastT = tMs
+        if (!gOk) { g[0] = x; g[1] = y; g[2] = z; gOk = true; return }
+        val k = dt / (1.5 + dt)
+        g[0] += (x - g[0]) * k; g[1] += (y - g[1]) * k; g[2] += (z - g[2]) * k
+        val gn = sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2]).takeIf { it > 5 } ?: return
+        val vert = abs((x * g[0] + y * g[1] + z * g[2]) / gn - gn)
+        synchronized(vbuf) { vbuf.addLast(tMs to vert); while (vbuf.isNotEmpty() && tMs - vbuf.first().first > 12_000) vbuf.removeFirst() }
+        when (state) {
+            0 -> {
+                if (calibCount() >= CALIB_MIN && tMs >= quietUntil && speed != null && speed in 2.5..25.0 && vert > TRIG && rough < CALM && loc != null) {
+                    state = 1; t0 = tMs; peak1 = vert; peak2 = 0.0; v0 = speed; roughAt0 = rough
+                    pos0 = posAt(loc, tMs)
+                } else rough += (vert - rough) * (dt / (2.0 + dt))
+            }
+            else -> {
+                val gap = WHEELBASE_M / v0 * 1000
+                val since = tMs - t0
+                if (since <= 200 && since < gap * 0.5) peak1 = max(peak1, vert)
+                else if (since >= gap * 0.55 && since <= gap * 1.6) { if (vert > max(1.0, 0.35 * peak1)) peak2 = max(peak2, vert) }
+                if (since > gap * 1.6 + 100) {
+                    val p = pos0
+                    if (peak2 > 0 && p != null) found(c, p[0], p[1], max(peak1, peak2), v0)
+                    state = 0; quietUntil = tMs + 1_000; rough = roughAt0
+                }
+            }
+        }
+    }
+
+    /** Dónde iba el auto en [tMs]: la última posición corrida según la velocidad y el rumbo. */
+    private fun posAt(l: Location, tMs: Long): DoubleArray {
+        val ago = (tMs - l.elapsedRealtimeNanos / 1_000_000) / 1000.0
+        if (!l.hasBearing() || !l.hasSpeed() || ago <= 0 || ago > 3) return doubleArrayOf(l.latitude, l.longitude)
+        val d = l.speed * ago; val b = Math.toRadians(l.bearing.toDouble())
+        return doubleArrayOf(l.latitude + d * cos(b) / 110_540.0, l.longitude + d * kotlin.math.sin(b) / (111_320.0 * cos(Math.toRadians(l.latitude))))
+    }
+
+    private fun found(c: Context, lat: Double, lon: Double, peak: Double, v: Double) {
+        load(c)
+        val idx = peak / (v * v)
+        val now = System.currentTimeMillis()
+        val enMapa = synchronized(lock) { osmTiles.values.flatten().any { meters(lat, lon, it.lat, it.lon) < MERGE_M } }
+        fun ruido(por: String) {
+            runCatching {
+                val f = File(c.getExternalFilesDir(null) ?: c.filesDir, "resaltos_log.csv")
+                if (!f.exists()) f.writeText("hora,lat,lon,golpe_ms2,vel_kmh,indice,nivel,pasadas\n")
+                f.appendText(String.format(java.util.Locale.US, "%d,%.6f,%.6f,%.2f,%.1f,%.4f,ruido_%s,0\n", now, lat, lon, peak, v * 3.6, idx, por))
+            }
+        }
+        // Calle mala: con 2 o más golpes en los últimos 20 s a menos de 60 m, son todos ruido (los nuevos se borran)
+        synchronized(lock) {
+            while (recent.isNotEmpty() && now - recent.first().t > 20_000) recent.removeFirst()
+            val cerca = recent.filter { meters(lat, lon, it.lat, it.lon) < 60 }
+            if (!enMapa && cerca.size >= 2) {
+                val borrar = cerca.mapNotNull { it.created }.toSet()
+                if (learned.removeAll { it.id in borrar && it.hits <= 1 && it.osm == null }) save(c)
+                recent.addLast(Det(now, lat, lon, null))
+                ruido("seguidos"); return
+            }
+        }
+        // Con calibración: un golpe mucho más débil que los resaltos del mapa medidos es ruido
+        val min = minIdx()
+        if (!enMapa && min != null && idx < min) { ruido("debil"); return }
+        val r = synchronized(lock) {
+            val hit = learned.minByOrNull { meters(lat, lon, it.lat, it.lon) }?.takeIf { meters(lat, lon, it.lat, it.lon) < MERGE_M }
+            if (hit != null) {
+                // El lugar se afina con cada pasada (promedio)
+                hit.lat = (hit.lat * hit.hits + lat) / (hit.hits + 1); hit.lon = (hit.lon * hit.hits + lon) / (hit.hits + 1)
+                hit.hits++; hit.idx += idx; hit.last = now; hit
+            } else {
+                val o = osmTiles.values.flatten().filter { meters(lat, lon, it.lat, it.lon) < MERGE_M }.minByOrNull { meters(lat, lon, it.lat, it.lon) }
+                R("r$now", lat, lon, 1, 0, mutableListOf(idx), now, o?.osm).also { learned += it }
+            }
+        }
+        synchronized(lock) { recent.addLast(Det(now, lat, lon, r.id.takeIf { r.hits == 1 })) }
+        // Se sintió: no cuenta como pasada sin golpe (ni la suya ni la del mapa que tenía al lado)
+        synchronized(lock) {
+            val all = learned + osmTiles.values.flatten()
+            // (los del mapa se quedan: al pasar se miden igual, y como se sintió no cuentan como pasada sin golpe)
+            passed.keys.removeAll { id -> (id == r.id || all.any { it.id == id && meters(lat, lon, it.lat, it.lon) < MERGE_M }) && all.firstOrNull { it.id == id }?.osm == null }
+        }
+        save(c)
+        runCatching {
+            val f = File(c.getExternalFilesDir(null) ?: c.filesDir, "resaltos_log.csv")
+            if (!f.exists()) f.writeText("hora,lat,lon,golpe_ms2,vel_kmh,indice,nivel,pasadas\n")
+            f.appendText(String.format(java.util.Locale.US, "%d,%.6f,%.6f,%.2f,%.1f,%.4f,%s,%d\n", now, lat, lon, peak, v * 3.6, idx, r.nivel().nombre, r.hits))
+        }
+        Events.init(c); Events.add(String.format(java.util.Locale.US, "resalto %s detectado a %.0f km/h (pasada %d)", r.nivel().nombre, v * 3.6, r.hits))
+    }
+
     // ------------------------------------------------------------ avisos
 
     private var odo = 0.0
     private var lastTick = 0L
     private var stretchEnd = -1.0            // tramo anunciado por voz (en [odo]): sin ventanita
+    private val prevD = HashMap<String, Double>()
+    private val passed = HashMap<String, Triple<Long, Double, Long>>()   // id → (hora, velocidad m/s, reloj desde el encendido) al pasarlo
 
     /** Cada segundo durante el viaje. [say] habla (si la voz está activa). */
     fun tick(c: Context, path: List<Triple<Double, Double, Double>>, loc: Location?, speedMs: Double?, voiceOn: Boolean, say: (String) -> Unit) {
@@ -123,9 +369,26 @@ object Resaltos {
         lastTick = now
         val v = speedMs ?: 0.0
         odo += v * dt
+        // Pasadas sin golpe: a 20 km/h o más un resalto de verdad se siente
+        val wall = System.currentTimeMillis()
+        passed.entries.removeAll { (id, p) ->
+            if (wall - p.first < 5_000) false else {
+                // Uno del mapa: se mide el golpe (referencia de un resalto de verdad); si se sintió, no es pasada sin golpe
+                val r = synchronized(lock) { learned.firstOrNull { it.id == id } ?: osmTiles.values.flatten().firstOrNull { it.id == id } }
+                val felt = r?.osm != null && runCatching { calibrate(c, r, p.third, p.second) }.getOrDefault(false)
+                if (!felt && p.second * 3.6 >= 20 && calibCount() >= CALIB_MIN) miss(c, id)
+                true
+            }
+        }
+        if (saveLater) save(c)
         if (loc == null || path.size < 2) { marcas = emptyList(); show(c, null, 0.0); return }
         val ahead = along(path, loc.latitude, loc.longitude, Horizon.AHEAD_M)
         marcas = ahead.map { it.second to it.first.nivel() }
+        // Los que estaban a menos de 40 m y ya no están adelante: se pasaron
+        val ids = ahead.map { it.first.id }.toSet()
+        for ((id, d) in prevD) if (d < 40 && id !in ids) passed[id] = Triple(wall, v, now)
+        prevD.clear(); ahead.forEach { (r, d) -> prevD[r.id] = d }
+
         if (odo > stretchEnd + 50) stretchEnd = -1.0
         val window = ahead.filter { it.second <= WINDOW_M }
         if (voiceOn) {
@@ -227,7 +490,17 @@ object Resaltos {
     private const val COMFORT = 1.2
     private var loopOk = 0.0
 
-    fun stopTrip() { marcas = emptyList(); loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); stretchEnd = -1.0; lastTick = 0L }
+    private fun miss(c: Context, id: String): Unit { synchronized(lock) {
+        val r = learned.firstOrNull { it.id == id } ?: osmTiles.values.flatten().firstOrNull { it.id == id }?.let { o ->
+            learned.firstOrNull { meters(o.lat, o.lon, it.lat, it.lon) < MERGE_M }
+                ?: R("r" + System.currentTimeMillis(), o.lat, o.lon, osm = o.osm).also { learned += it }
+        } ?: return
+        r.misses++
+        if (!r.activo) { Events.init(c); Events.add("resalto descartado: ${r.misses} pasadas sin sentirlo") }
+        save(c)
+    } }
+
+    fun stopTrip() { marcas = emptyList(); loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
 
     /**
      * Los resaltos sobre el camino que viene (a menos de [PATH_M] de él), con la distancia por el camino desde donde
