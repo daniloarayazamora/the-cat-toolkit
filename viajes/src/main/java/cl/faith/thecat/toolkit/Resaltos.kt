@@ -33,9 +33,12 @@ import kotlin.math.sqrt
  * MAPA: además los de OpenStreetMap (traffic_calming hump/bump/table/cushion), bajados con las calles. Lo detectado
  * manda: si se pasa 3 veces a 20 km/h o más por uno sin sentir nada, deja de avisarse.
  *
- * AVISOS en el camino que viene ([Drive] lastAhead):
+ * AVISOS en el camino que viene ([Drive] lastAhead), 10-dic con bips (si la voz está activa):
  *  - Visual: ventanita arriba con el nivel y los metros, desde donde alcanza para frenar tranquilo (1,2 m/s² más 3 s)
  *    hasta la velocidad del nivel (alto 15, medio 25, bajo 35 km/h).
+ *  - Bips: 3 lejos (para soltar el acelerador); otros 3 donde frenando suave llegas a la velocidad del nivel (medio:
+ *    20–30 km/h) y después bips cada vez más seguidos hasta el resalto. Se callan si ya vas a esa velocidad o si vienes
+ *    frenando lo suficiente.
  *  - Voz: 3 o más en el próximo kilómetro → "Tienes 3 resaltos en el próximo kilómetro", y en ese tramo sin la ventanita.
  */
 object Resaltos {
@@ -279,12 +282,79 @@ object Resaltos {
             if (stretchEnd >= 0) for ((_, d) in window) if (odo + d <= stretchEnd + 400) stretchEnd = max(stretchEnd, odo + d)
         }
         val next = ahead.firstOrNull { (_, d) -> stretchEnd < 0 || odo + d > stretchEnd + 1 }
-        if (next == null) { show(c, null, 0.0); return }
+        // Frenada medida (para saber si ya vienes bajando bien): de la velocidad de hace ~2 s
+        speeds.addLast(now to v); while (speeds.size > 3) speeds.removeFirst()
+        val decel = speeds.first().let { (t, v1) -> if (now - t >= 1_500) (v1 - v) / ((now - t) / 1000.0) else 0.0 }
+        if (next == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, false); return }
         val (r, d) = next
         val n = r.nivel()
         val vt = n.kmh / 3.6
-        val need = max(0.0, v * v - vt * vt) / (2 * 1.2) + v * 3
-        show(c, if (d <= max(need, 40.0) && d <= 400) n else null, d)
+        val ok = (n.kmh + 5) / 3.6                     // medio: llegar a 20–30 km/h
+        // Cerca: desde aquí, frenando suave (1,2 m/s², con 1 s para reaccionar) llegas a la velocidad del nivel.
+        // Lejos: bastante antes (4 s o 60 m más), para empezar a soltar el acelerador con calma.
+        val near = max(0.0, v * v - vt * vt) / (2 * 1.2) + v
+        val far = near + max(4 * v, 60.0)
+        show(c, if (d <= max(far, 40.0) && d <= 400) n else null, d)
+        if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
+        val sound = voiceOn
+        if (!sound || v <= ok) { bips(c, null, 0.0, 0.0, false); return }
+        if (!farDone && d <= far && d > near) { farDone = true; play(c, rafaga) }
+        if (!nearDone && d <= near) { nearDone = true; farDone = true; play(c, rafaga); nearAt = now }
+        // Después de la ráfaga de cerca, bips cada vez más seguidos hasta el resalto; se callan si ya vienes bajando bien
+        val req = (v * v - ok * ok) / (2 * max(d, 1.0))
+        val good = decel > 0.3 && decel >= 0.8 * req
+        bips(c, if (nearDone && now - nearAt > 600 && !good) r.id else null, d, v, true)
+    }
+
+    // ------------------------------------------------------------ bips (10-dic, pedido del usuario)
+
+    private val speeds = ArrayDeque<Pair<Long, Double>>()
+    private var beepId: String? = null
+    private var farDone = false
+    private var nearDone = false
+    private var nearAt = 0L
+    private var pool: android.media.SoundPool? = null
+    private var bip = 0
+    private var rafaga = 0
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var loopId: String? = null
+    private var loopD = 0.0
+    private var loopV = 0.0
+    private var loopAt = 0L
+
+    private fun sounds(c: Context): android.media.SoundPool {
+        pool?.let { return it }
+        val p = android.media.SoundPool.Builder().setMaxStreams(2).setAudioAttributes(android.media.AudioAttributes.Builder()
+            .setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_NAVIGATION_GUIDANCE)
+            .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build()).build()
+        bip = p.load(c.applicationContext, cl.faith.thecat.toolkit.R.raw.resalto_bip, 1)
+        rafaga = p.load(c.applicationContext, cl.faith.thecat.toolkit.R.raw.resalto_rafaga, 1)
+        pool = p
+        return p
+    }
+
+    private fun play(c: Context, id: Int, rate: Float = 1f) { runCatching { sounds(c).play(id, 1f, 1f, 1, 0, rate) } }
+
+    /** Bips acercándose al resalto [id] (null = callar), con la distancia y velocidad del último segundo. */
+    private fun bips(c: Context, id: String?, d: Double, v: Double, @Suppress("UNUSED_PARAMETER") x: Boolean) {
+        sounds(c)
+        if (id == null) { loopId = null; handler.removeCallbacksAndMessages(null); return }
+        loopD = d; loopV = v; loopAt = SystemClock.elapsedRealtime()
+        if (loopId == id) return
+        loopId = id
+        handler.removeCallbacksAndMessages(null)
+        val step = object : Runnable {
+            override fun run() {
+                if (loopId != id) return
+                val left = loopD - loopV * (SystemClock.elapsedRealtime() - loopAt) / 1000.0
+                if (left <= 3) { loopId = null; return }
+                // Segundos que faltan / 5: lejos ~0,5 s entre bips, encima ~0,07 s; el tono sube un poco al acercarse
+                val secs = left / max(loopV, 1.0)
+                play(c, bip, (1.25 - 0.25 * (secs / 6).coerceIn(0.0, 1.0)).toFloat())
+                handler.postDelayed(this, (secs / 5 * 1000).toLong().coerceIn(70, 500))
+            }
+        }
+        handler.post(step)
     }
 
     private fun miss(c: Context, id: String): Unit { synchronized(lock) {
@@ -297,7 +367,7 @@ object Resaltos {
         save(c)
     } }
 
-    fun stopTrip() { show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
+    fun stopTrip() { loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
 
     /**
      * Los resaltos sobre el camino que viene (a menos de [PATH_M] de él), con la distancia por el camino desde donde
