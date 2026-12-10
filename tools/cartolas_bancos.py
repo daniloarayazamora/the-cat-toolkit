@@ -119,9 +119,26 @@ def buscar(v=False):
     return list(movs.values()), list(estac.values()), len(pdfs), sin_abrir
 
 
+def manuales(movs):
+    """Compras del auto que no salen en ninguna cartola (pagadas con otro medio): ~/.config/thecat/cartolas_manuales.json,
+    fuera del repo. [[fecha, entidad, concepto, monto, categoría, nota], …]; si después aparece en una cartola (mismo
+    monto, ±7 días) no se repite."""
+    try:
+        filas = json.load(open(os.path.expanduser('~/.config/thecat/cartolas_manuales.json')))
+    except FileNotFoundError:
+        return movs
+    import datetime as dt
+    d = lambda f: dt.date.fromisoformat(str(f)[:10])
+    for f in filas:
+        if not any(m[3] == f[3] and abs((d(m[0]) - d(f[0])).days) <= 7 for m in movs):
+            movs.append(list(f[:6]) + ['a mano'])
+    return movs
+
+
 def main():
     subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'drive_espejo.py'), '--solo', 'Banco'], check=False)
     movs, estac, n, sin_abrir = buscar('-v' in sys.argv)
+    movs = manuales(movs)
     print(f'cartolas: {n} PDF, {len(sin_abrir)} sin abrir, {len(movs)} movimientos del auto ({len(estac)} estacionamientos)')
     for s in sin_abrir[:10]:
         print('   no abre:', s)
