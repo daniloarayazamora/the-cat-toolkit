@@ -483,6 +483,7 @@ class Guard(
             "zona" -> { videoZone(j.optString("arg")); log("zona del tablero: " + (Tablero.pinned(ctx)?.toString() ?: "automática")) }
             "video" -> { videoZone(j.optString("zona")); video((j.optString("arg").toIntOrNull() ?: 60).coerceIn(5, 90)) }
             "estado" -> notifyMoto("info", JSONObject().put("texto", status()))
+            "reiniciar" -> reiniciar(j.optString("arg"), j.optLong("ts"))
             "registro" -> notifyMoto("info", JSONObject().put("texto", "Informes del Sidekick a Drive: " + uploadReports(true) + "."))
             // mensaje: sin texto lo informa; "on"/"off" lo activa o apaga; "defecto" vuelve al original; otro texto lo reemplaza
             "mensaje" -> {
@@ -507,6 +508,38 @@ class Guard(
             else -> extra?.invoke((j.optString("t").removePrefix("cam") + " " + j.optString("arg")).trim())
                 ?.let { notifyMoto("info", JSONObject().put("texto", it)) }
         }
+    }
+
+    /**
+     * Reinicio a distancia (10-dic, pedido del usuario): "telefono" reinicia el G100 entero (es dueño del dispositivo);
+     * cualquier otra cosa, solo la app. Antes avisa al Moto y sube su registro. La misma orden no se cumple dos veces
+     * (queda guardada: al volver a prender no se repite) y una de hace más de 5 min se ignora.
+     */
+    private fun reiniciar(arg: String, ts: Long) {
+        val sp = ctx.getSharedPreferences("reinicio", 0)
+        if (ts > 0 && ts <= sp.getLong("hecho", 0L)) { log("reinicio ya hecho (orden repetida)"); return }
+        if (ts > 0 && System.currentTimeMillis() - ts > 5 * 60_000L) { log("orden de reinicio vieja: se ignora"); return }
+        sp.edit().putLong("hecho", if (ts > 0) ts else System.currentTimeMillis()).commit()
+        val tel = arg.startsWith("tel")
+        val owner = Kiosk.isOwner(ctx)
+        val que = if (tel && owner) "el teléfono" else "la app"
+        log("reinicio pedido por el Moto: $que")
+        runCatching { notifyMoto("info", JSONObject().put("texto", "Sidekick: reiniciando $que" + (if (tel && !owner) " (no se puede reiniciar el teléfono: no es dueño del dispositivo)" else "") + ". Vuelve en ~${if (tel && owner) "1 min" else "10 s"}.")) }
+        Thread {
+            runCatching { val t = Thread { runCatching { uploadReports(true) } }; t.start(); t.join(20_000) }
+            Thread.sleep(2_000)
+            if (tel && owner) runCatching {
+                val dpm = ctx.getSystemService(android.app.admin.DevicePolicyManager::class.java)
+                dpm.reboot(android.content.ComponentName(ctx, Admin::class.java)); return@Thread
+            }
+            // Solo la app: se programa abrirla en 3 s y se cierra el proceso (como pantalla de inicio, Android la vuelve a abrir igual)
+            runCatching {
+                val i = android.content.Intent(ctx, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                val pi = android.app.PendingIntent.getActivity(ctx, 77, i, android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+                ctx.getSystemService(android.app.AlarmManager::class.java).set(android.app.AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 3_000, pi)
+            }
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }.apply { name = "reinicio" }.start()
     }
 
     fun status(): String {

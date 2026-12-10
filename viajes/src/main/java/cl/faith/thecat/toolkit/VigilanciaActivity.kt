@@ -279,6 +279,22 @@ class VigilanciaActivity : Activity() {
                         }
                     }.setNegativeButton("Cerrar", null).show()
             }
+            // 10-dic (pedido del usuario): reiniciar el Sidekick a distancia (por el enlace, Bluetooth o internet)
+            btn("🔄 Reiniciar Sidekick") {
+                fun go(arg: String) {
+                    val app = applicationContext
+                    kotlin.concurrent.thread {
+                        val via = runCatching { Vigilancia.order(app, "reiniciar", JSONObject().put("arg", arg)) }.getOrElse { "no salió: ${it.message}" }
+                        Events.init(app); Events.add("reinicio del Sidekick ($arg) pedido por $via")
+                        runOnUiThread { Toast.makeText(app, "Reinicio pedido por $via. Si le llega, avisa antes de reiniciarse.", Toast.LENGTH_LONG).show() }
+                    }
+                }
+                android.app.AlertDialog.Builder(this).setTitle("Reiniciar el Sidekick")
+                    .setMessage("Solo la app: vuelve en ~10 s.\nEl teléfono: vuelve en ~1 min (el enlace y la lectura del tablero se cortan mientras).")
+                    .setPositiveButton("El teléfono") { _, _ -> go("telefono") }
+                    .setNeutralButton("Solo la app") { _, _ -> go("app") }
+                    .setNegativeButton("Cancelar", null).show()
+            }
             btn("🔋 Batería según el Sidekick") { Toast.makeText(this, Vigilancia.syncFromSidekick(this), Toast.LENGTH_LONG).show() }
         }
 
