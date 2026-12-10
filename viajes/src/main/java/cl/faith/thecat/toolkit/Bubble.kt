@@ -102,6 +102,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         horizon.reason = Drive.horizonReason
         horizon.points = Drive.horizon
         horizon.hints = Drive.hints
+        horizon.resaltos = Resaltos.marcas; horizon.resaltoCerca = Resaltos.cerca
         // Sin números: la ventanita se achica y queda solo la montañita
         val strip = Drive.hints.isNotEmpty()
         horizon.showStrip = strip

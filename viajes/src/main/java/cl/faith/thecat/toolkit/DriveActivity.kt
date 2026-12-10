@@ -173,7 +173,7 @@ class DriveActivity : Activity() {
                 big.text = "${Drive.arrow(s.terrain)} ${s.big}"; big.setTextColor(c)
                 advice.text = Drive.word(s.terrain); advice.setTextColor(c)
             }
-            profile.reason = Drive.horizonReason; profile.points = Drive.horizon; profile.hints = Drive.hints; profile.gapM = Drive.horizonGapM; profile.gapText = Drive.horizonGapText
+            profile.reason = Drive.horizonReason; profile.points = Drive.horizon; profile.hints = Drive.hints; profile.resaltos = Resaltos.marcas; profile.resaltoCerca = Resaltos.cerca; profile.gapM = Drive.horizonGapM; profile.gapText = Drive.horizonGapText
             trip.text = s.trip
             status.text = listOfNotNull(
                 if (s.gpsOk) "GPS ●" else "GPS ○",

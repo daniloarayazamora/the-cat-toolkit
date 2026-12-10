@@ -27,6 +27,11 @@ class HorizonView(context: Context) : View(context) {
     /** Velocidades sugeridas de lo que viene (vacío = no hay sugerencias). */
     var hints: List<SpeedHints.Hint> = emptyList()
         set(v) { if (v != field) { field = v; invalidate() } }
+    /** Resaltos que vienen (metros, nivel) y el próximo a distancia de aviso ([Resaltos], 10-dic). */
+    var resaltos: List<Pair<Double, Resaltos.Nivel>> = emptyList()
+        set(v) { if (v != field) { field = v; invalidate() } }
+    var resaltoCerca: Double? = null
+        set(v) { if (v != field) { field = v; invalidate() } }
 
     private val d = context.resources.displayMetrics.density
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3.5f * d; strokeCap = Paint.Cap.ROUND }
@@ -121,6 +126,15 @@ class HorizonView(context: Context) : View(context) {
             val gp = android.text.TextPaint(text).apply { textSize = 20 * d; color = Color.LTGRAY; textAlign = Paint.Align.CENTER }
             val label = android.text.TextUtils.ellipsize(gapText, gp, maxOf(w - xg - 6 * d, 0f), android.text.TextUtils.TruncateAt.END).toString()
             if (label.isNotEmpty()) c.drawText(label, (xg + w) / 2, (top + axis) / 2 + 5 * d, gp)
+        }
+
+        // Resaltos (10-dic): un lomito del color del nivel sobre el eje; el próximo a distancia de aviso, grande y con raya
+        for ((m, n) in resaltos) if (m in 0.0..x1) {
+            val big = resaltoCerca?.let { kotlin.math.abs(it - m) < 1 } == true
+            val x = px(m); val rw = (if (big) 11f else 6f) * d; val rh = (if (big) 12f else 7f) * d
+            fill.color = n.color
+            if (big) { marker.strokeWidth = 2 * d; marker.color = n.color; c.drawLine(x, top, x, axis, marker); marker.color = Color.WHITE }
+            c.drawArc(x - rw, axis - rh, x + rw, axis + rh, 180f, 180f, true, fill)
         }
 
         // Km 1–4

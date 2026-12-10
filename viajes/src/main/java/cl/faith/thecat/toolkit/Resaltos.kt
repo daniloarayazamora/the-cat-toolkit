@@ -1,17 +1,9 @@
 package cl.faith.thecat.toolkit
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
-import android.graphics.PixelFormat
-import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.location.Location
 import android.os.SystemClock
-import android.view.Gravity
-import android.view.WindowManager
-import android.widget.LinearLayout
-import android.widget.TextView
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -34,12 +26,12 @@ import kotlin.math.sqrt
  * manda: si se pasa 3 veces a 20 km/h o más por uno sin sentir nada, deja de avisarse.
  *
  * AVISOS en el camino que viene ([Drive] lastAhead), 10-dic con bips (si la voz está activa):
- *  - Visual: ventanita arriba con el nivel y los metros, desde donde alcanza para frenar tranquilo (1,2 m/s² más 3 s)
- *    hasta la velocidad del nivel (alto 15, medio 25, bajo 35 km/h).
+ *  - Visual: señas de color en la ventanita de alturas (los 4 km que vienen); la próxima, más grande desde donde hay
+ *    que empezar a soltar (velocidad del nivel: alto 15, medio 25, bajo 35 km/h). Sin recuadro aparte.
  *  - Bips: 3 lejos (para soltar el acelerador); otros 3 donde frenando suave llegas a la velocidad del nivel (medio:
  *    20–30 km/h) y después bips cada vez más seguidos hasta el resalto. Se callan si ya vas a esa velocidad o si vienes
  *    frenando lo suficiente. También en el tramo anunciado por voz (pedido del usuario: la voz y los bips).
- *  - Voz: 3 o más en el próximo kilómetro → "Tienes 3 resaltos en el próximo kilómetro", y en ese tramo sin la ventanita.
+ *  - Voz: 3 o más en el próximo kilómetro → "Tienes 3 resaltos en el próximo kilómetro" (en ese tramo la seña no se agranda).
  */
 object Resaltos {
     enum class Nivel(val nombre: String, val kmh: Int, val color: Int) {
@@ -245,7 +237,6 @@ object Resaltos {
     private var stretchEnd = -1.0            // tramo anunciado por voz (en [odo]): sin ventanita
     private val prevD = HashMap<String, Double>()
     private val passed = HashMap<String, Pair<Long, Double>>()   // id → (hora, velocidad m/s) al pasarlo
-    private var aviso: Aviso? = null
 
     /** Cada segundo durante el viaje. [say] habla (si la voz está activa). */
     fun tick(c: Context, path: List<Triple<Double, Double, Double>>, loc: Location?, speedMs: Double?, voiceOn: Boolean, say: (String) -> Unit) {
@@ -263,8 +254,9 @@ object Resaltos {
                 true
             }
         }
-        if (loc == null || path.size < 2) { show(c, null, 0.0); return }
-        val ahead = along(path, loc.latitude, loc.longitude)
+        if (loc == null || path.size < 2) { marcas = emptyList(); show(c, null, 0.0); return }
+        val ahead = along(path, loc.latitude, loc.longitude, Horizon.AHEAD_M)
+        marcas = ahead.map { it.second to it.first.nivel() }
         // Los que estaban a menos de 40 m y ya no están adelante: se pasaron
         val ids = ahead.map { it.first.id }.toSet()
         for ((id, d) in prevD) if (d < 40 && id !in ids) passed[id] = wall to v
@@ -370,25 +362,25 @@ object Resaltos {
         save(c)
     } }
 
-    fun stopTrip() { loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
+    fun stopTrip() { marcas = emptyList(); loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
 
     /**
      * Los resaltos sobre el camino que viene (a menos de [PATH_M] de él), con la distancia por el camino desde donde
      * está el auto, ordenados.
      */
-    fun along(path: List<Triple<Double, Double, Double>>, lat: Double, lon: Double): List<Pair<R, Double>> {
+    fun along(path: List<Triple<Double, Double, Double>>, lat: Double, lon: Double, maxM: Double = WINDOW_M): List<Pair<R, Double>> {
         val lat0 = lat; val kx = 111_320.0 * cos(Math.toRadians(lat0)); val ky = 110_540.0
         fun xy(la: Double, lo: Double) = doubleArrayOf((lo - lon) * kx, (la - lat0) * ky)
         val pts = path.map { xy(it.second, it.third) to it.first }
         // Dónde va el auto sobre el camino
         val (cur, _) = project(pts, doubleArrayOf(0.0, 0.0)) ?: return emptyList()
         val reach = path.last().first - cur
-        val cands = near(lat, lon, minOf(WINDOW_M, reach) + 200)
+        val cands = near(lat, lon, minOf(maxM, reach) + 200)
         val out = ArrayList<Pair<R, Double>>()
         for (r in cands) {
             val (s, off) = project(pts, xy(r.lat, r.lon)) ?: continue
             val d = s - cur
-            if (off <= PATH_M && d > 0 && d <= WINDOW_M) out += r to d
+            if (off <= PATH_M && d > 0 && d <= maxM) out += r to d
         }
         return out.sortedBy { it.second }
     }
@@ -409,41 +401,17 @@ object Resaltos {
     private fun meters(la1: Double, lo1: Double, la2: Double, lo2: Double) =
         hypot((la1 - la2) * 110_540.0, (lo1 - lo2) * 111_320.0 * cos(Math.toRadians(la1)))
 
-    // ------------------------------------------------------------ ventanita
+    // ------------------------------------------------------------ señas en la ventanita de alturas
 
-    private fun show(c: Context?, n: Nivel?, d: Double) {
-        if (n == null || c == null || !android.provider.Settings.canDrawOverlays(c)) { aviso?.hide(); return }
-        (aviso ?: Aviso(c.applicationContext).also { aviso = it }).show(n, d)
-    }
+    /** Resaltos en los 4 km que vienen: (metros por el camino, nivel), para [HorizonView]. */
+    @Volatile var marcas: List<Pair<Double, Nivel>> = emptyList(); private set
+    /** El próximo, cuando ya está a distancia de aviso (fuera del tramo anunciado por voz): metros; null si no. */
+    @Volatile var cerca: Double? = null; private set
 
-    /** Ventanita arriba al centro: "▲ RESALTO ALTO · 120 m", del color del nivel. */
-    @SuppressLint("SetTextI18n")
-    private class Aviso(private val c: Context) {
-        private val wm = c.getSystemService(WindowManager::class.java)
-        private val dp = c.resources.displayMetrics.density
-        private val bg = GradientDrawable().apply { cornerRadius = 22 * dp }
-        private val title = TextView(c).apply { textSize = 26f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        private val dist = TextView(c).apply { textSize = 20f; typeface = Typeface.DEFAULT_BOLD; setTextColor(Color.WHITE); gravity = Gravity.CENTER }
-        private val view = LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; background = bg
-            val p = (14 * dp).toInt(); setPadding(p * 2, p, p * 2, p)
-            addView(title); addView(dist)
-        }
-        private val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
-            PixelFormat.TRANSLUCENT,
-        ).apply { gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL; y = (40 * dp).toInt() }
-        private var shown = false
-
-        fun show(n: Nivel, d: Double) {
-            bg.setColor(Color.argb(235, Color.red(n.color), Color.green(n.color), Color.blue(n.color)))
-            title.text = "▲ RESALTO " + n.nombre.uppercase()
-            dist.text = if (d < 15) "ahora" else "${(Math.round(d / 10.0) * 10)} m · pasa a ${n.kmh} km/h"
-            if (!shown) runCatching { wm.addView(view, params); shown = true }
-        }
-
-        fun hide() { if (shown) runCatching { wm.removeView(view) }; shown = false }
-    }
+    /**
+     * 10-dic (pedido del usuario): nada de recuadro aparte; el aviso visual es la seña del resalto en la ventanita de
+     * alturas (y en la pantalla de Manejo), más grande cuando hay que empezar a frenar.
+     */
+    @Suppress("UNUSED_PARAMETER")
+    private fun show(c: Context?, n: Nivel?, d: Double) { cerca = if (n != null) d else null }
 }
