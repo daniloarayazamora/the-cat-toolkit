@@ -30,6 +30,14 @@ CATEGORIAS = [
     ('Peaje', r'AUTOPISTA|RUTA ?PASS|COSTANERA|VESPUCIO|AUTOPASE|PEAJE|\bTAG\b', 'ya está en Peajes si llegó la boleta'),
 ]
 FUERA = r'PARKING DIGITAL|\bPRONTO\b'          # Parking Digital: ya llega por correo (con la fecha del ticket); Pronto: tienda de Copec, no peaje
+# Reglas privadas (personas, montos puntuales): ~/.config/thecat/cartolas_reglas.json, fuera del repo.
+# Formato: [{"categoria": "...", "patron": "regex", "nota": "...", "montos": [123]}] ("montos" opcional: solo esos montos)
+try:
+    CATEGORIAS += [(r['categoria'], r['patron'], r.get('nota', ''), *([set(r['montos'])] if r.get('montos') else []))
+                   for r in json.load(open(os.path.expanduser('~/.config/thecat/cartolas_reglas.json')))]
+except FileNotFoundError:
+    pass
+
 FECHA = re.compile(r'(\d{2})[/-](\d{2})[/-](\d{4})')
 MONTO = re.compile(r'^\d{1,3}(?:\.\d{3})*$')
 
@@ -92,9 +100,11 @@ def buscar(v=False):
             f = FECHA.search(linea)
             if not f or re.search(FUERA, linea, re.I):
                 continue
-            for cat, pat, nota in CATEGORIAS:
+            for cat, pat, nota, *solo in CATEGORIAS:
                 if re.search(pat, linea, re.I):
                     m = monto(linea, ent)
+                    if solo and m not in solo[0]:
+                        continue
                     if not m:
                         break
                     fecha = f'{f.group(3)}-{f.group(2)}-{f.group(1)}'
