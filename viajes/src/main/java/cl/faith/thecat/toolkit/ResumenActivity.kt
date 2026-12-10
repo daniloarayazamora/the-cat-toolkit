@@ -229,6 +229,7 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         dias.getOrNull(idx)?.let { Resumen.marcarVisto(this, it.nameWithoutExtension) }
         val e = escenas().optJSONObject(i) ?: return
         subtitulo.text = e.optString("texto")
+        dibujo.texto = e.optString("texto")
         dibujo.empezar(e.optString("visual"), e.optString("texto").length * 65L + 600L)
     }
 
@@ -483,6 +484,8 @@ class EscenaView(c: Context) : View(c) {
     private val naranjo = Color.rgb(0xE8, 0x71, 0x0A)
     private val gris = Color.rgb(170, 178, 189)
 
+    /** Frase de la escena (para partir subida y bajada, como en la tele). */
+    var texto = ""
     fun empezar(v: String, duracion: Long) { visual = v; inicio = System.currentTimeMillis(); dur = duracion; invalidate() }
 
     private fun ease(x: Float) = (1 - cos(PI * x.coerceIn(0f, 1f)).toFloat()) / 2
@@ -498,8 +501,18 @@ class EscenaView(c: Context) : View(c) {
             "foco" -> foco(cv, g, p)
             "intro" -> intro(cv, g, p)
             "tendencia" -> tendencia(cv, g, p)
-            "cuestas", "subida" -> cuestas(cv, g, p, "subida")
-            "bajada" -> cuestas(cv, g, p, "bajada")
+            "cuestas", "subida", "bajada" -> {
+                // 10-dic: la frase nombra la subida y la bajada con sus grados → dos animaciones, en ese orden
+                val c = g.optJSONObject("cuestas")
+                val t = texto.lowercase()
+                val iS = Regex("subida|sub[ií]|trep|cuesta arriba").find(t)?.range?.first ?: -1
+                val iB = Regex("bajada|baj[aó]|descen|cuesta abajo").find(t)?.range?.first ?: -1
+                if (iS >= 0 && iB >= 0 && c?.has("subida") == true && c.has("bajada") && t.count { it == '°' } >= 2) {
+                    val corte = (maxOf(iS, iB).toFloat() / t.length.coerceAtLeast(1)).coerceIn(0.3f, 0.7f)
+                    val (a, b) = if (iS < iB) "subida" to "bajada" else "bajada" to "subida"
+                    if (p < corte) cuestas(cv, g, p / corte, a) else cuestas(cv, g, (p - corte) / (1 - corte), b)
+                } else cuestas(cv, g, p, if (visual == "cuestas") (if (c?.has("subida") == true) "subida" else "bajada") else visual)
+            }
             "costo" -> costo(cv, g, p)
             "esquinas" -> esquinas(cv, g, p)
             "salud" -> salud(cv, g, p)

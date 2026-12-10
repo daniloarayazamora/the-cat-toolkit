@@ -16,11 +16,15 @@
   .bt { display: inline-block; margin: 0 1.2vw; padding: 2vh 3vw; font-size: 4vh; color: #fff; background: #23303f; border-radius: 1.2vh; text-decoration: none; border: .5vh solid transparent; }
   .bt:focus { border-color: #E8710A; background: #33465c; outline: none; }
   #nav .bt { font-size: 2.6vh; padding: 1vh 1.6vw; opacity: .8; }
+  /* 10-dic: pausa (OK sobre el botón, o Play/Pausa del control); no aparece al grabar el video */
+  #pausa { position: absolute; right: 4vw; top: 1vh; font-size: 2.6vh; padding: 1vh 1.6vw; }
+  #enpausa { position: absolute; left: 40vw; top: 5vh; width: 57vw; height: 90vh; display: none; align-items: center; justify-content: center; font-size: 9vh; font-weight: bold; background: rgba(14,17,22,.55); border-radius: 1.5vh; }
   #inicio { position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; font-size: 5vh; background: rgba(0,0,0,.6); }
 </style></head>
 <body>
 <div id="cabeza"><div id="titulo"></div><div id="resumen"></div></div>
 <canvas id="personaje"></canvas><div id="frase"></div><canvas id="escena"></canvas>
+<a class="bt" id="pausa" href="#">⏸ Pausa</a><div id="enpausa">⏸ En pausa</div>
 <div id="inicio" style="display:none">Presiona OK para reproducir</div>
 <div id="nav"><a class="bt" id="navcat" href="../../">Catálogo</a></div>
 <div id="fin"><div><a class="bt" id="ant" href="#">◀ Anterior</a><a class="bt" id="cat" href="../../">Catálogo</a><a class="bt" id="sig" href="#">Siguiente ▶</a></div></div>
@@ -408,6 +412,16 @@ function cuestas(x, W, H, p, cual) {
   texto(x, t.largo_m + " m · " + t.desnivel_m + " m de desnivel · " + t.lugar.split(",")[0] + " · " + t.hora, W / 2, H * 0.9, 36, GRIS);
 }
 
+/** [[cual, hasta]] de la escena: una parte, o dos si la frase nombra subida y bajada y el viaje tiene las dos. */
+function partes(e) {
+  var c = G.cuestas || {}, t = (e.texto || "").toLowerCase();
+  var iS = t.search(/subida|sub[ií]|trep|cuesta arriba/), iB = t.search(/bajada|baj[aó]|descen|cuesta abajo/);
+  // Las dos con sus grados ("la subida de 10,8° … y la bajada de 14,1°"); "cada bajada devolvió lo que la subida quitó" no
+  if (iS < 0 || iB < 0 || !c.subida || !c.bajada || (t.match(/°/g) || []).length < 2) return [[e.visual, 1]];
+  var corte = Math.max(0.3, Math.min(0.7, Math.max(iS, iB) / Math.max(1, t.length)));
+  return iS < iB ? [["subida", corte], ["bajada", 1]] : [["bajada", corte], ["subida", 1]];
+}
+
 function tituloEscena(x, W, H, p) {
   var a = ease(p * 3);
   texto(x, G.resumen, W / 2, H * 0.5, 64, "rgba(255,255,255," + a + ")", true);
@@ -416,15 +430,20 @@ function tituloEscena(x, W, H, p) {
 function dibujarEscena() {
   if (!G) return;
   var W = ce.width, H = ce.height, x = xe, e = G.escenas[escena] || {}, p;
-  if (audio && audio.duration) p = Math.min(1, audio.currentTime / audio.duration); else p = Math.min(1, (Date.now() - inicio) / dur);
+  if (audio && audio.duration) p = Math.min(1, audio.currentTime / audio.duration); else p = Math.min(1, ((pausado ? pausaT : Date.now()) - inicio) / dur);
   x.clearRect(0, 0, W, H);
   if (e.visual === "mapa") mapa(x, [0, 0, W, H], p, "mapa");
   else if (e.visual === "bateria") bateria(x, W, H, p);
   else if (e.visual === "foco") foco(x, W, H, p);
   else if (e.visual === "intro") intro(x, W, H, p);
   else if (e.visual === "tendencia") tendencia(x, W, H, p);
-  else if (e.visual === "subida" || e.visual === "bajada") cuestas(x, W, H, p, e.visual);
-  else if (e.visual === "cuestas") cuestas(x, W, H, p, "subida");
+  else if (e.visual === "subida" || e.visual === "bajada" || e.visual === "cuestas") {
+    // 10-dic: si la frase habla de la subida y de la bajada (y el viaje tiene las dos), dos animaciones seguidas en el
+    // orden en que las nombra; el cambio, donde la voz pasa a la segunda
+    var pt = partes(e);
+    if (pt.length === 2) { if (p < pt[0][1]) cuestas(x, W, H, p / pt[0][1], pt[0][0]); else cuestas(x, W, H, (p - pt[0][1]) / (1 - pt[0][1]), pt[1][0]); }
+    else cuestas(x, W, H, p, e.visual === "cuestas" ? (G.cuestas && G.cuestas.subida ? "subida" : "bajada") : e.visual);
+  }
   else if (e.visual === "costo") costo(x, W, H, p);
   else if (e.visual === "esquinas") esquinas(x, W, H, p);
   else if (e.visual === "salud") salud(x, W, H, p);
@@ -503,11 +522,24 @@ function tocar(i) {
     src.connect(analizador); analizador.connect(ctx.destination);
   } catch (err) { analizador = null; }
   audio.onplaying = function () { if (g !== gen) return; hablando = true; empezar(); };
-  audio.onended = function () { if (g !== gen) return; hablando = false; setTimeout(function () { if (g === gen) tocar(i + 1); }, 700); };
-  audio.onerror = function () { if (g !== gen) return; hablando = false; empezar(); setTimeout(function () { if (g === gen) tocar(i + 1); }, d); };
+  function siguiente() { if (g !== gen) return; if (pausado) { setTimeout(siguiente, 300); return; } tocar(i + 1); }
+  audio.onended = function () { if (g !== gen) return; hablando = false; setTimeout(siguiente, 700); };
+  audio.onerror = function () { if (g !== gen) return; hablando = false; empezar(); setTimeout(siguiente, d); };
   var pr = audio.play();
   if (pr && pr.then) pr.then(empezar, function () { if (g !== gen) return; gen++; pendiente = i; document.getElementById("inicio").style.display = "flex"; });
 }
+// 10-dic: pausa. La voz se detiene y el dibujo queda quieto (su avance va con la voz); sin voz, con el reloj
+var pausado = false, pausaT = 0;
+function pausar(on) {
+  if (on === pausado || !G) return;
+  pausado = on;
+  document.getElementById("pausa").textContent = on ? "▶ Seguir" : "⏸ Pausa";
+  document.getElementById("enpausa").style.display = on ? "flex" : "none";
+  if (on) { pausaT = Date.now(); if (audio) try { audio.pause(); } catch (e) {} }
+  else { inicio += Date.now() - pausaT; if (audio && audio.getAttribute("src") && !audio.ended) { var pr = audio.play(); if (pr && pr.catch) pr.catch(function () {}); } }
+}
+if (navigator.webdriver) document.getElementById("pausa").style.display = "none";   // grabando el video
+document.getElementById("pausa").onclick = function (ev) { pausar(!pausado); ev.preventDefault(); };
 // Control remoto solo con flechas y OK: el foco salta entre los botones visibles (el navegador de la tele no lo hace solo)
 function botones() {
   var r = [], as = document.getElementsByTagName("a");
@@ -517,6 +549,9 @@ function botones() {
 document.addEventListener("keydown", function (ev) {
   var k = ev.keyCode, ini = document.getElementById("inicio");
   if ((k === 13 || k === 415 || k === 32) && ini.style.display !== "none") { ini.style.display = "none"; tocar(pendiente); ev.preventDefault(); return; }
+  // Play/Pausa del control (LG: 19 pausa, 415 play, 179 play/pausa); OK sobre el botón Pausa
+  if (k === 19 || k === 179 || (k === 415 && pausado)) { pausar(k === 415 ? false : k === 19 ? true : !pausado); ev.preventDefault(); return; }
+  if (k === 13 && document.activeElement && document.activeElement.id === "pausa") { pausar(!pausado); ev.preventDefault(); return; }
   if (k >= 37 && k <= 40) {
     var bs = botones(); if (!bs.length) return;
     var j = bs.indexOf(document.activeElement);
@@ -534,6 +569,7 @@ xhr.onload = function () {
   document.getElementById("resumen").textContent = G.resumen; ajustarCabeza();
   ["mapa", "foco"].forEach(function (k) { if (G.fondos && G.fondos[k]) { var im = new Image(); im.src = G.fondos[k].archivo; imgs[k] = im; } });
   requestAnimationFrame(cuadro);
+  if (!navigator.webdriver) document.getElementById("pausa").focus();   // OK pausa al tiro
   setTimeout(function () { tocar(0); }, 1500);
 };
 xhr.send();
