@@ -142,9 +142,25 @@ function doPost(e) {
     } else if (d.papelera) {                      // {id}: a la papelera (viajes falsos del Sidekick, pedido del usuario 7-dic)
       const f = DriveApp.getFileById(d.papelera.id); f.setTrashed(true);
       r = { id: f.getId(), nombre: f.getName(), papelera: true };
+    } else if (d.raiz) {                          // carpeta de la planilla (Boletas, Banco…) y "The Cat análisis": para el espejo del PC
+      const an = DriveApp.getRootFolder().getFoldersByName('The Cat análisis');
+      r = { planilla: DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents().next().getId(),
+            analisis: an.hasNext() ? an.next().getId() : null };
+    } else if (d.bajar) {                         // {id}: contenido en base64 (hasta ~35 MB); los de Google se exportan
+      const f = DriveApp.getFileById(d.bajar.id), t = f.getMimeType();
+      if (!dentroDeTheCat(f)) throw new Error('solo archivos de las carpetas de The Cat');
+      const exp = { 'application/vnd.google-apps.spreadsheet': MimeType.MICROSOFT_EXCEL, 'application/vnd.google-apps.document': MimeType.PDF }[t];
+      // Las planillas de Google no se convierten con getAs: se exportan por la API de Drive
+      const b = t === 'application/vnd.google-apps.spreadsheet'
+        ? UrlFetchApp.fetch(`https://www.googleapis.com/drive/v3/files/${f.getId()}/export?mimeType=${encodeURIComponent(exp)}`,
+            { headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }).getBlob()
+        : exp ? f.getAs(exp) : f.getBlob();
+      r = { nombre: f.getName(), base64: Utilities.base64Encode(b.getBytes()), exportado: exp || null };
+    } else if (d.movimientosAuto) {              // movimientos de las cartolas relacionados con el auto (tools/cartolas_bancos.py)
+      r = cargarMovimientosAuto(d.movimientosAuto);
     } else if (d.listar) {                        // {carpetaId}: archivos y carpetas de una carpeta
       const c = DriveApp.getFolderById(d.listar.carpetaId), out = [];
-      const fs = c.getFiles(); while (fs.hasNext()) { const f = fs.next(); out.push({ id: f.getId(), nombre: f.getName(), bytes: f.getSize(), tipo: f.getMimeType() }); }
+      const fs = c.getFiles(); while (fs.hasNext()) { const f = fs.next(); out.push({ id: f.getId(), nombre: f.getName(), bytes: f.getSize(), tipo: f.getMimeType(), mod: f.getLastUpdated().getTime() }); }
       const ds = c.getFolders(); while (ds.hasNext()) { const f = ds.next(); out.push({ id: f.getId(), nombre: f.getName(), carpeta: true }); }
       r = { archivos: out };
     } else if (d.archivo) {                       // {nombre, carpeta, tipo, base64}: deja un archivo en Mi unidad/carpeta
@@ -269,6 +285,8 @@ function actualizarBoletasSinLock() {
     { q: `from:cl_facturacion_distribucion@mail.gosocket.net after:${DESDE_GMAIL}`, leer: m => /enex/i.test(m.asunto) ? enex(textoPdf(m.pdf()), m.asunto) : [], prov: 'Enex' },
     // Cartolas de CuentaRUT del dueño (no las de familiares que llegan reenviadas): se guardan con su clave, sin abrir
     { q: `from:(bancoestado@correo.bancoestado.cl OR bancoestado@bancoestado.cl) subject:cartola`, leer: m => cartola(m), prov: 'Cartola' },
+    // Cartolas y estados de cuenta de las demás entidades: se guardan tal como llegan (con clave) en Banco/Cartolas/<entidad>
+    ...BANCOS.map(b => ({ q: `from:${b[1]}${b[2] ? ' subject:' + b[2] : ''} has:attachment after:${DESDE_GMAIL}`, leer: m => cartolaBanco(m, b[0]), prov: 'Cartola' })),
     { q: `from:boletaelectronica@chilquinta.cl after:${DESDE_GMAIL}`, leer: m => chilquinta(textoPdf(m.pdf())).filter(b => casa.has(b.direccion)), prov: 'Chilquinta' },
   ];
   for (const f of fuentes) {
@@ -422,6 +440,41 @@ function cartola(m) {
   }
 }
 
+/** ¿Está el archivo dentro de la carpeta de la planilla o de "The Cat análisis"? (lo único que el PC puede bajar) */
+function dentroDeTheCat(f) {
+  const planilla = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents().next().getId();
+  let ps = f.getParents();
+  for (let i = 0; i < 8 && ps.hasNext(); i++) {
+    const p = ps.next();
+    if (p.getId() === planilla || p.getName() === 'The Cat análisis') return true;
+    ps = p.getParents();
+  }
+  return false;
+}
+
+/** Entidades con cartola por correo (además de la CuentaRUT): [carpeta, remitente, asunto opcional]. */
+const BANCOS = [
+  ['Banco Falabella', 'cartoladigital@bancofalabella.cl'],
+  ['Banco Internacional', 'bancointernacional@internacional.cl'],
+  ['MACHBANK', 'contacto@mail.machbank.cl', 'cartola'],
+  ['Copec Pay', 'cartola@copecpay.cl'],
+  ['Tapp', 'operaciones@infotapp.cl'],
+  ['Tarjeta Lider Bci', 'estadodecuenta@correo.tarjetaliderbci.cl'],
+  ['Cencosud Scotiabank', 'notificaciones@cencosudscotiabank.cl', '"estado de cuenta"'],
+];
+
+/** Guarda los PDF de una cartola (con su clave, sin abrir) en Banco/Cartolas/<entidad>, si es del dueño de la cuenta. */
+function cartolaBanco(m, entidad) {
+  const sin = a => String(a).toLowerCase().replace(/.*</, '').replace(/>.*/, '').replace(/\.(?=[^@]*@gmail\.com)/g, '');
+  if (sin(m.para) !== sin(Session.getEffectiveUser().getEmail())) return;     // de familiares: no
+  const dir = carpeta(entidad, 'Banco/Cartolas');
+  for (const a of m.pdfs()) {
+    if (/inserto|seguro|publicidad/i.test(a.nombre)) continue;
+    const nombre = `${entidad} ${m.fecha} ${a.nombre.replace(/\.pdf$/i, '')}.pdf`;
+    if (!dir.getFilesByName(nombre).hasNext()) dir.createFile(a.blob.setName(nombre));
+  }
+}
+
 /** Si Gmail dice que se excedió la cuota por minuto, espera y reintenta (hasta 3 veces). */
 function conReintentos(f) {
   for (let i = 0; ; i++) {
@@ -466,6 +519,9 @@ function gmailMensaje(id) {
   let pdfBlob;
   return {
     asunto: asunto, html: html, para: cab('to'), fecha: fecha,
+    /** Todos los PDF adjuntos: [{nombre, blob}] (las cartolas de algunos bancos traen dos). */
+    pdfs: () => partes.filter(p => p.filename && /\.pdf$/i.test(p.filename) && p.body && p.body.attachmentId).map(p => ({
+      nombre: p.filename, blob: Utilities.newBlob(bytes(Gmail.Users.Messages.Attachments.get('me', id, p.body.attachmentId).data), 'application/pdf', p.filename) })),
     pdf: () => {
       if (!adj) return null;
       if (!pdfBlob) {
@@ -508,7 +564,7 @@ function guardarPdf(prov, b, adjunto, html) {
 function carpeta(nombre, raiz) {
   const padre = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getParents().next();
   const sub = (p, n) => { const it = p.getFoldersByName(n); return it.hasNext() ? it.next() : p.createFolder(n); };
-  const boletas = sub(padre, raiz || 'Boletas');
+  const boletas = String(raiz || 'Boletas').split('/').reduce(sub, padre);
   return nombre ? sub(boletas, nombre) : boletas;
 }
 

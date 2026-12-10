@@ -47,22 +47,56 @@ function actualizarEstacionamientos() {
     sh.getRange(r0, 1, nuevas.length, 1).setNumberFormat('@');      // fecha como texto (si no, Sheets la convierte)
     sh.getRange(r0, 1, nuevas.length, COLS_ESTAC.length).setValues(nuevas);
   }
-  if (sh.getLastRow() > 1) {
-    // Fechas que Sheets convirtió a fecha → texto "AAAA-MM-DD HH:MM"; sin las visitas gratis ($0); orden por fecha
-    const n = sh.getLastRow() - 1, rango = sh.getRange(2, 1, n, COLS_ESTAC.length);
-    const vals = rango.getValues(), filasT = rango.getFormulas().map((fo, i) => fo.map((x, j) => x || vals[i][j]));
-    const fmt = d => d instanceof Date ? Utilities.formatDate(d, 'America/Santiago', 'yyyy-MM-dd HH:mm') : String(d);
-    const limpias = filasT.filter(f => Number(f[2]) > 0).map(f => [fmt(f[0]), f[1], f[2], f[3] || (/^cenco:/.test(f[5]) ? 'Ticket' : ''), f[4], f[5]])
-      .sort((a, b) => a[0].localeCompare(b[0]));
-    rango.clearContent();
-    if (limpias.length) {
-      sh.getRange(2, 1, limpias.length, 1).setNumberFormat('@');
-      sh.getRange(2, 1, limpias.length, COLS_ESTAC.length).setValues(limpias);
-      sh.getRange(2, 3, limpias.length, 1).setNumberFormat('"$"#,##0');
-    }
-  }
+  ordenarEstacionamientos(sh);
   const total = sh.getLastRow() > 1 ? sh.getRange(2, 3, sh.getLastRow() - 1, 1).getValues().reduce((s, r) => s + (Number(r[0]) || 0), 0) : 0;
   return { nuevas: nuevas.length, pendientes: pendientes, errores: errores.slice(0, 5), total: total };
+}
+
+/** Fechas que Sheets convirtió a fecha → texto "AAAA-MM-DD HH:MM"; sin visitas gratis ($0); "Ticket" en Cenco; orden por fecha. */
+function ordenarEstacionamientos(sh) {
+  if (sh.getLastRow() < 2) return;
+  const n = sh.getLastRow() - 1, rango = sh.getRange(2, 1, n, COLS_ESTAC.length);
+  const vals = rango.getValues(), filasT = rango.getFormulas().map((fo, i) => fo.map((x, j) => x || vals[i][j]));
+  const fmt = d => d instanceof Date ? Utilities.formatDate(d, 'America/Santiago', 'yyyy-MM-dd HH:mm') : String(d);
+  const limpias = filasT.filter(f => Number(f[2]) > 0).map(f => [fmt(f[0]), f[1], f[2], f[3] || (/^cenco:/.test(f[5]) ? 'Ticket' : ''), f[4], f[5]])
+    .sort((a, b) => a[0].localeCompare(b[0]));
+  rango.clearContent();
+  if (limpias.length) {
+    sh.getRange(2, 1, limpias.length, 1).setNumberFormat('@');
+    sh.getRange(2, 1, limpias.length, COLS_ESTAC.length).setValues(limpias);
+    sh.getRange(2, 3, limpias.length, 1).setNumberFormat('"$"#,##0');
+  }
+}
+
+/**
+ * Lo que manda tools/cartolas_bancos.py (PC: abre las cartolas con la clave y busca movimientos del auto):
+ *  - movimientos: [Fecha, Entidad, Concepto, Monto, Categoría, Nota, Archivo] → pestaña "Movimientos auto" (se reemplaza).
+ *  - estacionamientos: [Fecha, Lugar, Monto, Medio, Id "cartola:…"] → pestaña Estacionamientos, salvo los que ya están
+ *    por correo (mismo día y monto: Parking Digital de Copec, Cenco Malls).
+ */
+function cargarMovimientosAuto(d) {
+  const libro = SpreadsheetApp.getActiveSpreadsheet();
+  const cols = ['Fecha', 'Entidad', 'Concepto', 'Monto', 'Categoría', 'Nota', 'Archivo'];
+  const mv = hoja(libro, 'Movimientos auto', cols);
+  if (mv.getLastRow() > 1) mv.getRange(2, 1, mv.getLastRow() - 1, cols.length).clearContent();
+  const filas = (d.movimientos || []).slice().sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  if (filas.length) {
+    mv.getRange(2, 1, filas.length, 1).setNumberFormat('@');
+    mv.getRange(2, 1, filas.length, cols.length).setValues(filas);
+    mv.getRange(2, 4, filas.length, 1).setNumberFormat('"$"#,##0');
+  }
+  const sh = hoja(libro, 'Estacionamientos', COLS_ESTAC);
+  ordenarEstacionamientos(sh);
+  const actuales = sh.getLastRow() > 1 ? sh.getRange(2, 1, sh.getLastRow() - 1, COLS_ESTAC.length).getValues() : [];
+  const porCorreo = new Set(actuales.filter(f => !/^cartola:/.test(f[5])).map(f => String(f[0]).slice(0, 10) + '|' + Number(f[2])));
+  const quedan = actuales.filter(f => !/^cartola:/.test(f[5]));
+  const nuevas = (d.estacionamientos || []).filter(e => !porCorreo.has(String(e[0]).slice(0, 10) + '|' + Number(e[2])))
+    .map(e => [e[0], e[1], e[2], e[3], '', e[4]]);
+  if (actuales.length) sh.getRange(2, 1, actuales.length, COLS_ESTAC.length).clearContent();
+  const todas = quedan.concat(nuevas);
+  if (todas.length) { sh.getRange(2, 1, todas.length, 1).setNumberFormat('@'); sh.getRange(2, 1, todas.length, COLS_ESTAC.length).setValues(todas); }
+  ordenarEstacionamientos(sh);
+  return { movimientos: filas.length, estacionamientos: nuevas.length, yaPorCorreo: (d.estacionamientos || []).length - nuevas.length };
 }
 
 /** Comprobante de Parking Digital (HTML del correo) → { fecha "AAAA-MM-DD HH:MM", lugar, monto, patente, id }. */
