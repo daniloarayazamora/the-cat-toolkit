@@ -31,6 +31,11 @@ class BatteryView(context: Context) : View(context) {
     var base: Double? = null; set(v) { field = v; invalidate() }
     /** kWh de batería por cada 1 % (31,4 / 100): bajo cada % van sus kWh equivalentes. null = sin kWh. */
     var kwhPerPct: Double? = null; set(v) { field = v; invalidate() }
+    /**
+     * Última lectura del tablero (Sidekick), siempre a la vista arriba al centro aunque el % grande sea otro (10-dic,
+     * pedido del usuario): "tablero 89 % · 12:24". null = nunca llegó ninguna.
+     */
+    var lectura: String? = null; set(v) { field = v; invalidate() }
     /** Hora a la que estará llena (o en la meta), "07:10": va arriba a la derecha dentro de una pilita. */
     var fullAt: String? = null; set(v) { field = v; invalidate() }
     /** Hasta dónde llegará a esa hora (100 = llena; la meta si es menor): la pilita va rellena de verde hasta ahí. */
@@ -166,6 +171,11 @@ class BatteryView(context: Context) : View(context) {
             if (fullAtPct >= 100) { text.color = Color.rgb(20, 40, 25); text.clearShadowLayer() }
             c.drawText(hhmm, pb.centerX(), pb.centerY() + text.textSize * 0.36f, text)
             text.color = Color.WHITE; text.setShadowLayer(4 * d, 0f, 0f, Color.BLACK)
+        }
+        lectura?.let { l ->
+            text.textSize = H * 0.14f; text.alpha = 200
+            c.drawText(l, body.centerX(), body.top + H * 0.17f, text)
+            text.alpha = 255
         }
         var pauseLeft = body.left + 16 * d
         text.textSize = t0

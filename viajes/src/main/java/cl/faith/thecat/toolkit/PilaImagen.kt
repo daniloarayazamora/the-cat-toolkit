@@ -24,6 +24,18 @@ object PilaImagen {
      * (4-dic, pedido del usuario: "unifica los diagramas"): %, carga, meta, lo cargado, hora de llenado, conexión y pausa.
      * [live]: vista en pantalla (parpadea y la cuenta regresiva corre); en imagen, quieta.
      */
+    /** La lectura del tablero más nueva que llegó del Sidekick (Bluetooth o internet): "tablero 89 % · 12:24". */
+    fun ultimaLectura(c: Context): String? {
+        val dp = Drive.prefs(c); val vp = c.getSharedPreferences("vigilancia", 0)
+        val (at, soc) = listOf(dp.getLong("sidekick_ms", 0L) to dp.getInt("sidekick_soc", -1),
+            vp.getLong("ultima_soc_ms", 0L) to vp.getInt("ultima_soc", -2)).filter { it.first > 0 && it.second >= -1 }.maxByOrNull { it.first } ?: return null
+        val cal = java.util.Calendar.getInstance(); val hoy = cal.get(java.util.Calendar.DAY_OF_YEAR)
+        cal.timeInMillis = at
+        val fmt = if (cal.get(java.util.Calendar.DAY_OF_YEAR) == hoy) "HH:mm" else "d-MMM HH:mm"
+        val cuando = java.text.SimpleDateFormat(fmt, java.util.Locale("es", "CL")).format(java.util.Date(at)).replace(".", "")
+        return "tablero ${if (soc < 0) "< 10" else "$soc"} % · $cuando"
+    }
+
     fun configure(c: Context, v: BatteryView, live: Boolean) = v.apply {
         val hasCharger = Charger.configured(c)
         val st = Charger.last
@@ -36,6 +48,7 @@ object PilaImagen {
         blink = live && soc != null && soc == Charger.estimatedSoc && Charger.fullUnverified(c)
         base = if (soc != null && soc == Charger.estimatedSoc) Charger.chargeBase(c) else null
         if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; ChargeSummary.from(c).let { fullAt = it.fullAtText(); fullAtPct = it.goal } }
+        if (!compact && !slim) lectura = ultimaLectura(c)
         pauseUntil = ChargePause.until(c)
         liveCountdown = live
         link = if (!hasCharger) null else when {
