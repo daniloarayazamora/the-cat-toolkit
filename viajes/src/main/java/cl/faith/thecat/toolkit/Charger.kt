@@ -424,7 +424,13 @@ object Charger {
      */
     fun readingStillValid(c: Context, at: Long): Boolean {
         if (homeCharging() || at <= prefs(c).getLong("arrival_ms", 0L)) return false
-        val charged = runCatching { ChargeLog(c).all().any { it.optBoolean("en_curso") || it.optLong("inicio") > at || it.optLong("fin") > at } }.getOrDefault(false)
+        // 10-dic: leída durante un viaje = el auto estaba desenchufado; una carga anterior que quedó "en curso" (cargador
+        // fuera del Wi-Fi, nunca se cerró) ya había terminado y no invalida la lectura. Solo cuenta una carga que empezó después.
+        val enViaje = runCatching { Store(c).all().any { t ->
+            val a = t.optLong("inicio", t.optLong("id")); val b = t.optLong("fin", if (Drive.active) System.currentTimeMillis() else a)
+            at in (a - 5 * 60_000L)..(b + 5 * 60_000L) } }.getOrDefault(false)
+        val charged = runCatching { ChargeLog(c).all().any {
+            it.optLong("inicio") > at || (!enViaje && (it.optBoolean("en_curso") || it.optLong("fin") > at)) } }.getOrDefault(false)
         return !charged
     }
 
