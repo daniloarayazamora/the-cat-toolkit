@@ -195,6 +195,22 @@ object Vigilancia {
         return "Batería: $soc % (leída por el Sidekick $ago)."
     }
 
+    /**
+     * 10-dic (pedido del usuario: el diagrama grande mostraba ≈ 100 % con la barrita en 89 %): sin viaje en curso, la
+     * última lectura del tablero que llegó del Sidekick se usa sola como % actual si es más nueva que la base del % y
+     * no hubo carga después (p. ej. si el viaje se cortó al instalar una versión y nunca "terminó").
+     */
+    fun autoSyncFromSidekick(c: Context) {
+        if (Drive.active) return
+        val dp = Drive.prefs(c); val vp = c.getSharedPreferences("vigilancia", 0)
+        val (at, soc) = listOf(dp.getLong("sidekick_ms", 0L) to dp.getInt("sidekick_soc", -1),
+            vp.getLong("ultima_soc_ms", 0L) to vp.getInt("ultima_soc", -1)).filter { it.second in 0..100 }.maxByOrNull { it.first } ?: return
+        if (System.currentTimeMillis() - at > 12 * 3600_000L || !Charger.readingStillValid(c, at)) return
+        val id = runCatching { Store(c).latest()?.optLong("id") }.getOrNull()?.takeIf { it > 0 } ?: System.currentTimeMillis()
+        android.os.Handler(android.os.Looper.getMainLooper()).post { Charger.setArrival(c, soc, id) }
+        Events.init(c); Events.add("batería: $soc % leído por el Sidekick a las ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(at))}: se usa como % actual")
+    }
+
     /** Primera lectura del tablero del viaje: es el % de salida (reemplaza la estimación; no hace falta el panel). */
     private fun departureBattery(c: Context, j: JSONObject, tries: Int = 0) {
         val soc = j.optInt("soc", -1).takeIf { it in 0..100 } ?: return

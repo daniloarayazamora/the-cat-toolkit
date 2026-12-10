@@ -69,6 +69,8 @@ class MainActivity : Activity() {
         list.removeCallbacks(barTick); list.postDelayed(barTick, 5_000)
         Charger.listener = { runOnUiThread { render() } }
         Charger.refreshNow(this)
+        // La última lectura del Sidekick como % actual si es más nueva que la base y no hubo carga (10-dic)
+        Thread { runCatching { Vigilancia.autoSyncFromSidekick(applicationContext) }; runOnUiThread { if (!isFinishing) render() } }.start()
         render()
     }
 
