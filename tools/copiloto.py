@@ -108,44 +108,38 @@ def num(x):
     except (TypeError, ValueError): return None
 
 _geo = None
-def lugar(lat, lon):
-    """Barrio y ciudad aproximados (caché por 0,01°, como tools/ordenar_analisis.py; si falta, OpenStreetMap)."""
+def _direccion(lat, lon):
+    """Partes de la dirección de OpenStreetMap del punto (caché por 0,001°, ~100 m)."""
     global _geo
-    f = os.path.join(A, "geo_cache.json")
+    f = os.path.join(A, "geo_direcciones.json")
     if _geo is None: _geo = json.load(open(f)) if os.path.exists(f) else {}
-    k = f"{lat:.2f},{lon:.2f}"
+    k = f"{lat:.3f},{lon:.3f}"
     if k not in _geo:
-        try:
-            q = urllib.parse.urlencode({"lat": f"{lat:.3f}", "lon": f"{lon:.3f}", "format": "json", "zoom": 16, "accept-language": "es"})
-            r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
-                headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
-            ad = r.get("address", {})
-            _geo[k] = [ad.get("suburb") or ad.get("neighbourhood") or ad.get("quarter"), ad.get("city") or ad.get("town") or ad.get("village")]
-            json.dump(_geo, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
-        except Exception: return "?"
-    b, c = _geo[k]
+        q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 17, "accept-language": "es"})
+        r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
+            headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
+        ad = r.get("address", {})
+        _geo[k] = {x: ad.get(x) for x in ("road", "neighbourhood", "quarter", "suburb", "city", "town", "village")}
+        json.dump(_geo, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
+    return _geo[k]
+
+def lugar(lat, lon):
+    """Sector y ciudad del punto, para que cualquiera se ubique (10-dic, pedido del usuario). Antes: un nombre por celda
+    de 0,01° (~1 km) y el "suburb" de OpenStreetMap, que en Valparaíso es el Almendral para varios cerros. Ahora el
+    cerro o sector ("quarter": Cerro Barón) antes que el sector grande, con caché por ~100 m."""
+    try: ad = _direccion(lat, lon)
+    except Exception: return "?"
+    c = ad.get("city") or ad.get("town") or ad.get("village")
+    b = ad.get("quarter") or ad.get("suburb") or ad.get("neighbourhood")
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
-_fino = None
 def lugar_cerca(lat, lon):
-    """Calle y ciudad de un punto (10-dic: la celda de 0,01° de lugar() mide ~1 km y en los cerros de Valparaíso daba el
-    barrio de otro punto de la celda, p. ej. "Almendral" para una subida por Avenida Alemania). Caché por 0,001°."""
-    global _fino
+    """Calle y ciudad de un punto preciso (cuestas, frenadas, excesos): "Avenida Alemania, Valparaíso"."""
     if lat is None or lon is None: return "?"
-    f = os.path.join(A, "geo_fino.json")
-    if _fino is None: _fino = json.load(open(f)) if os.path.exists(f) else {}
-    k = f"{lat:.3f},{lon:.3f}"
-    if k not in _fino:
-        try:
-            q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 17, "accept-language": "es"})
-            r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
-                headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
-            ad = r.get("address", {})
-            _fino[k] = [ad.get("road"), ad.get("city") or ad.get("town") or ad.get("village")]
-            json.dump(_fino, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
-        except Exception: return lugar(lat, lon)
-    calle, c = _fino[k]
-    return f"{calle}, {c}" if calle and c else lugar(lat, lon)
+    try: ad = _direccion(lat, lon)
+    except Exception: return "?"
+    c = ad.get("city") or ad.get("town") or ad.get("village")
+    return f"{ad['road']}, {c}" if ad.get("road") and c else lugar(lat, lon)
 
 def cuestas_de(filas, vel, tramo=150):
     """La subida más empinada y la bajada más brava (promedio en ≥ 150 m andando), y el perfil de altura del viaje.
