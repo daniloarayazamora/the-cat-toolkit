@@ -79,6 +79,22 @@ class Guard(
         Thread { Thread.sleep(60_000); while (!stopped) { if (cheapNet()) runCatching { uploadReports(false) }; Thread.sleep(10 * 60_000L) } }.apply { isDaemon = true; name = "informes" }.start()
         // Estado en vivo al Moto por Bluetooth cada 10 s (y al tiro cuando cambia algo)
         Thread { Thread.sleep(8_000); while (!stopped) { runCatching { live?.ensure(); publishStatus() }; Thread.sleep(10_000) } }.apply { isDaemon = true; name = "vivo" }.start()
+        // 10-dic (pedido del usuario): aviso al Moto al volver con una versión nueva o tras un reinicio pedido
+        Thread { Thread.sleep(25_000); runCatching { avisarArranque() } }.apply { isDaemon = true; name = "arranque" }.start()
+    }
+
+    private fun avisarArranque() {
+        val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+        @Suppress("DEPRECATION") val code = if (android.os.Build.VERSION.SDK_INT >= 28) info.longVersionCode.toInt() else info.versionCode
+        val sp = ctx.getSharedPreferences("reinicio", 0)
+        val prev = sp.getInt("version", -1)
+        val msgs = mutableListOf<String>()
+        if (prev < code) msgs += "Sidekick actualizado a la versión ${info.versionName}." +
+            (sp.getString("novedades_$code", null)?.takeIf { it.isNotBlank() }?.let { " Novedades: $it" } ?: "")
+        val pedido = sp.getLong("hecho", 0L)
+        if (pedido > sp.getLong("avisado", 0L) && System.currentTimeMillis() - pedido < 15 * 60_000L) msgs += "Sidekick de vuelta tras el reinicio pedido."
+        sp.edit().putInt("version", code).putLong("avisado", pedido).apply()
+        if (msgs.isNotEmpty()) { log(msgs.joinToString(" ")); tellMoto(msgs.joinToString(" ")) }
     }
 
     /**

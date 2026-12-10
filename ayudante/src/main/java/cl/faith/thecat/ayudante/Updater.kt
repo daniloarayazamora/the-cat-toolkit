@@ -67,6 +67,8 @@ class Updater(private val ctx: Context, private val log: (String) -> Unit) {
                 }
             }
             val r = Ready(code, name, m.optString("novedades"), apk)
+            // Para el aviso al Moto cuando quede instalada (10-dic)
+            runCatching { ctx.getSharedPreferences("reinicio", 0).edit().putString("novedades_$code", m.optString("novedades")).apply() }
             ready = r
             log("actualización: versión $code ($name) lista para instalar")
             onReady?.invoke(r)
