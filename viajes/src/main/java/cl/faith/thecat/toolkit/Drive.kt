@@ -500,6 +500,7 @@ object Drive {
 
     fun stop(c: Context) {
         if (!active) return
+        Resaltos.stopTrip()
         saveTrip(ended = true)
         // 3-dic (llegó a Santiago y la pila decía 99 %): si en el viaje llegó alguna lectura del tablero del Sidekick, la
         // llegada es esa lectura menos lo andado desde entonces, al tiro. Si después llega su lectura final, la reemplaza.
@@ -565,8 +566,12 @@ object Drive {
     private val sensors = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             when (e.sensor.type) {
-                Sensor.TYPE_ACCELEROMETER -> engine?.onAccel(e.timestamp / 1_000_000,
-                    vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
+                Sensor.TYPE_ACCELEROMETER -> {
+                    val t = e.timestamp / 1_000_000
+                    engine?.onAccel(t, vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
+                    // Resaltos (10-dic): los dos golpes de los ejes
+                    runCatching { Resaltos.onAccel(app, t, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble(), engine?.speedNow(t), location) }
+                }
                 Sensor.TYPE_PRESSURE -> { pressureHpa = e.values[0]; pressureAlt = SensorManager.getAltitude(SensorManager.PRESSURE_STANDARD_ATMOSPHERE, e.values[0]).toDouble() }
             }
         }
@@ -701,6 +706,7 @@ object Drive {
                     r
                 }
                 main.post { roads.putTile(key, list) }
+                Resaltos.ensureOsm(app, key, OVERPASS)
             } catch (t: Throwable) {
                 Log.w(TAG, "calles $key: ${t.message}")
                 failedUntil[key] = System.currentTimeMillis() + 60_000
@@ -780,6 +786,8 @@ object Drive {
                         Events.add("aviso: $txt"); speak(txt)
                     }
                 }
+                // Resaltos en el camino que viene (10-dic): ventanita, o voz si son 3 o más en el próximo kilómetro
+                Resaltos.tick(app, lastAhead, loc, loc?.takeIf { it.hasSpeed() }?.speed?.toDouble(), voice(app)) { speak(it) }
                 tolls.feed(sample)?.let { c ->
                     Events.add("peaje " + c.plaza.name + ": " + c.pesos + " pesos (" + c.kind + ", " +
                         (if (c.towardAndes) "hacia Los Andes" else "hacia Viña") + ")")
