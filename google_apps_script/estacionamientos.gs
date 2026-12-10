@@ -3,7 +3,7 @@
  *
  * Pestaña "Estacionamientos": una fila por pago, desde los correos de Parking Digital de la App Copec
  * (parking@appcopec.com, "Pago de estacionamiento Parking Digital") y de la app Cenco Malls (appcencomalls@cencosud.cl,
- * "Detalles de tu pago de parking"; sin patente ni código: el Id es el del correo): Fecha, Lugar, Monto, Patente, Boleta, Id.
+ * "Detalles de tu pago de parking"; pagado con ticket, sin patente ni código: el Id es el del correo): Fecha, Lugar, Monto, Patente, Boleta, Id.
  * La boleta PDF del correo se guarda en Drive (Boletas/Estacionamientos).
  * El aviso de Copec Pay ("Compra en Parking Digital") es el mismo pago: no se cuenta.
  * Corre todos los días con las boletas. En los resúmenes por correo se resta del neto; para comparar con el
@@ -52,7 +52,7 @@ function actualizarEstacionamientos() {
     const n = sh.getLastRow() - 1, rango = sh.getRange(2, 1, n, COLS_ESTAC.length);
     const vals = rango.getValues(), filasT = rango.getFormulas().map((fo, i) => fo.map((x, j) => x || vals[i][j]));
     const fmt = d => d instanceof Date ? Utilities.formatDate(d, 'America/Santiago', 'yyyy-MM-dd HH:mm') : String(d);
-    const limpias = filasT.filter(f => Number(f[2]) > 0).map(f => [fmt(f[0])].concat(f.slice(1)))
+    const limpias = filasT.filter(f => Number(f[2]) > 0).map(f => [fmt(f[0]), f[1], f[2], f[3] || (/^cenco:/.test(f[5]) ? 'Ticket' : ''), f[4], f[5]])
       .sort((a, b) => a[0].localeCompare(b[0]));
     rango.clearContent();
     if (limpias.length) {
@@ -79,14 +79,14 @@ function parkingCopec(html) {
            lugar: lugar ? lugar[1].trim() : '', id: 'parking:' + tx[1] };
 }
 
-/** Pago de parking de Cenco Malls (HTML del correo) → { fecha, lugar, monto, patente: '', id }. */
+/** Pago de parking de Cenco Malls (HTML del correo) → { fecha, lugar, monto, patente: 'Ticket', id }: se paga con el ticket, sin patente. */
 function parkingCenco(html, idCorreo) {
   const t = String(html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
   const fh = /Fecha y hora\s+(\d{2})\/(\d{2})\/(\d{4})\s+a las\s+(\d{1,2}:\d{2})/i.exec(t);
   const total = /Total Pagado\s+(?:CLP\s+)?\$\s?([\d.]+)/i.exec(t);
   if (!fh || !total) return null;
   const lugar = /Mall\s+(.+?)\s+Tarjeta/.exec(t);
-  return { fecha: `${fh[3]}-${fh[2]}-${fh[1]} ${fh[4].padStart(5, '0')}`, monto: parseInt(total[1].replace(/\./g, ''), 10), patente: '',
+  return { fecha: `${fh[3]}-${fh[2]}-${fh[1]} ${fh[4].padStart(5, '0')}`, monto: parseInt(total[1].replace(/\./g, ''), 10), patente: 'Ticket',
            lugar: lugar ? lugar[1].trim() : 'Cenco Malls', id: 'cenco:' + idCorreo };
 }
 
