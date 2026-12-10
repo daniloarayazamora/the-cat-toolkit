@@ -126,6 +126,27 @@ def lugar(lat, lon):
     b, c = _geo[k]
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
+_fino = None
+def lugar_cerca(lat, lon):
+    """Calle y ciudad de un punto (10-dic: la celda de 0,01° de lugar() mide ~1 km y en los cerros de Valparaíso daba el
+    barrio de otro punto de la celda, p. ej. "Almendral" para una subida por Avenida Alemania). Caché por 0,001°."""
+    global _fino
+    if lat is None or lon is None: return "?"
+    f = os.path.join(A, "geo_fino.json")
+    if _fino is None: _fino = json.load(open(f)) if os.path.exists(f) else {}
+    k = f"{lat:.3f},{lon:.3f}"
+    if k not in _fino:
+        try:
+            q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 17, "accept-language": "es"})
+            r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
+                headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
+            ad = r.get("address", {})
+            _fino[k] = [ad.get("road"), ad.get("city") or ad.get("town") or ad.get("village")]
+            json.dump(_fino, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
+        except Exception: return lugar(lat, lon)
+    calle, c = _fino[k]
+    return f"{calle}, {c}" if calle and c else lugar(lat, lon)
+
 def cuestas_de(filas, vel, tramo=150):
     """La subida más empinada y la bajada más brava (promedio en ≥ 150 m andando), y el perfil de altura del viaje.
     La altura sale de integrar la pendiente del Moto por la distancia GPS (la altura del GPS salta mucho)."""
@@ -163,7 +184,7 @@ def cuestas_de(filas, vel, tramo=150):
         pot = [filas[x]["pot"] for x in range(i, j + 1) if filas[x]["pot"] is not None]
         vs = [vel[x] for x in range(i, j + 1) if vel[x] is not None]
         out[k] = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"),
-                      lugar=lugar(f["lat"], f["lon"]) if f["lat"] is not None else "?",
+                      lugar=lugar_cerca(f["lat"], f["lon"]) if f["lat"] is not None else "?",
                       grados=round(abs(math.degrees(math.atan(gi))), 1), largo_m=round(dist[j] - dist[i]), desnivel_m=round(abs(elev[j] - elev[i])),
                       vel=round(sum(vs) / len(vs)) if vs else None, potencia_pct=round(sum(pot) / len(pot)) if len(pot) >= 5 else None,
                       _km0=round(dist[i] / 1000, 3), _km1=round(dist[j] / 1000, 3), _lat=f["lat"], _lon=f["lon"])
@@ -207,7 +228,7 @@ def analizar(path):
         if a is not None and b is not None and 1 <= dtt <= 3 and max(a, b) > 15:
             g = (b - a) / 3.6 / dtt
             ev = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"), de=round(a), a=round(b), ms2=round(abs(g), 1), _i=i,
-                      lugar=lugar(filas[i]["lat"], filas[i]["lon"]) if filas[i]["lat"] else "?",
+                      lugar=lugar_cerca(filas[i]["lat"], filas[i]["lon"]) if filas[i]["lat"] else "?",
                       pendiente_grados=round(math.degrees(math.atan(filas[i]["pend"] / 100)), 1) if filas[i]["pend"] is not None else None)
             if g <= -3.5: frenadas.append(ev); i += 8; continue
             if g >= 3.0: acel.append(ev); i += 8; continue
@@ -225,7 +246,7 @@ def analizar(path):
     if peor:
         i0 = peor[1]; f = filas[i0]
         exceso_dib = dict(_lat=f["lat"], _lon=f["lon"], hora=dt.datetime.fromtimestamp(f["t"], TZ).strftime("%H:%M"),
-                          lugar=lugar(f["lat"], f["lon"]) if f["lat"] else "?", _curva=curva(i0, 40, 40),
+                          lugar=lugar_cerca(f["lat"], f["lon"]) if f["lat"] else "?", _curva=curva(i0, 40, 40),
                           _limite=[[round(filas[j]["t"] - f["t"]), filas[j]["lim"]] for j in range(max(0, i0 - 40), min(len(filas), i0 + 41)) if filas[j]["lim"]])
     cuestas = cuestas_de(filas, vel)
     ruta, ult = [], None
