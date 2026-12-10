@@ -205,7 +205,13 @@ object Vigilancia {
         val dp = Drive.prefs(c); val vp = c.getSharedPreferences("vigilancia", 0)
         val (at, soc) = listOf(dp.getLong("sidekick_ms", 0L) to dp.getInt("sidekick_soc", -1),
             vp.getLong("ultima_soc_ms", 0L) to vp.getInt("ultima_soc", -1)).filter { it.second in 0..100 }.maxByOrNull { it.first } ?: return
-        if (System.currentTimeMillis() - at > 12 * 3600_000L || !Charger.readingStillValid(c, at)) return
+        if (System.currentTimeMillis() - at > 12 * 3600_000L) return
+        val problem = Charger.readingProblem(c, at)
+        if (problem != null) {
+            if (vp.getLong("autosync_avisado", 0L) != at) { vp.edit().putLong("autosync_avisado", at).apply()
+                Events.init(c); Events.add("batería: la lectura del Sidekick ($soc %) no se usa como % actual: $problem") }
+            return
+        }
         val id = runCatching { Store(c).latest()?.optLong("id") }.getOrNull()?.takeIf { it > 0 } ?: System.currentTimeMillis()
         android.os.Handler(android.os.Looper.getMainLooper()).post { Charger.setArrival(c, soc, id) }
         Events.init(c); Events.add("batería: $soc % leído por el Sidekick a las ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(at))}: se usa como % actual")

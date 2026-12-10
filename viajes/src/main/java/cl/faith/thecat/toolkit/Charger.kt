@@ -422,16 +422,18 @@ object Charger {
      * ¿Una lectura del tablero hecha a las [at] sirve como % actual? (3-dic) Sí si es más nueva que el último % confirmado
      * (llegada, Indicar %, lectura anterior), no se ha cargado desde entonces y no está cargando ahora en la casa.
      */
-    fun readingStillValid(c: Context, at: Long): Boolean {
-        if (homeCharging() || at <= prefs(c).getLong("arrival_ms", 0L)) return false
-        // 10-dic: leída durante un viaje = el auto estaba desenchufado; una carga anterior que quedó "en curso" (cargador
-        // fuera del Wi-Fi, nunca se cerró) ya había terminado y no invalida la lectura. Solo cuenta una carga que empezó después.
-        val enViaje = runCatching { Store(c).all().any { t ->
-            val a = t.optLong("inicio", t.optLong("id")); val b = t.optLong("fin", if (Drive.active) System.currentTimeMillis() else a)
-            at in (a - 5 * 60_000L)..(b + 5 * 60_000L) } }.getOrDefault(false)
-        val charged = runCatching { ChargeLog(c).all().any {
-            it.optLong("inicio") > at || (!enViaje && (it.optBoolean("en_curso") || it.optLong("fin") > at)) } }.getOrDefault(false)
-        return !charged
+    fun readingStillValid(c: Context, at: Long): Boolean = readingProblem(c, at) == null
+
+    /**
+     * Por qué una lectura del tablero de las [at] NO sirve como % actual (null = sirve). 10-dic (pedido del usuario: la
+     * lectura del Sidekick es exacta y manda): solo la invalida una carga que empezó después, o el cargador cargando ahora.
+     * Una carga que quedó "en curso" sin respuesta del cargador (fuera del Wi-Fi, nunca se cerró) no la bloquea.
+     */
+    fun readingProblem(c: Context, at: Long): String? {
+        if (homeCharging()) return "el cargador está cargando ahora"
+        if (at <= prefs(c).getLong("arrival_ms", 0L)) return "hay un % confirmado más nuevo"
+        val after = runCatching { ChargeLog(c).all().any { it.optLong("inicio") > at } }.getOrDefault(false)
+        return if (after) "hubo una carga después" else null
     }
 
     /** Si no hay % estimado, sacarlo del historial (al partir un viaje, para saber con cuánto sale). */
