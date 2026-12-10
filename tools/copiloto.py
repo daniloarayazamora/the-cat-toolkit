@@ -126,11 +126,15 @@ def _direccion(lat, lon):
 def lugar(lat, lon):
     """Sector y ciudad del punto, para que cualquiera se ubique (10-dic, pedido del usuario). Antes: un nombre por celda
     de 0,01° (~1 km) y el "suburb" de OpenStreetMap, que en Valparaíso es el Almendral para varios cerros. Ahora el
-    cerro o sector ("quarter": Cerro Barón) antes que el sector grande, con caché por ~100 m."""
+    barrio (La Puntilla) o el cerro o sector antes que el sector grande, con caché por ~100 m."""
     try: ad = _direccion(lat, lon)
     except Exception: return "?"
     c = ad.get("city") or ad.get("town") or ad.get("village")
-    b = ad.get("quarter") or ad.get("suburb") or ad.get("neighbourhood")
+    # El barrio ("neighbourhood": La Puntilla) es lo más preciso; si es un nombre genérico ("Segundo Sector") o una
+    # población poco conocida con un sector conocido encima, el cerro o sector ("quarter": Placeres Bajo)
+    n = ad.get("neighbourhood")
+    if n and re.search(r"\bsector\b|\betapa\b|^(población|villa|conjunto)\b", n, re.I) and (ad.get("quarter") or ad.get("suburb")): n = None
+    b = n or ad.get("quarter") or ad.get("suburb")
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
 def lugar_cerca(lat, lon):
