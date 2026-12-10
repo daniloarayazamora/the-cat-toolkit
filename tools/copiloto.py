@@ -114,27 +114,31 @@ def _direccion(lat, lon):
     f = os.path.join(A, "geo_direcciones.json")
     if _geo is None: _geo = json.load(open(f)) if os.path.exists(f) else {}
     k = f"{lat:.3f},{lon:.3f}"
-    if k not in _geo:
+    if "state" not in _geo.get(k, {}):
         q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 17, "accept-language": "es"})
         r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
             headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
         ad = r.get("address", {})
-        _geo[k] = {x: ad.get(x) for x in ("road", "neighbourhood", "quarter", "suburb", "city", "town", "village")}
+        _geo[k] = {x: ad.get(x) for x in ("road", "neighbourhood", "quarter", "suburb", "city", "town", "village", "state")}
         json.dump(_geo, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
     return _geo[k]
 
 def lugar(lat, lon):
-    """Sector y ciudad del punto, para que cualquiera se ubique (10-dic, pedido del usuario). Antes: un nombre por celda
-    de 0,01° (~1 km) y el "suburb" de OpenStreetMap, que en Valparaíso es el Almendral para varios cerros. Ahora el
-    barrio (La Puntilla) o el cerro o sector antes que el sector grande, con caché por ~100 m."""
+    """Dónde partió o terminó un viaje, para que cualquiera se ubique (10-dic, pedido del usuario):
+    - Santiago: "barrio, comuna" (Plaza Italia, Providencia) o solo la comuna.
+    - Resto (Valparaíso, Viña…): "barrio, cerro o sector" (La Puntilla, Cerro Barón) o "cerro o sector, ciudad".
+    El barrio se omite si es genérico ("Segundo Sector", "Población …"). Datos de OpenStreetMap, caché por ~100 m."""
     try: ad = _direccion(lat, lon)
     except Exception: return "?"
     c = ad.get("city") or ad.get("town") or ad.get("village")
-    # El barrio ("neighbourhood": La Puntilla) es lo más preciso; si es un nombre genérico ("Segundo Sector") o una
-    # población poco conocida con un sector conocido encima, el cerro o sector ("quarter": Placeres Bajo)
-    n = ad.get("neighbourhood")
-    if n and re.search(r"\bsector\b|\betapa\b|^(población|villa|conjunto)\b", n, re.I) and (ad.get("quarter") or ad.get("suburb")): n = None
-    b = n or ad.get("quarter") or ad.get("suburb")
+    n = re.sub(r"^Barrio\s+", "", ad.get("neighbourhood") or "")
+    if not n or re.search(r"\bsector\b|\betapa\b|^(población|villa|conjunto)\b", n, re.I): n = None
+    if "Metropolitana" in (ad.get("state") or ""):
+        zona = ad.get("suburb") or c                     # la comuna (OSM la pone en suburb o en city)
+        return f"{n}, {zona}" if n and zona and n != zona else (zona or n or "?")
+    zona = ad.get("quarter") or ad.get("suburb")
+    if n and zona and n != zona: return f"{n}, {zona}"
+    b = zona or n
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
 def lugar_cerca(lat, lon):
