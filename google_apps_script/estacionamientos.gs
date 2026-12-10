@@ -79,7 +79,29 @@ function cargarMovimientosAuto(d) {
   const cols = ['Fecha', 'Entidad', 'Concepto', 'Monto', 'Categoría', 'Nota', 'Archivo'];
   const mv = hoja(libro, 'Movimientos auto', cols);
   if (mv.getLastRow() > 1) mv.getRange(2, 1, mv.getLastRow() - 1, cols.length).clearContent();
-  const filas = (d.movimientos || []).slice().sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  let filas = (d.movimientos || []).slice();
+  // 10-dic (pedido del usuario): una carga de la cartola cuenta solo si tiene su factura en Boletas (mismo monto, ±3 días)
+  const bol = libro.getSheetByName('Boletas');
+  const facturas = [];
+  if (bol && bol.getLastRow() > 1) {
+    const dat = bol.getRange(1, 1, bol.getLastRow(), bol.getLastColumn()).getValues(), h = dat.shift(), c = n => h.indexOf(n);
+    dat.forEach(r => { const t = Number(r[c('Total')]); const f = fechaTexto(r[c('Inicio')]).slice(0, 10);
+      if (t > 0 && f) facturas.push({ t, f, que: [r[c('Proveedor')], r[c('Boleta')]].filter(String).join(' ') }); });
+  }
+  const dias = (a, b) => Math.abs(new Date(a + 'T12:00:00') - new Date(b + 'T12:00:00')) / 86400000;
+  let sinFactura = 0;
+  filas = filas.filter(r => {
+    if (r[4] !== 'Carga') return true;
+    const fa = facturas.find(x => Math.abs(x.t - Number(r[3])) <= 1 && dias(x.f, String(r[0]).slice(0, 10)) <= 3);
+    if (!fa) { sinFactura++; return false; }
+    r[5] = 'con factura (ya en Boletas): ' + fa.que; return true;
+  });
+  // Pagos a Bci Seguros por su portal (comprobante por correo): seguro del auto y SOAP; no se repiten si ya están en la cartola
+  segurosBci().forEach(p => {
+    if (filas.some(r => r[4] === 'Seguro' && Number(r[3]) === p.monto && dias(String(r[0]).slice(0, 10), p.fecha) <= 5)) return;
+    filas.push([p.fecha, 'Bci Seguros (correo)', p.concepto, p.monto, 'Seguro', p.nota, p.tx]);
+  });
+  filas.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
   if (filas.length) {
     mv.getRange(2, 1, filas.length, 1).setNumberFormat('@');
     mv.getRange(2, 1, filas.length, cols.length).setValues(filas);
@@ -96,7 +118,22 @@ function cargarMovimientosAuto(d) {
   const todas = quedan.concat(nuevas);
   if (todas.length) { sh.getRange(2, 1, todas.length, 1).setNumberFormat('@'); sh.getRange(2, 1, todas.length, COLS_ESTAC.length).setValues(todas); }
   ordenarEstacionamientos(sh);
-  return { movimientos: filas.length, estacionamientos: nuevas.length, yaPorCorreo: (d.estacionamientos || []).length - nuevas.length };
+  return { movimientos: filas.length, cargasSinFactura: sinFactura, estacionamientos: nuevas.length, yaPorCorreo: (d.estacionamientos || []).length - nuevas.length };
+}
+
+/** Comprobantes del portal de pagos de Bci Seguros → [{ fecha, monto, tx, concepto, nota }] (SOAP si la transacción empieza con SOAP). */
+function segurosBci() {
+  const out = [];
+  GmailApp.search('from:recaudacionweb@bciseguros.cl', 0, 100).forEach(th => th.getMessages().forEach(m => {
+    const t = m.getPlainBody().replace(/[|*]/g, ' ').replace(/\s+/g, ' ');
+    const tx = /\b((?:SOAP\d*|P)_\d+)\b/.exec(t) || /N[°º] ?Transacci[oó]n:?\s+([A-Z0-9]*_[A-Z0-9_]+)/i.exec(t);
+    const mo = /Monto (?:pagado|aprobado):?\s+\$\s?([\d.]+)/i.exec(t) || /\$\s?([\d.]+)/.exec(t);
+    if (!tx || !mo) return;
+    const soap = /^SOAP/i.test(tx[1]);
+    out.push({ fecha: Utilities.formatDate(m.getDate(), 'America/Santiago', 'yyyy-MM-dd'), monto: parseInt(mo[1].replace(/\./g, ''), 10),
+      tx: tx[1], concepto: soap ? 'SOAP (Bci Seguros)' : 'Prima seguro del auto (Bci Seguros, vía Marsh)', nota: 'comprobante por correo' });
+  }));
+  return out;
 }
 
 /** Comprobante de Parking Digital (HTML del correo) → { fecha "AAAA-MM-DD HH:MM", lugar, monto, patente, id }. */

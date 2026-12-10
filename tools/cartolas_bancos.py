@@ -22,8 +22,10 @@ CATEGORIAS = [
     ('Estacionamiento', r'PARKING|PARKEN|ESTACIONAM|PARQU[IÍ]METR|PARQUEADERO|\bPARK\b', 'en la pestaña Estacionamientos'),
     ('Crédito', r'SANTANDER CONSUMER', '¿cuota del crédito del auto? (no se resta del neto hasta confirmarlo)'),
     ('Revisar', r'PJ ONECLICK', 'no reconocido: revisar (no se cuenta)'),
-    ('Carga', r'ENEL ?X|VOLTEX|\bENEX\b|ELECTROLINERA|CARGA VEHIC', 'ya está en Boletas / Cargas'),
+    ('Carga', r'ENEL ?X|VOLTEX|\bENEX\b|ELECTROLINERA|CARGA VEHIC', 'solo si tiene factura en Boletas (la planilla quita las demás)'),
     ('Accesorios/insumos', r'AUTOPLANET', 'accesorios e insumos del auto'),
+    ('Auto (EAuto)', r'EAUTO', 'pago a EAuto SpA por el auto'),
+    ('Seguro', r'BCI SEGUROS', 'seguro del auto o SOAP (Bci Seguros)'),
     ('Peaje', r'AUTOPISTA|RUTA ?PASS|COSTANERA|VESPUCIO|AUTOPASE|PEAJE|\bTAG\b', 'ya está en Peajes si llegó la boleta'),
 ]
 FUERA = r'PARKING DIGITAL|\bPRONTO\b'          # Parking Digital: ya llega por correo (con la fecha del ticket); Pronto: tienda de Copec, no peaje
