@@ -134,7 +134,11 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
             val color = if (age < 120_000) BT_BLUE else Color.GRAY
             // Solo vale lo de un anuncio reciente en que el Sidekick está leyendo los números del tablero
             val reading = s != null && age < 120_000 && s.optBoolean("lee")
-            val soc = if (reading && s!!.has("tablero_soc")) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"
+            // 10-dic (pedido del usuario): la pila muestra la última lectura del tablero que llegó del Sidekick, aunque sea
+            // vieja (en gris si no está leyendo ahora); "--" solo si nunca llegó ninguna
+            val pr = c.getSharedPreferences("vigilancia", 0)
+            val soc = if (pr.contains("ultima_soc")) pr.getInt("ultima_soc", 0).let { if (it < 0) "< 10" else "$it" }
+                else if (s?.has("tablero_soc") == true) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"
             val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
             // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)
             val phone = if (s != null && age < 600_000) s.optInt("bateria").let { b ->

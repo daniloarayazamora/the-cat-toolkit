@@ -124,7 +124,14 @@ object CarPhoneWatch {
         // Para la barrita (3-dic): batería del tablero con la hora de su lectura (-1 = "--", bajo 10 %) y la velocidad leída en el último minuto
         if (d[0].toInt() == 2 && d.size >= 10) {
             val soc = d[3].toInt() and 255
-            if (soc != 255) j.put("tablero_soc", if (soc == 254) -1 else soc).put("tablero_ms", minuteAt(d[4].toInt() and 255, d[5].toInt() and 255, now))
+            if (soc != 255) {
+                val ms = minuteAt(d[4].toInt() and 255, d[5].toInt() and 255, now)
+                j.put("tablero_soc", if (soc == 254) -1 else soc).put("tablero_ms", ms)
+                // 10-dic (pedido del usuario): la última lectura recibida queda guardada aparte para la barrita, aunque
+                // los estados siguientes no traigan lectura
+                val pr = c.getSharedPreferences("vigilancia", 0)
+                if (ms >= pr.getLong("ultima_soc_ms", 0L)) pr.edit().putInt("ultima_soc", if (soc == 254) -1 else soc).putLong("ultima_soc_ms", ms).apply()
+            }
             if (d.size >= 11 && (d[10].toInt() and 255) != 255) j.put("vel", d[10].toInt() and 255)
             // Byte 11 (7-dic, solo por el enlace en vivo): anillo Power/Charge del tablero (0–100 Power, 101–201 Charge)
             if (d.size >= 12 && (d[11].toInt() and 255) != 255) (d[11].toInt() and 255).let { r ->
