@@ -18,6 +18,8 @@ import kotlin.math.sqrt
  *
  * 10-dic noche, pedido del usuario: se borró todo lo medido y se parte de cero. PRIMERO se miden 100 resaltos del mapa
  * (calibración); mientras tanto no se detecta nada por cuenta propia ni se descartan los del mapa. Desde el 100, sí.
+ * Cada resalto del mapa medido toma su nivel (bajo, medio, alto) de sus propias pasadas comparadas con el golpe típico
+ * de los medidos (desde 10); el tipo del mapa solo se usa mientras no se ha medido.
  *
  * DETECCIÓN (acelerómetro del Moto, ~50 Hz, en el soporte): la aceleración vertical (sobre la gravedad promedio) da
  * dos golpes seguidos, uno por eje, separados por distancia entre ejes / velocidad (e-JS1: 2,39 m), y antes la calle
@@ -69,11 +71,12 @@ object Resaltos {
         val learned get() = hits > 0 || misses > 0
         val mediana get() = if (idx.isEmpty()) null else idx.sorted()[idx.size / 2]
         fun nivel(): Nivel {
-            mediana?.let { m ->
-                val ref = calibMedian()
-                val alto = ref?.times(1.6) ?: ALTO_IDX; val medio = ref?.times(0.6) ?: MEDIO_IDX
-                return if (m >= alto) Nivel.ALTO else if (m >= medio) Nivel.MEDIO else Nivel.BAJO
-            }
+            val m = mediana; val ref = refMedian()
+            // Medido y con referencia (10 o más del mapa medidos): bajo, medio o alto comparado con el típico
+            if (m != null && ref != null) return if (m >= ref * 1.6) Nivel.ALTO else if (m >= ref * 0.6) Nivel.MEDIO else Nivel.BAJO
+            // Detectado por cuenta propia sin referencia (no debería pasar: se detecta desde 100 medidos)
+            if (m != null && osm == null) return if (m >= ALTO_IDX) Nivel.ALTO else if (m >= MEDIO_IDX) Nivel.MEDIO else Nivel.BAJO
+            // Aún sin medir: lo que dice el tipo del mapa, provisorio
             return when (osm) { "bump" -> Nivel.ALTO; "cushion" -> Nivel.BAJO; else -> Nivel.MEDIO }
         }
         /**
@@ -110,6 +113,13 @@ object Resaltos {
         if (calib.size < CALIB_MIN) null else calib.map { it.idx }.sorted()[calib.size / 4] * 0.5
     }
     fun calibCount(): Int = synchronized(lock) { calib.size }
+    /**
+     * Para el nivel (bajo, medio, alto) de cada resalto medido: el golpe típico de los medidos del mapa, ya desde 10
+     * (10-dic noche, pedido del usuario: el mapa solo da la ubicación, el nivel sale de medirlos).
+     */
+    fun refMedian(): Double? = synchronized(lock) {
+        if (calib.size < 10) null else calib.map { it.idx }.sorted()[calib.size / 2]
+    }
 
     // Vertical de los últimos ~12 s (reloj desde el encendido): para medir el golpe al pasar por uno del mapa
     private val vbuf = ArrayDeque<Pair<Long, Double>>()
@@ -131,6 +141,11 @@ object Resaltos {
             val a = JSONArray()
             for (k in calib) a.put(JSONObject().put("id", k.id).put("peak", k.peak).put("v", k.v).put("idx", k.idx).put("ts", k.ts))
             runCatching { calibFile(c).writeText(a.toString()) }
+            // El nivel de este resalto sale de sus propias pasadas (mediana), no del tipo que dice el mapa
+            val l = learned.firstOrNull { it.id == r.id } ?: learned.firstOrNull { meters(r.lat, r.lon, it.lat, it.lon) < MERGE_M }
+                ?: R("r" + System.currentTimeMillis(), r.lat, r.lon, osm = r.osm).also { learned += it }
+            l.hits++; l.idx += idx; l.last = System.currentTimeMillis()
+            save(c)
         }
         runCatching {
             val f = File(c.getExternalFilesDir(null) ?: c.filesDir, "resaltos_calib.csv")
