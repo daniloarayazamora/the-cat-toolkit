@@ -56,6 +56,9 @@ function enviar(tipo, desde, hasta, prueba) {
   const ingresos = filas(libro.getSheetByName('Ingresos'), true);
   const bencina = filas(libro.getSheetByName('Bencina equivalente'), true);
   const estac = filas(libro.getSheetByName('Estacionamientos'), true);
+  // 10-dic (confirmado por el usuario): crédito del auto (Santander Consumer), seguro, pagos a EAuto y accesorios, de la
+  // pestaña Movimientos auto (cartolas + comprobantes por correo)
+  const movs = filas(libro.getSheetByName('Movimientos auto'), true);
   const tips = tipo === 'semana' ? seccionTips(filas(libro.getSheetByName('Tips'), true), cargas, desde, hasta, tz) : null;
 
   // Período anterior: semana anterior, mes anterior o año anterior
@@ -91,18 +94,21 @@ function enviar(tipo, desde, hasta, prueba) {
     fila('Fuera', n1(c.fuera) + ' kWh', n1(cAnt.fuera) + ' kWh') +
     fila('Tiempo cargando', horas(c.horas * 60), horas(cAnt.horas * 60)));
   // Balance: lo que ganó el auto (Uber, DiDi) y lo que costó su energía, del período y desde el comienzo
-  const b = balance(ingresos, cargas, desde, hasta, bencina, estac), bAnt = balance(ingresos, cargas, ant[0], ant[1], bencina, estac);
-  const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta, bencina, estac);
+  const b = balance(ingresos, cargas, desde, hasta, bencina, estac, movs), bAnt = balance(ingresos, cargas, ant[0], ant[1], bencina, estac, movs);
+  const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta, bencina, estac, movs);
   html += tabla('💰 Balance', columnas,
     fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing)) +
     fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
     (b.est || bAnt.est ? fila('Estacionamientos', pesos(b.est), pesos(bAnt.est)) : '') +
-    fila('<b>Neto</b>', signo(b.ing - b.gas - b.est), signo(bAnt.ing - bAnt.gas - bAnt.est)) +
+    (b.cre || bAnt.cre ? fila('Crédito del auto', pesos(b.cre), pesos(bAnt.cre)) : '') +
+    (b.otr || bAnt.otr ? fila('Seguro, accesorios y otros', pesos(b.otr), pesos(bAnt.otr)) : '') +
+    fila('<b>Neto</b>', signo(neto(b)), signo(neto(bAnt))) +
     fila('Bencina que habría gastado un Kia Morning', pesos(b.ben), pesos(bAnt.ben)) +
     fila('<b>Ahorro vs bencina</b>', signo(b.ben - b.gas), signo(bAnt.ben - bAnt.gas)));
   html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
     `gasto en energía <b>${pesos(bTot.gas)}</b>` + (bTot.est ? ` · estacionamientos <b>${pesos(bTot.est)}</b>` : '') +
-    ` · neto ${signo(bTot.ing - bTot.gas - bTot.est)} · ` +
+    (bTot.cre ? ` · crédito <b>${pesos(bTot.cre)}</b>` : '') + (bTot.otr ? ` · seguro y otros <b>${pesos(bTot.otr)}</b>` : '') +
+    ` · neto ${signo(neto(bTot))} · ` +
     `ahorro vs bencina ${signo(bTot.ben - bTot.gas)} (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
   if (tips) html += tips.html;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
@@ -110,7 +116,7 @@ function enviar(tipo, desde, hasta, prueba) {
     `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
 
   const para = Session.getEffectiveUser().getEmail();
-  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(b.ing - b.gas - b.est)}` +
+  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(neto(b))}` +
     (tips && tips.nota !== null ? ` · nota ${tips.nota > 0 ? '+' : ''}${tips.nota}` : '');
   MailApp.sendEmail({ to: para, subject: asunto, htmlBody: html });
   console.log('Enviado a %s: %s (viajes %s, cargas %s). Cuota restante hoy: %s',
@@ -179,14 +185,19 @@ function resumenViajes(fs) {
 
 /** Ganancias (pestaña Ingresos), gasto en energía (columna Costo de Cargas) y estacionamientos en [desde, hasta).
  *  Los estacionamientos no entran en el ahorro vs bencina: un auto a bencina paga lo mismo. */
-function balance(ingresos, cargas, desde, hasta, bencina, estac) {
+function balance(ingresos, cargas, desde, hasta, bencina, estac, movs) {
+  const mv = cats => (movs || []).filter(f => cats.includes(String(f['Categoría'])) && entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0);
   return {
+    cre: mv(['Crédito']),
+    otr: mv(['Seguro', 'Auto (EAuto)', 'Accesorios/insumos']),
     est: (estac || []).filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
     ben: (bencina || []).filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
     ing: ingresos.filter(f => entre(f['Fecha'], desde, hasta)).reduce((s, f) => s + num(f['Monto']), 0),
     gas: cargas.filter(f => entre(f['Inicio'], desde, hasta)).reduce((s, f) => s + num(f['Costo']), 0),
   };
 }
+/** Lo que deja el auto: ganancias menos energía, estacionamientos, crédito, seguro y otros. */
+function neto(b) { return b.ing - b.gas - b.est - (b.cre || 0) - (b.otr || 0); }
 /** Monto en negrita: verde si es a favor (ahorro, ganancia), rojo si es en contra. */
 function signo(x) { return `<b style="color:${x >= 0 ? '#1e8e3e' : '#d93025'}">${x > 0 ? '+' : ''}${pesos(x)}</b>`; }
 function pesos(x) { return (x < 0 ? '−$' : '$') + Math.round(Math.abs(x)).toLocaleString('es-CL'); }

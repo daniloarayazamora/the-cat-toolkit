@@ -20,7 +20,7 @@ CARPETA = os.path.expanduser('~/Drive/The Cat Toolkit/Banco/Cartolas')
 # (categoría, patrón, nota). Lo que calza con "fuera" no se toma.
 CATEGORIAS = [
     ('Estacionamiento', r'PARKING|PARKEN|ESTACIONAM|PARQU[IÍ]METR|PARQUEADERO|\bPARK\b', 'en la pestaña Estacionamientos'),
-    ('Crédito', r'SANTANDER CONSUMER', '¿cuota del crédito del auto? (no se resta del neto hasta confirmarlo)'),
+    ('Crédito', r'SANTANDER CONSUMER', 'cuota del crédito del auto (se resta del neto)'),
     ('Revisar', r'PJ ONECLICK', 'no reconocido: revisar (no se cuenta)'),
     ('Carga', r'ENEL ?X|VOLTEX|\bENEX\b|ELECTROLINERA|CARGA VEHIC', 'solo si tiene factura en Boletas (la planilla quita las demás)'),
     ('Accesorios/insumos', r'AUTOPLANET', 'accesorios e insumos del auto'),
