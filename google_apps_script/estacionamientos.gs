@@ -2,40 +2,64 @@
  * The Cat – estacionamientos pagados (Google Apps Script de la planilla).
  *
  * Pestaña "Estacionamientos": una fila por pago, desde los correos de Parking Digital de la App Copec
- * (parking@appcopec.com, "Pago de estacionamiento Parking Digital"): Fecha, Lugar, Monto, Patente, Boleta, Id.
+ * (parking@appcopec.com, "Pago de estacionamiento Parking Digital") y de la app Cenco Malls (appcencomalls@cencosud.cl,
+ * "Detalles de tu pago de parking"; sin patente ni código: el Id es el del correo): Fecha, Lugar, Monto, Patente, Boleta, Id.
  * La boleta PDF del correo se guarda en Drive (Boletas/Estacionamientos).
  * El aviso de Copec Pay ("Compra en Parking Digital") es el mismo pago: no se cuenta.
  * Corre todos los días con las boletas. En los resúmenes por correo se resta del neto; para comparar con el
  * Kia Morning no cuenta (un auto a bencina paga el mismo estacionamiento).
  */
 
+const ESTAC_DESDE = '2025/05/01';   // el auto es nuevo desde mayo de 2025
 const COLS_ESTAC = ['Fecha', 'Lugar', 'Monto', 'Patente', 'Boleta', 'Id'];
 
 function actualizarEstacionamientos() {
   const t0 = Date.now();
   const sh = hoja(SpreadsheetApp.getActiveSpreadsheet(), 'Estacionamientos', COLS_ESTAC);
   const vistos = new Set(sh.getLastRow() > 1 ? sh.getRange(2, 6, sh.getLastRow() - 1, 1).getValues().map(r => String(r[0])) : []);
+  const props = PropertiesService.getScriptProperties();
+  const leidos = new Set(JSON.parse(props.getProperty('ESTAC_CORREOS') || '[]'));     // correos ya leídos
   const nuevas = [], errores = [];
   let pendientes = 0;
-  for (const id of gmailBuscar(`from:parking@appcopec.com after:${DESDE_GMAIL}`)) {
-    if (vistos.has('correo:' + id)) continue;
+  const fuentes = [
+    { q: `from:parking@appcopec.com after:${ESTAC_DESDE}`, leer: m => parkingCopec(m.html) },
+    { q: `from:appcencomalls@cencosud.cl subject:"Detalles de tu pago" after:${ESTAC_DESDE}`, leer: m => parkingCenco(m.html, m.id) },
+  ];
+  for (const f of fuentes) for (const id of gmailBuscar(f.q)) {
+    if (leidos.has(id)) continue;
     if (Date.now() - t0 > 120000) { pendientes++; continue; }
     try {
       const m = gmailMensaje(id);
-      const p = parkingCopec(m.html);
-      vistos.add('correo:' + id);
-      if (!p || vistos.has(p.id)) continue;
-      const link = guardarPdf('Estacionamientos', { inicio: p.fecha, id: p.id }, m.pdf(), m.html);
+      m.id = id;
+      const p = f.leer(m);
+      leidos.add(id);
+      if (!p || !(p.monto > 0) || vistos.has(p.id)) continue;      // $0: visita gratis
+      let pdf = null;
+      try { pdf = m.pdf(); } catch (e) { /* sin adjunto: queda el correo en PDF */ }
+      const link = guardarPdf('Estacionamientos', { inicio: p.fecha, id: p.id }, pdf, m.html);
       nuevas.push([p.fecha, p.lugar, p.monto, p.patente, link ? '=HYPERLINK("' + link + '";"📄 Boleta")' : '', p.id]);
       vistos.add(p.id);
     } catch (err) { errores.push(`${id}: ${err}`); }
   }
+  props.setProperty('ESTAC_CORREOS', JSON.stringify([...leidos]));
   if (nuevas.length) {
-    sh.getRange(sh.getLastRow() + 1, 1, nuevas.length, COLS_ESTAC.length).setValues(nuevas);
-    const n = sh.getLastRow() - 1;
-    sh.getRange(2, 1, n, 1).setNumberFormat('@');
-    sh.getRange(2, 1, n, COLS_ESTAC.length).sort({ column: 1, ascending: true });
-    sh.getRange(2, 3, n, 1).setNumberFormat('"$"#,##0');
+    const r0 = sh.getLastRow() + 1;
+    sh.getRange(r0, 1, nuevas.length, 1).setNumberFormat('@');      // fecha como texto (si no, Sheets la convierte)
+    sh.getRange(r0, 1, nuevas.length, COLS_ESTAC.length).setValues(nuevas);
+  }
+  if (sh.getLastRow() > 1) {
+    // Fechas que Sheets convirtió a fecha → texto "AAAA-MM-DD HH:MM"; sin las visitas gratis ($0); orden por fecha
+    const n = sh.getLastRow() - 1, rango = sh.getRange(2, 1, n, COLS_ESTAC.length);
+    const vals = rango.getValues(), filasT = rango.getFormulas().map((fo, i) => fo.map((x, j) => x || vals[i][j]));
+    const fmt = d => d instanceof Date ? Utilities.formatDate(d, 'America/Santiago', 'yyyy-MM-dd HH:mm') : String(d);
+    const limpias = filasT.filter(f => Number(f[2]) > 0).map(f => [fmt(f[0])].concat(f.slice(1)))
+      .sort((a, b) => a[0].localeCompare(b[0]));
+    rango.clearContent();
+    if (limpias.length) {
+      sh.getRange(2, 1, limpias.length, 1).setNumberFormat('@');
+      sh.getRange(2, 1, limpias.length, COLS_ESTAC.length).setValues(limpias);
+      sh.getRange(2, 3, limpias.length, 1).setNumberFormat('"$"#,##0');
+    }
   }
   const total = sh.getLastRow() > 1 ? sh.getRange(2, 3, sh.getLastRow() - 1, 1).getValues().reduce((s, r) => s + (Number(r[0]) || 0), 0) : 0;
   return { nuevas: nuevas.length, pendientes: pendientes, errores: errores.slice(0, 5), total: total };
@@ -55,4 +79,15 @@ function parkingCopec(html) {
            lugar: lugar ? lugar[1].trim() : '', id: 'parking:' + tx[1] };
 }
 
-if (typeof module !== 'undefined') module.exports = { parkingCopec };
+/** Pago de parking de Cenco Malls (HTML del correo) → { fecha, lugar, monto, patente: '', id }. */
+function parkingCenco(html, idCorreo) {
+  const t = String(html).replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ');
+  const fh = /Fecha y hora\s+(\d{2})\/(\d{2})\/(\d{4})\s+a las\s+(\d{1,2}:\d{2})/i.exec(t);
+  const total = /Total Pagado\s+(?:CLP\s+)?\$\s?([\d.]+)/i.exec(t);
+  if (!fh || !total) return null;
+  const lugar = /Mall\s+(.+?)\s+Tarjeta/.exec(t);
+  return { fecha: `${fh[3]}-${fh[2]}-${fh[1]} ${fh[4].padStart(5, '0')}`, monto: parseInt(total[1].replace(/\./g, ''), 10), patente: '',
+           lugar: lugar ? lugar[1].trim() : 'Cenco Malls', id: 'cenco:' + idCorreo };
+}
+
+if (typeof module !== 'undefined') module.exports = { parkingCopec, parkingCenco };
