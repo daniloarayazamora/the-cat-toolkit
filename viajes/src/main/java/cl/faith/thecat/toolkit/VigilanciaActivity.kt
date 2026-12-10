@@ -262,6 +262,23 @@ class VigilanciaActivity : Activity() {
             btn("🎥 Video del tablero 60 s (con el auto encendido)") { send("video", JSONObject().put("arg", "60"), "Pedido: el Sidekick ajusta luz y foco y te avisa listo; ahí apaga, prende y apaga el auto. Las fotos quedan en el Sidekick.") }
             btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
             if (Config.camPass(this).isNotEmpty()) btn("🎯 Calibrar cámara") { startActivity(Intent(this, CamSetupActivity::class.java)) }
+            // 10-dic (pedido del usuario): diagnóstico del enlace con el Sidekick; "Pedir estado" prueba que una orden llegue
+            btn("🩺 Diagnóstico del enlace") {
+                val seen = CarPhoneWatch.lastSeen(this)
+                val adv = seen?.let { "hace ${(System.currentTimeMillis() - it.optLong("ts")) / 1000} s" } ?: "nunca"
+                val txt = SidekickLive.diag() + "\nestado para la barrita: $adv" +
+                    (seen?.let { "\npila del Sidekick: ${it.optInt("bateria")} %" + (if (it.optBoolean("cargando")) " cargando" else "") +
+                        " · leyendo el tablero: " + (if (it.optBoolean("lee")) "sí" else "no") } ?: "")
+                Events.init(this); Events.add("diagnóstico del enlace: " + txt.replace("\n", " · "))
+                android.app.AlertDialog.Builder(this).setTitle("Enlace con el Sidekick").setMessage(txt)
+                    .setPositiveButton("Pedir estado al Sidekick") { _, _ ->
+                        val app = applicationContext
+                        kotlin.concurrent.thread {
+                            val via = runCatching { Vigilancia.order(app, "estado") }.getOrElse { "no salió: ${it.message}" }
+                            runOnUiThread { Toast.makeText(app, "Pedido por $via; la respuesta llega como aviso." + if (via == "internet") " Por internet no le llega si el Sidekick no tiene datos." else "", Toast.LENGTH_LONG).show() }
+                        }
+                    }.setNegativeButton("Cerrar", null).show()
+            }
             btn("🔋 Batería según el Sidekick") { Toast.makeText(this, Vigilancia.syncFromSidekick(this), Toast.LENGTH_LONG).show() }
         }
 

@@ -728,7 +728,15 @@ class MainActivity : Activity() {
         guard.statusSink = { jac.setStatus(it) }
         // Se abre después (hilo "vivo" de Guard, a los 8 s): dos servidores Bluetooth abiertos a la vez se pisan y quedaba
         // sin el de la cámara (3-dic)
-        guard.live = LiveLink(this, ::log)
+        guard.live = LiveLink(this, ::log).apply {
+            // Órdenes del Moto por el enlace en vivo: las mismas firmadas que por la otra conexión (firma y hora)
+            onOrder = { t ->
+                val j = runCatching { org.json.JSONObject(t) }.getOrNull()
+                val m = j?.let { Fcm.unpack(mapOf("m" to it.optString("m"), "s" to it.optString("s"))) }
+                if (m == null) { log("orden por el enlace en vivo rechazada (firma u hora)"); false }
+                else { guard.onCommand(m, "Bluetooth (enlace en vivo)"); true }
+            }
+        }
         // Todo va también al anuncio Bluetooth (respaldo sin internet, 3-dic)
         rec.onTripBattery = { soc, at, odo -> guard.noteDash(soc, at, false); guard.sendTripBattery(soc, at, odo) }
         rec.motoNear = { guard.live?.connected == true }

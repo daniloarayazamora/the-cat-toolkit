@@ -38,9 +38,12 @@ object Vigilancia {
      */
     fun order(c: Context, cmd: String, extra: JSONObject = JSONObject()): String {
         val m = Fcm.pack(cmd, JSONObject(extra.toString()))
+        // 10-dic: primero por el enlace en vivo (ya conectado); después la conexión aparte; al final internet
+        if (runCatching { SidekickLive.sendOrder(JSONObject(m).toString(), cmd) }.getOrDefault(false)) { CarPhoneWatch.markSeen(c.applicationContext); return "Bluetooth" }
         val ble = runCatching { CamLink(c.applicationContext).use { it.connect(8_000); it.request("orden " + JSONObject(m).toString()).text } }
         if (ble.getOrNull()?.startsWith("orden recibida") == true) { CarPhoneWatch.markSeen(c.applicationContext); return "Bluetooth" }
-        Events.init(c); Events.add("orden '$cmd' al Sidekick: sin Bluetooth (${ble.exceptionOrNull()?.message ?: ble.getOrNull()}), va por internet")
+        Events.init(c); Events.add("orden '$cmd' al Sidekick: sin Bluetooth (${ble.exceptionOrNull()?.message ?: ble.getOrNull()}), va por internet. " +
+            SidekickLive.diag().replace("\n", " · "))
         Fcm.send(Fcm.TOPIC_COMMANDS, m)
         return "internet"
     }
@@ -102,7 +105,9 @@ object Vigilancia {
         if (j.optString("t") == "reenviar") {
             val m = j.optString("m"); val sg = j.optString("s")
             if (m.isNotEmpty() && sg.isNotEmpty()) kotlin.concurrent.thread {
-                val r = runCatching { CamLink(c.applicationContext).use { it.connect(8_000); it.request("orden " + JSONObject().put("m", m).put("s", sg)).text } }
+                val o = JSONObject().put("m", m).put("s", sg).toString()
+                val r = if (runCatching { SidekickLive.sendOrder(o, "consola") }.getOrDefault(false)) Result.success("aceptada por el enlace en vivo")
+                    else runCatching { CamLink(c.applicationContext).use { it.connect(8_000); it.request("orden $o").text } }
                 Events.init(c); Events.add("consola: orden reenviada al Sidekick por Bluetooth: " + (r.getOrNull() ?: r.exceptionOrNull()?.message))
             }
             return

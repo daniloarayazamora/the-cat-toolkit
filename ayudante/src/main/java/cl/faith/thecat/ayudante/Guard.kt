@@ -515,7 +515,10 @@ class Guard(
         val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
         return "Batería $pct %${if (plugged) " (cargando)" else ""} · alarma ${if (detector.calibrated) "calibrada" else "SIN calibrar"}" +
             " · ${if (detector.listening) "escuchando" else "micrófono apagado"} · modo robo ${if (robbery) "ACTIVO" else "apagado"}" +
-            " · mensaje a ladrones ${if (messageOn) "activo" else "apagado"}"
+            " · mensaje a ladrones ${if (messageOn) "activo" else "apagado"}" +
+            // 10-dic: diagnóstico del enlace con el Moto y de lo que ve en el tablero
+            " · enlace en vivo: " + (live?.diag() ?: "apagado") + " · Bluetooth ${if (ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled == true) "encendido" else "APAGADO"}" +
+            " · tablero: banderas ${Vision.flags} (16 lo ve, 32 lee, 64 anda)"
     }
 
     // ---------- Modo robo ----------

@@ -34,6 +34,21 @@ class LiveLink(private val ctx: Context, private val log: (String) -> Unit) {
 
     val connected get() = subs.isNotEmpty()
 
+    /**
+     * Orden del Moto por el mismo enlace (10-dic: antes iba por una segunda conexión aparte que fallaba con el enlace
+     * conectado y se iba por internet, que en el auto no llega). Recibe el texto "{m,s}" firmado; true = aceptada.
+     */
+    @Volatile var onOrder: ((String) -> Boolean)? = null
+    private val inbox = java.util.concurrent.ConcurrentHashMap<String, java.io.ByteArrayOutputStream>()
+    /** Envíos fallidos seguidos por Moto: con 3 se corta la conexión (no solo se deja de mandar). */
+    private val fails = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile var lastSendMs = 0L; private set
+    @Volatile var lastFail: String? = null; private set
+    @Volatile var ordersIn = 0; private set
+    /** Estado para el diagnóstico. */
+    fun diag(): String = "suscritos ${subs.size}, último envío ${if (lastSendMs > 0) "hace ${(System.currentTimeMillis() - lastSendMs) / 1000} s" else "nunca"}, " +
+        "órdenes recibidas por el enlace $ordersIn" + (lastFail?.let { ", último fallo: $it" } ?: "")
+
     /** Llamar seguido: abre el servidor (o lo rearma si el Bluetooth se apagó). */
     fun ensure() {
         val ad = mgr.adapter ?: return
@@ -43,7 +58,8 @@ class LiveLink(private val ctx: Context, private val log: (String) -> Unit) {
         val c = BluetoothGattCharacteristic(CHAR, BluetoothGattCharacteristic.PROPERTY_NOTIFY or BluetoothGattCharacteristic.PROPERTY_READ,
             BluetoothGattCharacteristic.PERMISSION_READ)
         c.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE))
-        val svc = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply { addCharacteristic(c) }
+        val o = BluetoothGattCharacteristic(ORDER, BluetoothGattCharacteristic.PROPERTY_WRITE, BluetoothGattCharacteristic.PERMISSION_WRITE)
+        val svc = BluetoothGattService(SERVICE, BluetoothGattService.SERVICE_TYPE_PRIMARY).apply { addCharacteristic(c); addCharacteristic(o) }
         s.addService(svc)
         server = s; ch = c
         log("enlace en vivo: listo")
@@ -70,6 +86,23 @@ class LiveLink(private val ctx: Context, private val log: (String) -> Unit) {
             server?.sendResponse(d, req, BluetoothGatt.GATT_SUCCESS, 0, ByteArray(0))
         }
         override fun onNotificationSent(d: BluetoothDevice, status: Int) { sent.release() }
+        // Orden en trozos: 1 byte (1 = sigue, 0 = último) + datos; el último se responde con éxito solo si se aceptó
+        override fun onCharacteristicWriteRequest(d: BluetoothDevice, req: Int, c: BluetoothGattCharacteristic, prepared: Boolean,
+                                                  needRsp: Boolean, offset: Int, value: ByteArray) {
+            var status = BluetoothGatt.GATT_SUCCESS
+            if (c.uuid == ORDER && value.isNotEmpty()) {
+                val b = inbox.getOrPut(d.address) { java.io.ByteArrayOutputStream() }
+                b.write(value, 1, value.size - 1)
+                if (value[0].toInt() == 0) {
+                    val text = b.toString(); inbox.remove(d.address)
+                    val ok = runCatching { onOrder?.invoke(text) == true }.getOrDefault(false)
+                    if (ok) ordersIn++ else status = BluetoothGatt.GATT_FAILURE
+                    // Si llega una orden, el Moto está ahí: se vuelve a suscribir aunque se hubiera soltado
+                    if (!subs.containsKey(d.address)) { subs[d.address] = d; log("enlace en vivo: Moto de vuelta (mandó una orden)") }
+                }
+            } else if (c.uuid != ORDER) status = BluetoothGatt.GATT_WRITE_NOT_PERMITTED
+            if (needRsp) server?.sendResponse(d, req, status, 0, null)
+        }
     }
 
     /** Manda un mensaje firmado (Fcm.pack) a los Motos suscritos; true si salió al menos a uno. */
@@ -91,7 +124,18 @@ class LiveLink(private val ctx: Context, private val log: (String) -> Unit) {
                     if (good) good = sent.tryAcquire(2, TimeUnit.SECONDS)
                     i += n
                 }
-                if (good) ok = true else { subs.remove(d.address); log("enlace en vivo: no llegó al Moto, se suelta") }
+                // 10-dic: un envío lento ya no suelta al Moto (quedaba conectado sin recibir nada y el Moto creía el enlace
+                // bueno); con 3 fallos seguidos se corta la conexión de verdad y el Moto se reconecta
+                if (good) { ok = true; fails.remove(d.address); lastSendMs = System.currentTimeMillis() }
+                else {
+                    val n = (fails[d.address] ?: 0) + 1; fails[d.address] = n
+                    lastFail = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US).format(java.util.Date()) + " ($n seguido${if (n > 1) "s" else ""})"
+                    if (n >= 3) {
+                        subs.remove(d.address); fails.remove(d.address)
+                        runCatching { s.cancelConnection(d) }
+                        log("enlace en vivo: 3 envíos sin llegar al Moto, se corta la conexión para que se reconecte")
+                    }
+                }
             }
         }
         return ok
@@ -103,5 +147,6 @@ class LiveLink(private val ctx: Context, private val log: (String) -> Unit) {
         val SERVICE: UUID = UUID.fromString("6a1c0010-5c2e-4a8e-9d1f-0e5f2a7c3b10")
         val CHAR: UUID = UUID.fromString("6a1c0011-5c2e-4a8e-9d1f-0e5f2a7c3b10")
         val CCCD: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
+        val ORDER: UUID = UUID.fromString("6a1c0012-5c2e-4a8e-9d1f-0e5f2a7c3b10")
     }
 }
