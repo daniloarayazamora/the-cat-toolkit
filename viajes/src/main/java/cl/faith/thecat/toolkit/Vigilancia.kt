@@ -112,6 +112,7 @@ object Vigilancia {
             }
             return
         }
+        if (j.optString("t") == "resumenes") { ResumenDrive.recibido(c, j.optString("i")); return }
         if (j.optString("t") == "consola") {
             val id = j.optString("id").takeIf { it.matches(Regex("[A-Za-z0-9_-]{4,40}")) } ?: return
             kotlin.concurrent.thread {

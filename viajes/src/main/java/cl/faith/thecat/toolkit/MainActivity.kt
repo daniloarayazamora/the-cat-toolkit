@@ -66,6 +66,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         CarPhoneWatch.fast = true   // con la barra a la vista, el Sidekick se busca más seguido
+        kotlin.concurrent.thread { ResumenDrive.sincronizar(applicationContext, forzar = false) }   // resúmenes nuevos del PC por Drive
         list.removeCallbacks(barTick); list.postDelayed(barTick, 5_000)
         Charger.listener = { runOnUiThread { render() } }
         Charger.refreshNow(this)

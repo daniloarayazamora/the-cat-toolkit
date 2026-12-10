@@ -578,6 +578,30 @@ object CloudSync {
         upload(token, ensureFolder(c, token), name, file, type)
     }.exceptionOrNull()?.let { it.message ?: it.toString() }
 
+    /** Como [uploadNow], pero reemplaza el archivo de ese nombre si ya estaba (un viaje que se volvió a grabar). */
+    fun replaceNow(c: Context, name: String, file: File, type: String): String? = runCatching {
+        if (!connected(c)) return "no está conectado con Google (☰ → Google)"
+        val token = token(c) ?: return status ?: "sin permiso de Google"
+        val folder = ensureFolder(c, token)
+        list(token, folder).filter { it.second == name }.forEach { delete(token, it.first) }
+        upload(token, folder, name, file, type)
+    }.exceptionOrNull()?.let { it.message ?: it.toString() }
+
+    /**
+     * Registro por segundo de un viaje → Drive (10-dic, pedido del usuario: que los resúmenes se armen aunque el Moto
+     * no esté en la casa). Va comprimido (viaje_….csv.gz); el copiloto del PC lo baja de la carpeta de la app.
+     */
+    fun subirRegistro(c: Context, f: File?) {
+        if (f == null || !f.exists() || f.length() < 2_000 || Edition.amigos) return
+        kotlin.concurrent.thread {
+            val gz = File(c.cacheDir, f.name + ".gz")
+            runCatching { java.util.zip.GZIPOutputStream(gz.outputStream()).use { o -> f.inputStream().use { it.copyTo(o) } } }
+            val err = replaceNow(c.applicationContext, gz.name, gz, "application/gzip")
+            gz.delete()
+            Events.init(c); Events.add("registro del viaje ${f.name} " + (err?.let { "no se pudo subir a Drive ($it)" } ?: "subido a Drive para el resumen"))
+        }
+    }
+
     private fun upload(token: String, folder: String, name: String, file: File, type: String = "application/zip") {
         val boundary = "gatito" + System.currentTimeMillis()
         val meta = JSONObject().put("name", name).put("parents", JSONArray().put(folder)).toString()

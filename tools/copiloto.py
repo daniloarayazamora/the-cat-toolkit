@@ -1044,6 +1044,74 @@ def subir_resumenes(moto):
         adb("shell", "am broadcast -a cl.faith.thecat.toolkit.RESUMEN_LISTO -n cl.faith.thecat.toolkit/.ResumenAviso", s=moto)
         estado["resumenes"][f] = g["version"]; guardar(); log(f"resumen {f} en el Moto")
 
+# ------------------------------------------------------------------ Por Drive (10-dic): resúmenes aunque el Moto no esté en la casa
+# Pedido del usuario: que se vayan actualizando siempre. Ida: el Moto sube al terminar cada viaje su registro por segundo
+# comprimido (viaje_….csv.gz) a su carpeta de Drive. Vuelta: guiones e imágenes cifrados con la clave compartida en
+# archivos públicos por enlace (sin la clave no se leen) + un índice; el id del índice va al Moto por Firebase.
+DIAS_POR_DRIVE = 3                                    # solo lo reciente viaja por datos móviles
+
+def registros_de_drive():
+    """Baja de la carpeta de la app los registros de viaje que el Moto subió y que el PC no tiene."""
+    import gzip, base64
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from drive_analisis import _post
+    vistos = estado.setdefault("drive_registros", {}); n = 0
+    for a in _post({"listar": {"carpetaId": _post({"raiz": True})["planilla"]}})["archivos"]:
+        nom = a.get("nombre", "")
+        if not re.fullmatch(r"viaje_\d{8}_\d{4}\.csv\.gz", nom) or vistos.get(nom) == a.get("mod"): continue
+        local = os.path.join(A, "moto", nom[:-3])
+        datos = gzip.decompress(base64.b64decode(_post({"bajar": {"id": a["id"]}}, timeout=900)["base64"]))
+        if not (os.path.exists(local) and os.path.getsize(local) >= len(datos)):
+            open(local + ".parte", "wb").write(datos); os.replace(local + ".parte", local)
+            # Que cuente como terminado: el registro llega a Drive recién cuando el viaje terminó
+            os.utime(local, (time.time() - 3600, time.time() - 3600)); n += 1
+        vistos[nom] = a.get("mod"); guardar()
+    if n: log(f"Drive: {n} registro(s) de viaje del Moto")
+    return n
+
+def _cifrar(b):
+    import base64
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from orden_sidekick import SHARE
+    iv = os.urandom(12)
+    return json.dumps({"v": 2, "iv": base64.b64encode(iv).decode(),
+                       "datos": base64.b64encode(AESGCM(base64.b64decode(SHARE)).encrypt(iv, b, None)).decode()}).encode()
+
+def resumenes_por_drive():
+    """Los guiones recientes que el Moto no tiene (no pasaron por adb) → Drive cifrados; índice + aviso por Firebase."""
+    import base64
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from drive_analisis import _post, carpeta
+    import orden_sidekick
+    d = estado.setdefault("drive_resumenes", {}); arch = d.setdefault("archivos", {})
+    if not d.get("carpeta"):
+        d["carpeta"] = carpeta("Resúmenes al Moto (cifrados)", json.load(open(os.path.join(A, "drive_estado.json")))["raiz"]); guardar()
+    def subir(nombre, datos, v):
+        r = _post({"archivo": {"nombre": nombre + ".cifrado", "carpetaId": d["carpeta"], "tipo": "application/json",
+                               "publico": True, "base64": base64.b64encode(_cifrar(datos)).decode()}})
+        arch[nombre] = {"id": r["id"], "v": v}; guardar()
+    limite = time.time() - DIAS_POR_DRIVE * 86400; nuevos = 0
+    for f in sorted(os.listdir(RESUMENES)):
+        if not f.endswith(".json"): continue
+        p = os.path.join(RESUMENES, f)
+        if os.path.getmtime(p) < limite: continue
+        g = json.load(open(p)); v = g["version"]
+        if estado.setdefault("resumenes", {}).get(f) == v or arch.get(f, {}).get("v") == v: continue
+        for fo in g.get("fondos", {}).values():
+            subir(fo["archivo"], open(os.path.join(RESUMENES, fo["archivo"]), "rb").read(), v)
+        subir(f, open(p, "rb").read(), v); nuevos += 1
+    if not nuevos and d.get("indice"): return
+    # Índice: lo de los últimos días (el Moto baja solo lo que le falta)
+    for k in [k for k in arch if not os.path.exists(os.path.join(RESUMENES, k)) or os.path.getmtime(os.path.join(RESUMENES, k)) < limite - 7 * 86400]:
+        del arch[k]
+    idx = json.dumps({"archivos": [{"n": k, "id": x["id"], "v": x["v"]} for k, x in arch.items()]}).encode()
+    r = _post({"archivo": {"nombre": "indice.cifrado", "carpetaId": d["carpeta"], "tipo": "application/json",
+                           "publico": True, "base64": base64.b64encode(_cifrar(idx)).decode()}})
+    d["indice"] = r["id"]; guardar()
+    orden_sidekick.send("avisos", *orden_sidekick.pack("resumenes", {"i": r["id"]}))
+    log(f"Drive: {nuevos} resumen(es) al Moto por Drive (aviso por Firebase)")
+
 # ------------------------------------------------------------------ Resumen breve (8-dic): viajes cortos o sin registro completo
 KM_BREVE = 0.3                                         # menos que esto no fue un viaje (auto encendido estacionado)
 
@@ -1217,6 +1285,9 @@ def main():
     if moto:
         n = sincronizar(moto, f"{MOTO_DIR}/viaje_*.csv", lambda r: os.path.join(A, "moto", os.path.basename(r)))
         if n: log(f"Moto: {n} archivo(s) nuevo(s)")
+    if not moto:
+        try: registros_de_drive()
+        except Exception as e: log(f"registros desde Drive: {e}")
     if g100:
         n = sincronizar(g100, f"{G100_DIR}/*/lecturas.csv {G100_DIR}/*/acel.csv {G100_DIR}/*/anillo_seg.csv {G100_DIR}/*/anillo.csv",
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
@@ -1236,6 +1307,9 @@ def main():
     except Exception as e: log(f"resúmenes largos: {e}")
     try: guiones_a_drive()
     except Exception as e: log(f"guiones a Drive: {e}")
+    if not moto:
+        try: resumenes_por_drive()
+        except Exception as e: log(f"resúmenes por Drive: {e}")
     if moto:
         subir_resumenes(moto)
         try: avisar_pendientes(moto)

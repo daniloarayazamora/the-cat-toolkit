@@ -532,6 +532,7 @@ object Drive {
         val recFile = recorder?.currentFile
         recorder?.close(); recorder = null
         learnRoute(recFile)
+        CloudSync.subirRegistro(app, recFile)
         bubble?.hide(); camBar?.hide(); modoBtn?.hide()
         flushRoute(); ringTripId = 0L; ringHist.clear()
         KeepAwake.set(app, false)

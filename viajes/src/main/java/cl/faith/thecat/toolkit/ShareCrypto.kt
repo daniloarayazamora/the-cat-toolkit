@@ -32,6 +32,14 @@ object ShareCrypto {
             .put("datos", Base64.getEncoder().encodeToString(data)).toString()
     }
 
+    /** Igual que [decrypt], pero entrega los bytes (imágenes de los resúmenes). */
+    fun decryptBytes(text: String): ByteArray {
+        val j = JSONObject(text)
+        val iv = Base64.getDecoder().decode(j.getString("iv"))
+        val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv)) }
+        return c.doFinal(Base64.getDecoder().decode(j.getString("datos")))
+    }
+
     /** Descifra; falla si la clave no corresponde o alguien modificó el archivo. */
     fun decrypt(text: String): String {
         val j = JSONObject(text)

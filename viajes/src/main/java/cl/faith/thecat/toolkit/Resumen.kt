@@ -221,3 +221,62 @@ object VideoListo {
         Events.init(c); Events.add("video $clave listo en Películas/The Cat")
     }
 }
+
+/**
+ * Resúmenes por Drive (10-dic, pedido del usuario: que se vayan actualizando siempre, no solo en el Wi-Fi de la casa).
+ * El PC deja cada guion y sus imágenes cifrados (AES-GCM con la clave compartida) en archivos públicos por enlace, más
+ * un índice; por Firebase avisa el id del índice ("resumenes"). El Moto lo guarda y revisa el índice al recibir el
+ * aviso y al abrir la app (a lo más cada 10 min): baja lo que le falta, las imágenes antes que el guion.
+ */
+object ResumenDrive {
+    private fun prefs(c: Context) = c.getSharedPreferences("resumen_drive", Context.MODE_PRIVATE)
+
+    fun recibido(c: Context, indice: String) {
+        if (!indice.matches(Regex("[A-Za-z0-9_-]{10,80}"))) return
+        prefs(c).edit().putString("indice", indice).putLong("revisado", 0L).apply()
+        kotlin.concurrent.thread { sincronizar(c.applicationContext) }
+    }
+
+    private fun bajar(id: String): String {
+        val conn = java.net.URL("https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t").openConnection() as java.net.HttpURLConnection
+        conn.connectTimeout = 20_000; conn.readTimeout = 60_000
+        try {
+            if (conn.responseCode !in 200..299) throw IllegalStateException("Drive respondió ${conn.responseCode}")
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally { conn.disconnect() }
+    }
+
+    @Synchronized fun sincronizar(c: Context, forzar: Boolean = true) {
+        if (Edition.amigos || ShareCrypto.keyB64.isEmpty()) return
+        val p = prefs(c)
+        val indice = p.getString("indice", null) ?: return
+        if (!forzar && System.currentTimeMillis() - p.getLong("revisado", 0L) < 10 * 60_000L) return
+        val r = runCatching {
+            val arr = JSONObject(ShareCrypto.decrypt(bajar(indice))).getJSONArray("archivos")
+            val todos = (0 until arr.length()).map { arr.getJSONObject(it) }
+            val faltan = todos.filter { p.getLong("v_" + it.getString("n"), -1L) != it.optLong("v") }
+                .sortedBy { it.getString("n").endsWith(".json") }          // las imágenes primero
+            val dir = Resumen.carpeta(c)
+            var guiones = 0
+            for (f in faltan) {
+                val n = f.getString("n")
+                if (n.contains('/') || n.startsWith(".")) continue
+                val tmp = File(dir, "$n.parte")
+                tmp.writeBytes(ShareCrypto.decryptBytes(bajar(f.getString("id"))))
+                tmp.renameTo(File(dir, n))
+                p.edit().putLong("v_$n", f.optLong("v")).apply()
+                if (n.endsWith(".json")) guiones++
+            }
+            guiones
+        }
+        p.edit().putLong("revisado", System.currentTimeMillis()).apply()
+        Events.init(c)
+        r.exceptionOrNull()?.let { Events.add("resúmenes por Drive: no se pudo revisar (${it.message})"); return }
+        val n = r.getOrDefault(0)
+        if (n == 0) return
+        Events.add("resúmenes por Drive: $n guion(es) nuevo(s)")
+        Resumen.indiceViajes = null
+        Resumen.alLlegar?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f() } }
+        runCatching { Resumen.revisar(c) }
+    }
+}
