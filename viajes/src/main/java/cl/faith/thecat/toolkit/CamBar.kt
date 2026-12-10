@@ -136,9 +136,14 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
             val reading = s != null && age < 120_000 && s.optBoolean("lee")
             // 10-dic (pedido del usuario): la pila muestra la última lectura del tablero que llegó del Sidekick, aunque sea
             // vieja (en gris si no está leyendo ahora); "--" solo si nunca llegó ninguna
-            val pr = c.getSharedPreferences("vigilancia", 0)
-            val soc = if (pr.contains("ultima_soc")) pr.getInt("ultima_soc", 0).let { if (it < 0) "< 10" else "$it" }
-                else if (s?.has("tablero_soc") == true) s.optInt("tablero_soc").let { if (it < 0) "< 10" else "$it" } else "--"
+            // La más nueva entre la recibida por Bluetooth (ultima_soc) y la que ya guardaba el Moto de cada lectura del
+            // Sidekick (sidekick_soc, la de salida y llegada de los viajes)
+            val pr = c.getSharedPreferences("vigilancia", 0); val dp = Drive.prefs(c)
+            val cand = listOfNotNull(
+                pr.takeIf { it.contains("ultima_soc") }?.let { it.getLong("ultima_soc_ms", 0L) to it.getInt("ultima_soc", 0) },
+                dp.takeIf { it.contains("sidekick_soc") }?.let { it.getLong("sidekick_ms", 0L) to it.getInt("sidekick_soc", 0) },
+                s?.takeIf { it.has("tablero_soc") }?.let { it.optLong("tablero_ms") to it.optInt("tablero_soc") })
+            val soc = cand.maxByOrNull { it.first }?.second?.let { if (it < 0) "< 10" else "$it" } ?: "--"
             val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
             // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)
             val phone = if (s != null && age < 600_000) s.optInt("bateria").let { b ->
