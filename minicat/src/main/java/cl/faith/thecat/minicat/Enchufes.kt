@@ -42,6 +42,12 @@ object Enchufes {
     @Volatile var plugs: List<Plug> = emptyList(); private set
     private var freeSinceMs = 0L
 
+    /**
+     * Auto conectado al cargador (11-dic, pedido del usuario): solo entonces se muestran los círculos de los enchufes
+     * (verde: en uso; vacío: libre). Sin auto, no se muestran.
+     */
+    fun carConnected(st: Status?) = st != null && st.fresh() && st.state !in setOf("charger_free", "charger_free_fault")
+
     fun pausedBy(c: Context): String? = prefs(c).getString("detenido_por", null)
     fun cancel(c: Context) { if (pausedBy(c) != null) prefs(c).edit().remove("detenido_por").apply() }
 
