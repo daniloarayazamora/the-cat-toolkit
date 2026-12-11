@@ -1,7 +1,9 @@
 // XIAO ESP32-S3 + MPU6050 (GY-521) + BMP280 por I2C (10-dic): primera prueba en el escritorio.
 // Conexión (los dos módulos al mismo bus): 3V3 → VCC de ambos, GND → GND, D4 (GPIO5) → SDA, D5 (GPIO6) → SCL.
 // Escribe por USB (115200) cada 200 ms: aceleración (m/s²), giro (°/s), inclinación (grados), presión (hPa), °C.
-// Sin librerías: registros directos (MPU6050 en 0x68/0x69, BMP280 en 0x76/0x77).
+// Sin librerías: registros directos (MPU6050 en 0x68/0x69, BMP280 en 0x76/0x77, ADXL345 en 0x53/0x1D).
+// "Engendro" (11-dic, pedido del usuario): con un ADXL345 (GY-291) en el bus, la aceleración sale de él y del GY-521
+// (clon con el acelerómetro malo) solo el giroscopio. Sin ADXL345, todo del MPU como antes.
 #include <Wire.h>
 #include <math.h>
 #include <BLE.h>
@@ -43,7 +45,7 @@ static void enviar() {
   datChr.notify(conn, (const uint8_t*)b, n);
 }
 
-static uint8_t mpu = 0, bmp = 0;
+static uint8_t mpu = 0, bmp = 0, adx = 0;
 
 // HC-SR04 (10-dic): TRIG en D2 (GPIO3), ECHO en D3 (GPIO4). Alimentado con 3V3 (ECHO a 5 V dañaría la XIAO).
 // Mediana de 5 disparos cada 60 ms; distancia en cm, NAN si no hay eco (nada a menos de ~4 m o sensor ausente).
@@ -114,6 +116,25 @@ static bool mpuInit() {
   return true;
 }
 
+// ADXL345: id 0xE5; resolución completa ±16 g (3,9 mg por cuenta), 100 Hz, midiendo
+static bool adxInit() {
+  uint8_t id; if (!leer(adx, 0x00, &id, 1)) return false;
+  Serial.printf("ADXL345 en 0x%02X, id 0x%02X (%s)\n", adx, id, id == 0xE5 ? "ok" : "NO es ADXL345");
+  if (id != 0xE5) return false;
+  w8(adx, 0x2D, 0x00);   // POWER_CTL: en espera mientras se configura
+  w8(adx, 0x2C, 0x0A);   // BW_RATE: 100 Hz
+  w8(adx, 0x31, 0x0B);   // DATA_FORMAT: resolución completa, ±16 g
+  w8(adx, 0x2D, 0x08);   // POWER_CTL: midiendo
+  return true;
+}
+static bool adxLeer(float &ax, float &ay, float &az) {
+  uint8_t d[6]; if (!leer(adx, 0x32, d, 6)) return false;
+  auto s = [&](int i) { return (int16_t)(d[i + 1] << 8 | d[i]); };   // little-endian
+  const float k = 0.0039f * 9.80665f;
+  ax = s(0) * k; ay = s(2) * k; az = s(4) * k;
+  return true;
+}
+
 void setup() {
   Serial.begin(115200);
   delay(1500);
@@ -127,6 +148,8 @@ void setup() {
   for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf("  algo en 0x%02X\n", a);
   if (hay(0x68)) mpu = 0x68; else if (hay(0x69)) mpu = 0x69;
   if (hay(0x76)) bmp = 0x76; else if (hay(0x77)) bmp = 0x77;
+  if (hay(0x53)) adx = 0x53; else if (hay(0x1D)) adx = 0x1D;
+  if (adx && !adxInit()) adx = 0;
   if (!mpu || !mpuInit()) { Serial.println("MPU6050: NO responde (revisa SDA/SCL y 3V3)"); mpu = 0; }
   if (!bmp || !bmpInit()) { Serial.println("BMP280: NO responde (revisa SDA/SCL y 3V3)"); bmp = 0; }
 }
@@ -138,12 +161,15 @@ void loop() {
   if (!isnan(vCm)) n += snprintf(linea + n, sizeof(linea) - n, "  dist %6.1f cm", vCm);
   static uint32_t busca = 0;
   if (!bmp && millis() - busca > 2000) { busca = millis(); if (hay(0x76) || hay(0x77)) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; } }
+  static uint32_t buscaAdx = 0;
+  if (!adx && millis() - buscaAdx > 2000) { buscaAdx = millis(); if (hay(0x53) || hay(0x1D)) { adx = hay(0x53) ? 0x53 : 0x1D; if (!adxInit()) adx = 0; } }
   if (mpu) {
     uint8_t d[14];
     if (leer(mpu, 0x3B, d, 14)) {
       auto s = [&](int i) { return (int16_t)(d[i] << 8 | d[i + 1]); };
       float ax = s(0) / 2048.0 * 9.80665, ay = s(2) / 2048.0 * 9.80665, az = s(4) / 2048.0 * 9.80665;
       float gx = s(8) / 65.5, gy = s(10) / 65.5, gz = s(12) / 65.5;
+      if (adx && !adxLeer(ax, ay, az)) { adx = 0; Serial.println("ADXL345: se perdió el contacto"); }
       vA[0] = ax; vA[1] = ay; vA[2] = az; vG[0] = gx; vG[1] = gy; vG[2] = gz;
       float cab = atan2(ax, sqrt(ay * ay + az * az)) * 180 / M_PI, lado = atan2(ay, az) * 180 / M_PI;
       static uint32_t diag = 0;
@@ -151,8 +177,16 @@ void loop() {
         Serial.printf("[MPU 0x%02X who=0x%02X accel_cfg=0x%02X pwr=0x%02X crudo %d %d %d · bus:", mpu, who, ac, pw, s(0), s(2), s(4));
         for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf(" 0x%02X", a);
         Serial.println("]"); }
-      n += snprintf(linea + n, sizeof(linea) - n, "acel %6.2f %6.2f %6.2f  giro %6.1f %6.1f %6.1f  incl %5.1f° lado %5.1f°", ax, ay, az, gx, gy, gz, cab, lado);
+      n += snprintf(linea + n, sizeof(linea) - n, adx ? "acel %6.2f %6.2f %6.2f (ADXL)  giro" : "acel %6.2f %6.2f %6.2f  giro %6.1f %6.1f %6.1f  incl %5.1f° lado %5.1f°", ax, ay, az, gx, gy, gz, cab, lado);
     }
+  }
+  else if (adx) {
+    float ax, ay, az;
+    if (adxLeer(ax, ay, az)) {
+      vA[0] = ax; vA[1] = ay; vA[2] = az;
+      float cab = atan2(ax, sqrt(ay * ay + az * az)) * 180 / M_PI, lado = atan2(ay, az) * 180 / M_PI;
+      n += snprintf(linea + n, sizeof(linea) - n, "acel %6.2f %6.2f %6.2f (ADXL)  incl %5.1f° lado %5.1f°", ax, ay, az, cab, lado);
+    } else { adx = 0; Serial.println("ADXL345: se perdió el contacto"); }
   }
   if (bmp) {
     float hpa, c;
@@ -166,7 +200,7 @@ void loop() {
   // Sin sensores: se vuelven a buscar (contactos sin soldar pueden aparecer en cualquier momento)
   if (!mpu && (hay(0x68) || hay(0x69))) { mpu = hay(0x68) ? 0x68 : 0x69; if (!mpuInit()) mpu = 0; }
   if (!bmp && (hay(0x76) || hay(0x77))) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; }
-  if (mpu || bmp) return;
+  if (mpu || bmp || adx) return;
   // Sin sensores: diagnóstico cada 2 s (líneas en reposo al arrancar; 1 = pull-ups de los módulos con 3V3)
   // En vivo: se suelta el bus y se mira cada línea con pull-down interno (1 = llega el pull-up de un módulo)
   Wire.end(); pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(2);
