@@ -112,6 +112,10 @@ class ChargerActivity : Activity() {
         if (!Charger.configured(this)) { list.addView(TextView(this).apply { textSize = 16f; text = "Cargador no configurado" }); return }
         val st = Charger.last
         val soc = Bateria.pct(this)
+        // Un círculo por enchufe medidor, como en la principal (verde: en uso)
+        Enchufes.load(this)
+        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.states), LinearLayout.LayoutParams(-1, -2)
+            .apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
         // La misma pila de la pantalla principal; tocarla vuelve a la principal
         list.addView(BatteryView(this).apply {
             PilaImagen.configure(this@ChargerActivity, this, live = true)
