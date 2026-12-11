@@ -599,6 +599,7 @@ class Guard(
             backPhoto()?.let { upload("trasera_$stamp.jpg", "image/jpeg", it) }?.let { links += "Trasera: $it" }
             frontPhoto()?.let { upload("delantera_$stamp.jpg", "image/jpeg", it) }?.let { links += "Delantera: $it" }
         }
+        detector.lastClip?.let { c -> detector.lastClip = null; upload("match_$stamp.wav", "audio/wav", c)?.let { links += "Sonido que hizo match: $it" } }
         if (withAudio) recordAudio(30_000)?.let { upload("audio_$stamp.m4a", "audio/mp4", it) }?.let { links += "Audio: $it" }
         val f = (loc?.let { locFields(it) } ?: JSONObject())
             .put("texto", title + (if (loc == null) " (sin ubicación)" else "") + if (links.isEmpty()) "" else "\n" + links.joinToString("\n"))

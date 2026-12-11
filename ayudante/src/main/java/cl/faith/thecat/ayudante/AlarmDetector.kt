@@ -37,6 +37,13 @@ class AlarmDetector(
     @Volatile var similarity = 0.0; private set
     private var lastAlarm = 0L
 
+    /** Últimos 8 s del micrófono (para saber qué sonido hizo match). */
+    private val ring = ShortArray(16_000 * 8)
+    private var ringPos = 0
+    private var ringFull = false
+    /** WAV con los 8 s anteriores a la última detección (lo sube la evidencia y lo suelta). */
+    @Volatile var lastClip: ByteArray? = null
+
     val calibrated get() = template() != null
     val listening get() = running && !paused
 
@@ -110,6 +117,7 @@ class AlarmDetector(
                 var got = 0
                 while (got < n) { val r = rec.read(buf, got, n - got); if (r <= 0) break; got += r }
                 if (got < n) continue
+                for (v in buf) { ring[ringPos] = v; ringPos = (ringPos + 1) % ring.size; if (ringPos == 0) ringFull = true }
                 val f = features(buf, rate)
                 level = f[BANDS].toDouble()
                 calibrating?.let { c ->
@@ -124,7 +132,7 @@ class AlarmDetector(
                 // Ruido de fondo: sube lento, baja rápido (así un ruido fuerte no lo arrastra)
                 floor += if (level < floor) (level - floor) * 0.05 else (level - floor) * 0.002
                 val t = template(); val f0 = tone()
-                val match = if (t != null && f0 != null && level > floor + 12) {
+                val match = if (t != null && f0 != null && level > floor + MIN_DB) {
                     similarity = cosine(t, f)
                     prominence = peak(f0).first
                     similarity > 0.75 && prominence > 8
@@ -133,6 +141,7 @@ class AlarmDetector(
                 val now = System.currentTimeMillis()
                 if (window.size == 62 && window.count { it } >= 20 && now - lastAlarm > 180_000) {
                     lastAlarm = now; window.clear()
+                    lastClip = runCatching { clip(rate) }.getOrNull()
                     log("alarma: ¡detectada! (nivel ${level.toInt()} dB, fondo ${floor.toInt()} dB, parecido ${"%.2f".format(similarity)}, tono ${prominence.toInt()}× en ${f0?.toInt()} Hz)")
                     onAlarm()
                 }
@@ -141,6 +150,19 @@ class AlarmDetector(
             }
         }
         runCatching { rec?.stop(); rec?.release() }
+    }
+
+    /** Lo que hay en el anillo, en orden, como WAV mono 16 bits. */
+    private fun clip(rate: Int): ByteArray {
+        val len = if (ringFull) ring.size else ringPos
+        val start = if (ringFull) ringPos else 0
+        val data = len * 2
+        val b = java.nio.ByteBuffer.allocate(44 + data).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        b.put("RIFF".toByteArray()).putInt(36 + data).put("WAVE".toByteArray()).put("fmt ".toByteArray())
+            .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(rate * 2).putShort(2).putShort(16)
+            .put("data".toByteArray()).putInt(data)
+        for (i in 0 until len) b.putShort(ring[(start + i) % ring.size])
+        return b.array()
     }
 
     /** 40 bandas logarítmicas normalizadas + el nivel en dB al final. */
@@ -195,5 +217,9 @@ class AlarmDetector(
         }
     }
 
-    companion object { const val BANDS = 40 }
+    companion object {
+        const val BANDS = 40
+        /** Cuántos dB sobre el fondo tiene que sonar (era 12; el 11-dic hubo una falsa alarma a +14). */
+        const val MIN_DB = 18
+    }
 }
