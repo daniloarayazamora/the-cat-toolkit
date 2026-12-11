@@ -55,6 +55,7 @@
         <activity android:name=".WizardActivity" android:exported="false" android:label="Configuración"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
+        <activity android:name=".XiaoActivity" android:exported="false" android:label="Sensores XIAO" />
         <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Sidekick" />
         <activity android:name=".AlertActivity" android:exported="false" android:label="Alarma del auto"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />

@@ -94,6 +94,7 @@ class WizardActivity : Activity() {
                 }
             })
             root.addView(button("📜 Registro") { startActivity(android.content.Intent(this, EventsActivity::class.java)) })
+            root.addView(button("🧪 Sensores XIAO") { startActivity(android.content.Intent(this, XiaoActivity::class.java)) })
         }
     }
 

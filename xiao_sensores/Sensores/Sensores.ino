@@ -4,6 +4,43 @@
 // Sin librerías: registros directos (MPU6050 en 0x68/0x69, BMP280 en 0x76/0x77).
 #include <Wire.h>
 #include <math.h>
+#include <BLE.h>
+
+// Bluetooth LE hacia el Moto (10-dic): "JAC-Sensores", servicio 6a1c0101-…, notificaciones de texto en 6a1c0102-… cada
+// 200 ms: "S,<ms>,<hPa>,<°C>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>" (m/s², °/s; vacío lo que no haya). Igual que JAC-Cam (GATT).
+static const BLEUUID SVC("6a1c0101-5c2e-4a8e-9d1f-0e5f2a7c3b10");
+static const BLEUUID DAT("6a1c0102-5c2e-4a8e-9d1f-0e5f2a7c3b10");
+static BLECharacteristic datChr;
+static volatile bool suscrito = false;
+static volatile uint16_t conn = 0;
+
+static void startBle() {
+  BTStatus st = BLE.begin("JAC-Sensores");
+  if (!st) { Serial.printf("BLE no arranca: %s\n", st.toString()); return; }
+  BLEServer server = BLE.createServer();
+  server.onDisconnect([](BLEServer, const BLEConnInfo&, uint8_t) { suscrito = false; BLE.startAdvertising(); Serial.println("BLE: desconectado"); });
+  BLEService svc = server.createService(SVC);
+  datChr = svc.createCharacteristic(DAT, BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+  datChr.onSubscribe([](BLECharacteristic&, const BLEConnInfo& c, uint16_t v) { conn = c.getHandle(); suscrito = v & 1; Serial.printf("BLE: suscrito=%d\n", (int)suscrito); });
+  server.start();
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.addServiceUUID(SVC);
+  adv.setName("JAC-Sensores");
+  adv.start();
+  Serial.println("BLE listo: JAC-Sensores");
+}
+
+// Últimos valores para el Moto (NAN = no hay)
+static float vHpa = NAN, vC = NAN, vA[3] = {NAN, NAN, NAN}, vG[3] = {NAN, NAN, NAN};
+static void enviar() {
+  static uint32_t ultimo = 0;
+  if (!suscrito || millis() - ultimo < 200) return;
+  ultimo = millis();
+  char b[160]; int n = snprintf(b, sizeof b, "S,%lu", (unsigned long)millis());
+  float v[8] = {vHpa, vC, vA[0], vA[1], vA[2], vG[0], vG[1], vG[2]};
+  for (int i = 0; i < 8; i++) n += isnan(v[i]) ? snprintf(b + n, sizeof b - n, ",") : snprintf(b + n, sizeof b - n, i < 2 ? ",%.2f" : ",%.2f", v[i]);
+  datChr.notify(conn, (const uint8_t*)b, n);
+}
 
 static uint8_t mpu = 0, bmp = 0;
 static int sda0 = -1, scl0 = -1;
@@ -59,7 +96,8 @@ void setup() {
   // Diagnóstico: sin pull-up interno, SDA/SCL quedan en 1 solo si los pull-ups de los módulos tienen 3V3
   pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(5);   // con pull-down interno: 1 solo si hay pull-up externo
   sda0 = digitalRead(5); scl0 = digitalRead(6);
-  Wire.begin(5, 6, 100000);
+  Wire.begin(5, 6, 100000); Wire.setTimeOut(50);
+  startBle();
   Serial.println("\n== XIAO sensores: busco en el bus I2C ==");
   for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf("  algo en 0x%02X\n", a);
   if (hay(0x68)) mpu = 0x68; else if (hay(0x69)) mpu = 0x69;
@@ -70,6 +108,7 @@ void setup() {
 
 void loop() {
   char linea[200]; int n = 0;
+  vHpa = vC = NAN; for (int i = 0; i < 3; i++) vA[i] = vG[i] = NAN;
   static uint32_t busca = 0;
   if (!bmp && millis() - busca > 2000) { busca = millis(); if (hay(0x76) || hay(0x77)) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; } }
   if (mpu) {
@@ -78,6 +117,7 @@ void loop() {
       auto s = [&](int i) { return (int16_t)(d[i] << 8 | d[i + 1]); };
       float ax = s(0) / 2048.0 * 9.80665, ay = s(2) / 2048.0 * 9.80665, az = s(4) / 2048.0 * 9.80665;
       float gx = s(8) / 65.5, gy = s(10) / 65.5, gz = s(12) / 65.5;
+      vA[0] = ax; vA[1] = ay; vA[2] = az; vG[0] = gx; vG[1] = gy; vG[2] = gz;
       float cab = atan2(ax, sqrt(ay * ay + az * az)) * 180 / M_PI, lado = atan2(ay, az) * 180 / M_PI;
       static uint32_t diag = 0;
       if (millis() - diag > 3000) { diag = millis(); uint8_t who = 0, ac = 0, pw = 0; leer(mpu, 0x75, &who, 1); leer(mpu, 0x1C, &ac, 1); leer(mpu, 0x6B, &pw, 1);
@@ -89,8 +129,12 @@ void loop() {
   }
   if (bmp) {
     float hpa, c;
-    if (bmpLeer(hpa, c)) n += snprintf(linea + n, sizeof(linea) - n, "  %7.2f hPa %5.1f °C", hpa, c);
+    static int fallas = 0;
+    // Una presión imposible o una lectura fallida = contacto perdido (pines sin soldar): 5 seguidas y se vuelve a buscar
+    if (bmpLeer(hpa, c) && hpa > 900 && hpa < 1100) { fallas = 0; vHpa = hpa; vC = c; n += snprintf(linea + n, sizeof(linea) - n, "  %7.2f hPa %5.1f °C", hpa, c); }
+    else if (++fallas >= 5) { fallas = 0; bmp = 0; Serial.println("BMP280: se perdió el contacto, lo vuelvo a buscar"); }
   }
+  enviar();
   if (n) { Serial.println(linea); delay(200); return; }
   // Sin sensores: se vuelven a buscar (contactos sin soldar pueden aparecer en cualquier momento)
   if (!mpu && (hay(0x68) || hay(0x69))) { mpu = hay(0x68) ? 0x68 : 0x69; if (!mpuInit()) mpu = 0; }
@@ -100,7 +144,7 @@ void loop() {
   // En vivo: se suelta el bus y se mira cada línea con pull-down interno (1 = llega el pull-up de un módulo)
   Wire.end(); pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(2);
   int sda = digitalRead(5), scl = digitalRead(6);
-  Wire.begin(5, 6, 100000);
+  Wire.begin(5, 6, 100000); Wire.setTimeOut(50);
   Serial.printf("sin sensores · ahora SDA(D4)=%d SCL(D5)=%d · bus:", sda, scl);
   if (!sda || !scl) { Serial.println(" (sin pull-up: no se escanea)"); delay(300); return; }
   for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf(" 0x%02X", a);
