@@ -83,6 +83,12 @@ static bool bmpLeer(float &hpa, float &c) {
 static bool mpuInit() {
   uint8_t id; if (!leer(mpu, 0x75, &id, 1)) return false;
   Serial.printf("MPU6050 en 0x%02X, WHO_AM_I 0x%02X\n", mpu, id);
+  // Reinicio completo (algunos clones 0x72 arrancan con el acelerómetro mal): chip, y luego rutas de señal
+  w8(mpu, 0x6B, 0x80); delay(100);
+  w8(mpu, 0x68, 0x07); delay(100);
+  w8(mpu, 0x6A, 0x01); delay(50);   // USER_CTRL: limpia los registros de los sensores
+  w8(mpu, 0x6C, 0x00);              // PWR_MGMT_2: todos los ejes activos
+  w8(mpu, 0x1D, 0x03);              // ACCEL_CONFIG2 (si es tipo MPU6500): filtro 44 Hz
   w8(mpu, 0x6B, 0x01);   // despierto, reloj del giroscopio
   w8(mpu, 0x1A, 0x03);   // filtro ~44 Hz
   w8(mpu, 0x1B, 0x08);   // ±500 °/s
