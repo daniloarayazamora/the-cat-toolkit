@@ -97,27 +97,31 @@ object Enchufes {
 }
 
 /**
- * Un círculo por enchufe sobre la pila, con su nombre (11-dic, pedido del usuario): vacío, o verde si está en uso.
- * Orden: Cocina, Secadora (los demás después).
+ * Un círculo por enchufe sobre la pila (11-dic, pedido del usuario): vacío, o verde si está en uso. Los círculos van
+ * juntos al medio: "Cocina ◯ ◯ Secadora".
  */
 class EnchufesDot(c: Context, plugs: List<Pair<String, Boolean>>) : android.view.View(c) {
     private val items = plugs.sortedBy { (n, _) -> listOf("cocina", "secadora").indexOf(n.lowercase()).let { if (it < 0) 9 else it } }
     private val d = c.resources.displayMetrics.density
     private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
     private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 16 * d * c.resources.configuration.fontScale }
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (28 * d).toInt())
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (36 * d).toInt())
+    /** Los círculos juntos al medio; el nombre del primero a su izquierda y el de los demás a su derecha. */
     override fun onDraw(cv: android.graphics.Canvas) {
-        val r = 10 * d; val gap = 8 * d; val sep = 28 * d
-        val widths = items.map { (n, _) -> 2 * r + gap + label.measureText(n) }
-        var x = (width - widths.sum() - sep * (items.size - 1)) / 2f
+        if (items.isEmpty()) return
+        val r = 14 * d; val between = 14 * d; val gap = 10 * d
         val cy = height / 2f
+        val total = items.size * 2 * r + (items.size - 1) * between
+        var x = (width - total) / 2f
+        val ty = cy - (label.descent() + label.ascent()) / 2
         items.forEachIndexed { i, (n, on) ->
             ring.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
             ring.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
             cv.drawCircle(x + r, cy, r, ring)
             label.color = if (on) 0xFF4CC266.toInt() else 0xFF9E9E9E.toInt()
-            cv.drawText(n, x + 2 * r + gap, cy - (label.descent() + label.ascent()) / 2, label)
-            x += widths[i] + sep
+            if (i == 0) cv.drawText(n, x - gap - label.measureText(n), ty, label)
+            else if (i == items.size - 1) cv.drawText(n, x + 2 * r + gap, ty, label)
+            x += 2 * r + between
         }
     }
 }
