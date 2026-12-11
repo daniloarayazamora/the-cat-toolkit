@@ -18,6 +18,8 @@ object Enchufes {
     class Plug(val name: String, val id: String, val key: String, var ip: String?) {
         @Volatile var watts: Double? = null
         @Volatile var atMs = 0L
+        /** Relé del enchufe (DP 1): null sin lectura. */
+        @Volatile var relay: Boolean? = null
         /** Último barrido de la red buscándolo (máximo uno cada 10 min si no aparece). */
         var scanMs = 0L
         val threshold get() = when {
@@ -110,9 +112,59 @@ object Enchufes {
         take(pl, json)
     }
 
+    // ------------------------------------------------------------ secadora vs cocina (11-dic, pedido del usuario)
+    private var kitchenFreeSinceMs = 0L
+
+    /**
+     * Si la secadora está en uso y se usa la cocina, se APAGA EL ENCHUFE de la secadora (las dos juntas pasan de 16 A).
+     * Cuando la cocina lleva 3 min libre, se vuelve a encender el enchufe, solo si lo apagó la app. Una secadora
+     * electrónica puede necesitar que le vuelvan a dar inicio.
+     */
+    private fun dryerRule(c: Context, setRelay: (Plug, Boolean) -> String?, log: (String) -> Unit, alert: (String, String) -> Unit) {
+        val dryer = plugs.firstOrNull { it.name.contains("secadora", true) } ?: return
+        val kitchen = plugs.firstOrNull { it.name.contains("cocina", true) } ?: return
+        val p = prefs(c)
+        val cut = p.getBoolean("secadora_apagada", false)
+        val now = System.currentTimeMillis()
+        if (kitchen.inUse) {
+            kitchenFreeSinceMs = 0L
+            if (dryer.inUse) {
+                val err = setRelay(dryer, false)
+                if (err == null) {
+                    dryer.watts = 0.0; dryer.relay = false
+                    if (!cut) {
+                        p.edit().putBoolean("secadora_apagada", true).apply()
+                        log("secadora apagada: cocina ${kitchen.watts!!.toInt()} W")
+                        alert("Secadora apagada", "Apagué la secadora para que uses la cocina. La vuelvo a encender cuando termines.")
+                    }
+                } else log("cocina en uso, pero no pude apagar la secadora ($err)")
+            }
+            return
+        }
+        if (!cut) return
+        if (dryer.relay == true) { p.edit().remove("secadora_apagada").apply(); return }   // alguien la encendió
+        if (kitchenFreeSinceMs == 0L) { kitchenFreeSinceMs = now; return }
+        if (now - kitchenFreeSinceMs < FREE_MS) return
+        val err = setRelay(dryer, true)
+        if (err == null) {
+            p.edit().remove("secadora_apagada").apply(); kitchenFreeSinceMs = 0L; dryer.relay = true
+            log("secadora encendida de nuevo: cocina libre")
+            alert("Secadora encendida", "Volví a encender la secadora. Si no parte sola, dale inicio.")
+        } else log("cocina libre, pero no pude encender la secadora ($err): reintento")
+    }
+
+    /** Prende o apaga el relé del enchufe: por la red local y, fuera de casa o si falla, por la nube. */
+    private fun relay(c: Context, pl: Plug, on: Boolean, onWifi: Boolean, cloud: TuyaCloud?): String? {
+        val local = if (onWifi && pl.ip != null) runCatching { TuyaLocal(pl.ip!!, pl.key, timeoutMs = 3_000).use { it.connect().set(1, on.toString()) }; null }
+            .getOrElse { it.message ?: "error" } else "fuera del Wi-Fi"
+        if (local == null || cloud == null) return local
+        return runCatching { cloud.command(pl.id, "switch_1", on); null }.getOrElse { "local: $local · nube: ${it.message}" }
+    }
+
     private fun take(pl: Plug, json: JSONObject) {
         val d = json.optJSONObject("dps") ?: return
         val on = d.optBoolean("1", true)
+        pl.relay = on
         pl.watts = if (on) d.optDouble("19", 0.0) / 10 else 0.0
         pl.atMs = System.currentTimeMillis()
     }
@@ -132,6 +184,10 @@ object Enchufes {
         else if (cloud != null && (st?.charging == true || paused != null) && now - lastCloudMs >= 120_000L) {
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
+        }
+        runCatching {
+            dryerRule(c, { pl, on -> relay(c, pl, on, onWifi, cloud) }, { Events.add(it) },
+                { t, x -> Charger.onAlert?.invoke(t, x) })
         }
         val busy = plugs.filter { it.inUse }
         if (busy.isNotEmpty()) {

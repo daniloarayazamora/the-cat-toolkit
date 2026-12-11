@@ -1,6 +1,6 @@
 {
-  "versionCode": 21,
-  "versionName": "1.21",
-  "novedades": "Círculos de los enchufes al medio: Cocina ◯ ◯ Secadora (verde = en uso)",
-  "apk": "{\"v\": 2, \"iv\": \"YCVH63o3agrn5Qof\", \"datos\": \"Zve9CNz36+hS6un0WjcyWMII3hn/6sqaqXA9uD0mhggKKetrTJ6eWcsgPK4wMnRaDg==\"}"
+  "versionCode": 22,
+  "versionName": "1.22",
+  "novedades": "Si la secadora está andando y se usa la cocina, apaga el enchufe de la secadora y lo vuelve a encender al terminar",
+  "apk": "{\"v\": 2, \"iv\": \"3h1Vx04vB9sILC+N\", \"datos\": \"lo/JSilxYgfUmQ8fSqF6gblT00Gn9PCt8sXUU9awEWv6x1vzoe5a96aMDQ0oSb8NCA==\"}"
 }

@@ -14,6 +14,8 @@ object Enchufes {
     class Plug(val name: String, val key: String, var ip: String?) {
         @Volatile var watts: Double? = null
         @Volatile var atMs = 0L
+        /** Relé del enchufe (DP 1): null sin lectura. */
+        @Volatile var relay: Boolean? = null
         /** Último barrido de la red buscándolo (máximo uno cada 10 min si no aparece). */
         var scanMs = 0L
         val threshold get() = when {
@@ -52,6 +54,47 @@ object Enchufes {
         if (list.map { it.key } != plugs.map { it.key }) plugs = list
     }
 
+    // ------------------------------------------------------------ secadora vs cocina (11-dic, pedido del usuario)
+    private var kitchenFreeSinceMs = 0L
+
+    /**
+     * Si la secadora está en uso y se usa la cocina, se APAGA EL ENCHUFE de la secadora (las dos juntas pasan de 16 A).
+     * Cuando la cocina lleva 3 min libre, se vuelve a encender el enchufe, solo si lo apagó la app. Una secadora
+     * electrónica puede necesitar que le vuelvan a dar inicio.
+     */
+    private fun dryerRule(c: Context, setRelay: (Plug, Boolean) -> String?, log: (String) -> Unit, alert: (String, String) -> Unit) {
+        val dryer = plugs.firstOrNull { it.name.contains("secadora", true) } ?: return
+        val kitchen = plugs.firstOrNull { it.name.contains("cocina", true) } ?: return
+        val p = prefs(c)
+        val cut = p.getBoolean("secadora_apagada", false)
+        val now = System.currentTimeMillis()
+        if (kitchen.inUse) {
+            kitchenFreeSinceMs = 0L
+            if (dryer.inUse) {
+                val err = setRelay(dryer, false)
+                if (err == null) {
+                    dryer.watts = 0.0; dryer.relay = false
+                    if (!cut) {
+                        p.edit().putBoolean("secadora_apagada", true).apply()
+                        log("secadora apagada: cocina ${kitchen.watts!!.toInt()} W")
+                        alert("Secadora apagada", "Apagué la secadora para que uses la cocina. La vuelvo a encender cuando termines.")
+                    }
+                } else log("cocina en uso, pero no pude apagar la secadora ($err)")
+            }
+            return
+        }
+        if (!cut) return
+        if (dryer.relay == true) { p.edit().remove("secadora_apagada").apply(); return }   // alguien la encendió
+        if (kitchenFreeSinceMs == 0L) { kitchenFreeSinceMs = now; return }
+        if (now - kitchenFreeSinceMs < FREE_MS) return
+        val err = setRelay(dryer, true)
+        if (err == null) {
+            p.edit().remove("secadora_apagada").apply(); kitchenFreeSinceMs = 0L; dryer.relay = true
+            log("secadora encendida de nuevo: cocina libre")
+            alert("Secadora encendida", "Volví a encender la secadora. Si no parte sola, dale inicio.")
+        } else log("cocina libre, pero no pude encender la secadora ($err): reintento")
+    }
+
     private fun read(pl: Plug, scan: (String) -> String?) {
         fun once(ip: String) = TuyaLocal(ip, pl.key, timeoutMs = 3_000).use { JSONObject(it.connect().status()) }
         val j = runCatching { once(pl.ip ?: error("sin ip")) }.getOrElse {
@@ -62,7 +105,8 @@ object Enchufes {
             runCatching { once(ip) }.getOrElse { return }
         }
         val d = j.optJSONObject("dps") ?: return
-        pl.watts = if (d.optBoolean("1", true)) d.optDouble("19", 0.0) / 10 else 0.0
+        pl.relay = d.optBoolean("1", true)
+        pl.watts = if (pl.relay == true) d.optDouble("19", 0.0) / 10 else 0.0
         pl.atMs = System.currentTimeMillis()
     }
 
@@ -72,6 +116,12 @@ object Enchufes {
         if (plugs.isEmpty()) return
         plugs.forEach { runCatching { read(it, scan) } }
         val now = System.currentTimeMillis()
+        runCatching {
+            dryerRule(c, { pl, on ->
+                runCatching { TuyaLocal(pl.ip ?: error("sin ip"), pl.key, timeoutMs = 3_000).use { it.connect().set(1, on.toString()) }; null }
+                    .getOrElse { it.message ?: "error" }
+            }, log, alert)
+        }
         val busy = plugs.filter { it.inUse }
         if (busy.isNotEmpty()) {
             freeSinceMs = 0L
