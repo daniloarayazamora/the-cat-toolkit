@@ -242,7 +242,7 @@ class EnchufesDot(c: Context, plugs: List<Enchufes.Plug>, onTap: ((Enchufes.Plug
 
     /**
      * Los círculos juntos al medio; el nombre del primero a su izquierda y el de los demás a su derecha.
-     * Verde lleno: en uso. Vacío gris: encendido y libre. Gris con una raya roja: enchufe apagado.
+     * 11-dic (pedido del usuario): verde con un rayo = en uso; verde sin rayo = encendido y libre; vacío = apagado.
      */
     override fun onDraw(cv: android.graphics.Canvas) {
         if (items.isEmpty()) return
@@ -252,18 +252,22 @@ class EnchufesDot(c: Context, plugs: List<Enchufes.Plug>, onTap: ((Enchufes.Plug
         var x = (width - total) / 2f
         val ty = cy - (label.descent() + label.ascent()) / 2
         items.forEachIndexed { i, pl ->
-            val on = pl.inUse; val off = pl.relay == false
+            val busy = pl.inUse; val on = pl.relay == true || busy
             centers[i] = x + r
             ring.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
             ring.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
             cv.drawCircle(x + r, cy, r, ring)
-            if (off) {
-                ring.color = 0xFFD84343.toInt()
-                val k = r * 0.7f
-                cv.drawLine(x + r - k, cy + k, x + r + k, cy - k, ring)
+            if (busy) {
+                // Rayo blanco al centro
+                val cx = x + r; val u = r / 10f
+                val bolt = android.graphics.Path().apply {
+                    moveTo(cx + 1 * u, cy - 7 * u); lineTo(cx - 4 * u, cy + 1 * u); lineTo(cx - 0.5f * u, cy + 1 * u)
+                    lineTo(cx - 1.5f * u, cy + 7 * u); lineTo(cx + 4 * u, cy - 1 * u); lineTo(cx + 0.5f * u, cy - 1 * u); close()
+                }
+                cv.drawPath(bolt, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt() })
             }
             val n = pl.short
-            label.color = if (on) 0xFF4CC266.toInt() else 0xFF9E9E9E.toInt()
+            label.color = if (on) 0xFF4CC266.toInt() else 0xFF9E9E9E.toInt()   // verde si el enchufe está encendido
             if (i == 0) cv.drawText(n, x - gap - label.measureText(n), ty, label)
             else if (i == items.size - 1) cv.drawText(n, x + 2 * r + gap, ty, label)
             x += 2 * r + between
