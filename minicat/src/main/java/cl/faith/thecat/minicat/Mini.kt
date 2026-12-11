@@ -171,6 +171,7 @@ object Mini {
         }
         runCatching { poll(c) }.onFailure { Log.w(TAG, "cargador", it) }
         runCatching { checkPause(c) }.onFailure { Log.w(TAG, "pausa", it) }
+        runCatching { plugs(c) }.onFailure { Log.w(TAG, "enchufes", it) }
         runCatching { Update.check(c) }.onFailure { Log.w(TAG, "versión", it) }
         saveEstimator(c)
         listener?.invoke(); serviceListener?.invoke()
@@ -254,6 +255,20 @@ object Mini {
         command(c, false) { err ->
             if (err == null) onEvent?.invoke("Meta alcanzada", "Detuve la carga: el auto llegó a ≈ %.0f %%".fmt(s))
         }
+    }
+
+    /** Enchufes medidores: detiene la carga mientras la secadora o la cocina están en uso ([Enchufes]). */
+    private fun plugs(c: Context) {
+        if (!paired(c) || !onWifi(c)) return
+        fun set(on: Boolean): String? {
+            val err = runCatching { TuyaLocal(ip(c), chargerKey(c)).use { it.connect().set(18, if (on) "true" else "false") }; null }
+                .getOrElse { it.message ?: "error" }
+            if (err == null && !on) { stoppedByMeMs = System.currentTimeMillis(); announceStop(c, stoppedByMeMs) }
+            if (err == null) runCatching { poll(c) }
+            return err
+        }
+        Enchufes.tick(c, last?.takeIf { it.fresh() }, { key -> scanFor(c, key) }, { set(false) }, { set(true) },
+            { log(c, it) }, { t, x -> onEvent?.invoke(t, x) })
     }
 
     /** Encender o apagar el cargador (DP 18). Al apagar se avisa al Moto para que no lo tome como "auto lleno". */
@@ -387,20 +402,25 @@ object Mini {
 
     /** ¿Cambió la IP del cargador? Se busca en la red de la casa. */
     private fun rediscover(c: Context) {
-        val base = localAddress(c) ?: return
+        scanFor(c, BuildConfig.CHARGER_KEY)?.let { prefs(c).edit().putString("ip", it).apply() }
+    }
+
+    /** El equipo Tuya de la red de la casa que responde con esa clave local (~10 s). */
+    private fun scanFor(c: Context, key: String): String? {
+        val base = localAddress(c) ?: return null
         val pool = Executors.newFixedThreadPool(24)
         val found = (1..254).map { i ->
             val ip = "%d.%d.%d.%d".fmt(base[0].toInt() and 255, base[1].toInt() and 255, base[2].toInt() and 255, i)
             pool.submit<String?> {
                 runCatching {
                     Socket().use { it.connect(InetSocketAddress(ip, 6668), 400) }
-                    TuyaLocal(ip, BuildConfig.CHARGER_KEY).use { t -> t.connect().status() }
+                    TuyaLocal(ip, key).use { t -> t.connect().status() }
                     ip
                 }.getOrNull()
             }
         }.firstNotNullOfOrNull { runCatching { it.get() }.getOrNull() }
         pool.shutdownNow()
-        if (found != null) prefs(c).edit().putString("ip", found).apply()
+        return found
     }
 
     // ------------------------------------------------------------ % compartido por el Moto
@@ -415,10 +435,12 @@ object Mini {
         conn.instanceFollowRedirects = true
         val text = conn.inputStream.bufferedReader().use { it.readText() }
         conn.disconnect()
-        val s = Shared.parse(ShareCrypto.decrypt(text))
+        val plain = ShareCrypto.decrypt(text)
+        val s = Shared.parse(plain)
         shared = s
         sharedError = null
         estimator.onShared(s)
+        Enchufes.onShared(c, JSONObject(plain).optJSONArray("enchufes"))
     }
 
     private fun loadEstimator(c: Context) = prefs(c).let { p ->

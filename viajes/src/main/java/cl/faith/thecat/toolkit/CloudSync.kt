@@ -494,6 +494,7 @@ object CloudSync {
             .put("lleno_a", Charger.doneAtMs(c) ?: JSONObject.NULL)
             .put("pausa_hasta", ChargePause.until(c) ?: JSONObject.NULL)
             .put("sidekick", sidekickReading(c))
+            .put("enchufes", Enchufes.forMiniCat(c))
     }
 
     /**

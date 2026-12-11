@@ -105,6 +105,9 @@ class MainActivity : Activity() {
             text = "⬆ Hay una versión nueva (${u.name}): descargar"
             setOnClickListener { startActivity(Update.updateIntent(this@MainActivity)) }
         }) }
+        // Círculo de los enchufes medidores (verde: secadora o cocina en uso)
+        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.anyInUse), LinearLayout.LayoutParams(-1, -2)
+            .apply { topMargin = (12 * d).toInt() })
         list.addView(BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true
@@ -139,7 +142,7 @@ class MainActivity : Activity() {
             isEnabled = st != null && s == null
             onTouching = { t -> touching = t; if (!t && pending) { pending = false; post { render() } } }
             onToggle = { on ->
-                Mini.cancelPause(this@MainActivity)
+                Mini.cancelPause(this@MainActivity); Enchufes.cancel(this@MainActivity)
                 sent = on to System.currentTimeMillis()
                 Mini.command(this@MainActivity, on) { err ->
                     runOnUiThread {
@@ -254,7 +257,7 @@ class MainActivity : Activity() {
             })
             list.addView(Button(this).apply {
                 isAllCaps = false; text = "▶ Reanudar ahora"
-                setOnClickListener { Mini.cancelPause(context); Mini.command(context, true) { toast(it, "Carga reanudada") } }
+                setOnClickListener { Mini.cancelPause(context); Enchufes.cancel(context); Mini.command(context, true) { toast(it, "Carga reanudada") } }
             })
         }
         fun label(m: Int) = if (m < 60) "$m min" else if (m % 60 == 0) "${m / 60} h" else "${m / 60} h ${m % 60} min"

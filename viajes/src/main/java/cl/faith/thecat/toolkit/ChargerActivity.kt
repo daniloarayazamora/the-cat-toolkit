@@ -51,7 +51,7 @@ class ChargerActivity : Activity() {
             list.addView(Button(this).apply {
                 isAllCaps = false; text = "▶ Reanudar ahora"
                 setOnClickListener {
-                    ChargePause.cancel(context)
+                    ChargePause.cancel(context); Enchufes.cancel(context)
                     Charger.command(context, 18, "true") { err -> runOnUiThread { Toast.makeText(context, err?.let { "No se pudo: $it" } ?: "Carga reanudada", Toast.LENGTH_SHORT).show(); render() } }
                 }
             })
@@ -149,9 +149,9 @@ class ChargerActivity : Activity() {
             runOnUiThread { Toast.makeText(this, err?.let { "No se pudo: $it" } ?: label, Toast.LENGTH_SHORT).show() }
         }
         list.addView(LinearLayout(this).apply {
-            addView(Button(context).apply { text = "Iniciar"; setOnClickListener { ChargePause.cancel(context); cmd(18, "true", "Carga iniciada"); render() } },
+            addView(Button(context).apply { text = "Iniciar"; setOnClickListener { ChargePause.cancel(context); Enchufes.cancel(context); cmd(18, "true", "Carga iniciada"); render() } },
                 LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Button(context).apply { text = "Detener"; setOnClickListener { ChargePause.cancel(context); cmd(18, "false", "Carga detenida"); render() } },
+            addView(Button(context).apply { text = "Detener"; setOnClickListener { ChargePause.cancel(context); Enchufes.cancel(context); cmd(18, "false", "Carga detenida"); render() } },
                 LinearLayout.LayoutParams(0, -2, 1f))
         })
         pauseControls()

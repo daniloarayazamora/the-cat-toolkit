@@ -1,0 +1,167 @@
+package cl.faith.thecat.toolkit
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Enchufes medidores (Tuya "cz", 11-dic, pedido del usuario): si la secadora o la cocina están en uso, el cargador
+ * se detiene; cuando quedan apagados 3 min, se reanuda (solo si lo detuvimos nosotros y nadie lo tocó a mano).
+ * El automático de la casa no tiene el amperaje legible y secadora (8,9 A) + cargador (10 A) ya lo hacían saltar.
+ *
+ * Los enchufes se descubren por la nube de Tuya (misma cuenta que el cargador, una vez al día) y se leen por la red
+ * local; fuera del Wi-Fi de la casa, por la nube, solo mientras el cargador carga o está detenido por ellos.
+ * Los enchufes actualizan la potencia cada ~34 s. Umbrales: secadora 60 W (el motor solo ya da 133 W, así que corta
+ * antes de que entre la resistencia de 1,9 kW); cocina 25 W (el ventilador del airfryer da 41 W).
+ */
+object Enchufes {
+    class Plug(val name: String, val id: String, val key: String, var ip: String?) {
+        @Volatile var watts: Double? = null
+        @Volatile var atMs = 0L
+        /** Último barrido de la red buscándolo (máximo uno cada 10 min si no aparece). */
+        var scanMs = 0L
+        val threshold get() = when {
+            name.contains("secadora", true) -> 60.0
+            name.contains("cocina", true) -> 25.0
+            else -> 50.0
+        }
+        val inUse get() = (watts ?: 0.0) >= threshold && System.currentTimeMillis() - atMs < 5 * 60_000L
+        val short get() = name.replace(Regex("(?i)^enchufe\\s+"), "")
+    }
+
+    /** Alguno en uso ahora (para el círculo de la pantalla principal). */
+    val anyInUse get() = plugs.any { it.inUse }
+
+    private const val FREE_MS = 3 * 60_000L
+    private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
+    @Volatile var plugs: List<Plug> = emptyList(); private set
+    private var lastCloudMs = 0L
+    private var freeSinceMs = 0L
+
+    /** Detenido por los enchufes (texto para la notificación) o null. */
+    fun pausedBy(c: Context): String? = prefs(c).getString("detenido_por", null)
+
+    /** Iniciar o Detener a mano: deja de manejar la carga hasta el próximo uso de un enchufe. */
+    fun cancel(c: Context) { if (pausedBy(c) != null) prefs(c).edit().remove("detenido_por").apply() }
+
+    /**
+     * Para Mini Cat (11-dic, pedido del usuario): los enchufes con su clave local, para que los teléfonos de la casa
+     * también detengan la carga cuando el Moto no está. Va dentro del estado cifrado con la clave de Mini Cat.
+     */
+    fun forMiniCat(c: Context): JSONArray {
+        load(c)
+        val a = JSONArray()
+        plugs.forEach { a.put(JSONObject().put("nombre", it.name).put("id", it.id).put("clave", it.key).put("ip", it.ip ?: "")) }
+        return a
+    }
+
+    /** Para la notificación: "Secadora 1912 W · Cocina 0 W". */
+    fun summary(): String? = plugs.filter { it.watts != null }.takeIf { it.isNotEmpty() }
+        ?.joinToString(" · ") { "${it.short} ${it.watts!!.toInt()} W" }
+
+    private fun load(c: Context) {
+        if (plugs.isNotEmpty()) return
+        val a = runCatching { JSONArray(prefs(c).getString("lista", "[]")) }.getOrDefault(JSONArray())
+        plugs = (0 until a.length()).map { a.getJSONObject(it) }.map {
+            Plug(it.getString("nombre"), it.getString("id"), it.getString("key"), it.optString("ip").ifEmpty { null })
+        }
+    }
+
+    private fun save(c: Context) {
+        val a = JSONArray()
+        plugs.forEach { a.put(JSONObject().put("nombre", it.name).put("id", it.id).put("key", it.key).put("ip", it.ip ?: "")) }
+        prefs(c).edit().putString("lista", a.toString()).apply()
+    }
+
+    /** Una vez al día (o si no hay ninguno): los enchufes de la cuenta de Tuya. */
+    private fun discover(c: Context, cloud: TuyaCloud, chargerId: String) {
+        val p = prefs(c)
+        val now = System.currentTimeMillis()
+        if (plugs.isNotEmpty() && now - p.getLong("descubiertos", 0L) < 24 * 3600_000L) return
+        if (now - p.getLong("intento", 0L) < 30 * 60_000L) return
+        p.edit().putLong("intento", now).apply()
+        val a = runCatching { cloud.siblings(chargerId) }.getOrElse { Events.add("enchufes: no pude listarlos (${it.message})"); return }
+        val old = plugs.associateBy { it.id }
+        val found = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("category") == "cz" && it.has("local_key") }
+            .map { Plug(it.optString("name", "Enchufe"), it.getString("id"), it.getString("local_key"), old[it.getString("id")]?.ip) }
+        if (found.map { it.id to it.name } != plugs.map { it.id to it.name })
+            Events.add("enchufes: " + found.joinToString { it.name }.ifEmpty { "ninguno" })
+        plugs = found
+        save(c)
+        p.edit().putLong("descubiertos", now).apply()
+    }
+
+    private fun readLocal(c: Context, pl: Plug) {
+        fun read(ip: String) = TuyaLocal(ip, pl.key, timeoutMs = 3_000).use { JSONObject(it.connect().status()) }
+        val json = runCatching { read(pl.ip ?: error("sin ip")) }.getOrElse {
+            if (System.currentTimeMillis() - pl.scanMs < 10 * 60_000L) return
+            pl.scanMs = System.currentTimeMillis()
+            val ip = Charger.scan(c, pl.key) ?: return
+            pl.ip = ip; save(c)
+            runCatching { read(ip) }.getOrElse { return }
+        }
+        take(pl, json)
+    }
+
+    private fun take(pl: Plug, json: JSONObject) {
+        val d = json.optJSONObject("dps") ?: return
+        val on = d.optBoolean("1", true)
+        pl.watts = if (on) d.optDouble("19", 0.0) / 10 else 0.0
+        pl.atMs = System.currentTimeMillis()
+    }
+
+    /**
+     * Desde la lectura del cargador (cada 30 s, en su hilo). [st] = último estado del cargador; [stop]/[start]
+     * mandan el comando (bloqueante, devuelve null si salió bien).
+     */
+    fun tick(c: Context, st: ChargerStatus?, onWifi: Boolean, cloud: TuyaCloud?, chargerId: String,
+             stop: () -> String?, start: () -> String?) {
+        load(c)
+        cloud?.let { runCatching { discover(c, it, chargerId) } }
+        if (plugs.isEmpty()) return
+        val paused = pausedBy(c)
+        val now = System.currentTimeMillis()
+        if (onWifi) plugs.forEach { runCatching { readLocal(c, it) } }
+        else if (cloud != null && (st?.charging == true || paused != null) && now - lastCloudMs >= 120_000L) {
+            lastCloudMs = now
+            plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
+        }
+        val busy = plugs.filter { it.inUse }
+        if (busy.isNotEmpty()) {
+            freeSinceMs = 0L
+            if (st?.charging == true) {
+                val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" }
+                val err = stop()
+                if (err == null) {
+                    prefs(c).edit().putString("detenido_por", why).apply()
+                    Events.add("carga detenida: $why")
+                    Charger.onAlert?.invoke("Carga detenida", "En uso: $why. Se reanuda sola cuando se apague.")
+                } else Events.add("enchufes: $why en uso, pero no pude detener la carga ($err)")
+            }
+            return
+        }
+        if (paused == null) return
+        // Todos libres: 3 min seguidos y se reanuda
+        if (freeSinceMs == 0L) { freeSinceMs = now; return }
+        if (now - freeSinceMs < FREE_MS) return
+        val err = start()
+        if (err == null) {
+            prefs(c).edit().remove("detenido_por").apply()
+            freeSinceMs = 0L
+            Events.add("carga reanudada: enchufes libres")
+        } else Events.add("enchufes libres, pero no pude reanudar la carga ($err): reintento")
+    }
+}
+
+/** Círculo sobre la pila (11-dic, pedido del usuario): vacío, o verde si la secadora o la cocina están en uso. */
+class EnchufesDot(c: Context, private val on: Boolean) : android.view.View(c) {
+    private val d = c.resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (26 * d).toInt())
+    override fun onDraw(cv: android.graphics.Canvas) {
+        val r = 10 * d
+        paint.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
+        paint.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
+        cv.drawCircle(width / 2f, height / 2f, r, paint)
+    }
+}

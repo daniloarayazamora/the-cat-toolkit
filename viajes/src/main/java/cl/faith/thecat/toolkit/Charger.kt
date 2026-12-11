@@ -104,6 +104,7 @@ object Charger {
         }
         exec.scheduleWithFixedDelay({
             runCatching { poll(app) }.onFailure { Log.w(TAG, "cargador", it) }
+            runCatching { plugs(app) }.onFailure { Log.w(TAG, "enchufes", it) }
             onUpdate(last)
             notifyListeners()
         }, 1, 30, TimeUnit.SECONDS)
@@ -114,6 +115,22 @@ object Charger {
 
     /** Comando al cargador en segundo plano; [done] recibe null si salió bien o el mensaje de error. */
     fun command(c: Context, dp: Int, jsonValue: String, done: (String?) -> Unit) = exec.execute {
+        val err = send(c, dp, jsonValue)
+        runCatching { poll(c.applicationContext) }
+        done(err)
+        notifyListeners()
+    }
+
+    /** Enchufes medidores: detienen la carga mientras la secadora o la cocina están en uso ([Enchufes]). */
+    private fun plugs(c: Context) {
+        if (!configured(c)) return
+        Enchufes.tick(c, last?.takeIf { it.fresh() }, onWifi(c), cloud(c), prefs(c).getString("id", "")!!,
+            stop = { send(c, 18, "false").also { if (it == null) runCatching { poll(c) } } },
+            start = { send(c, 18, "true").also { if (it == null) runCatching { poll(c) } } })
+    }
+
+    /** Comando en el hilo del cargador (local y, si falla, por la nube); null si salió bien. */
+    private fun send(c: Context, dp: Int, jsonValue: String): String? {
         if (dp == 18 && jsonValue == "false") { fullDetector.onStopCommand(System.currentTimeMillis()); fullVerifier.abort() }
         var err = if (onWifi(c)) runCatching { client(c).use { it.connect().set(dp, jsonValue) }; null }.getOrElse { it.message ?: "error" } else "fuera del Wi-Fi"
         // Sin red local: por la nube de Tuya
@@ -123,9 +140,7 @@ object Charger {
                 cl.command(prefs(c).getString("id", "")!!, code, JSONObject("{\"v\":$jsonValue}").get("v")); lastCloudMs = 0L; null
             }.getOrElse { "local: $err · nube: ${it.message}" }
         }
-        runCatching { poll(c.applicationContext) }
-        done(err)
-        notifyListeners()
+        return err
     }
 
     /**

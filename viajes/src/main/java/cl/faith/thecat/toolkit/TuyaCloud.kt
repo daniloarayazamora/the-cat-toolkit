@@ -30,6 +30,16 @@ class TuyaCloud(private val key: String, private val secret: String, private val
         return JSONObject().put("dps", dps).toString()
     }
 
+    /**
+     * Los equipos de la misma cuenta que [deviceId] (nombre, categoría, clave local): así el Moto encuentra los
+     * enchufes medidores sin copiarle claves a mano.
+     */
+    fun siblings(deviceId: String): JSONArray {
+        val uid = request("GET", "/v1.0/devices/$deviceId").optJSONObject("result")?.optString("uid").orEmpty()
+        if (uid.isEmpty()) return JSONArray()
+        return request("GET", "/v1.0/users/$uid/devices").optJSONArray("result") ?: JSONArray()
+    }
+
     /** Comando por código de función (switch, charge_cur_set, work_mode). */
     fun command(deviceId: String, code: String, value: Any) {
         val body = JSONObject().put("commands", JSONArray().put(JSONObject().put("code", code).put("value", value))).toString()

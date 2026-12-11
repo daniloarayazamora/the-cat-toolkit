@@ -85,6 +85,9 @@ class MainActivity : Activity() {
         if (!hasCharger && !Charger.socKnown(this)) return
         val st = Charger.last
         val soc = Bateria.pct(this)
+        // Círculo de los enchufes medidores (verde: secadora o cocina en uso)
+        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.anyInUse), LinearLayout.LayoutParams(-1, -2)
+            .apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
         // Pila con el % del auto
         list.addView(BatteryView(this).apply {
             PilaImagen.configure(this@MainActivity, this, live = true)
@@ -143,7 +146,7 @@ class MainActivity : Activity() {
             isEnabled = fresh && sent == null
             onTouching = { t -> switchTouching = t; if (!t && renderPending) { renderPending = false; post { render() } } }
             onToggle = { on ->
-                switchSent = on to System.currentTimeMillis()
+                switchSent = on to System.currentTimeMillis(); Enchufes.cancel(this@MainActivity)
                 Charger.command(this@MainActivity, 18, if (on) "true" else "false") { err ->
                     runOnUiThread {
                         if (err != null) { switchSent = null; Toast.makeText(this@MainActivity, "No se pudo: $err", Toast.LENGTH_SHORT).show() }

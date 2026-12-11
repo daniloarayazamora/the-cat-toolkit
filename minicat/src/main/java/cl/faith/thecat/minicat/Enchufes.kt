@@ -1,0 +1,103 @@
+package cl.faith.thecat.minicat
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Enchufes medidores (11-dic, como en The Cat Toolkit): si la secadora o la cocina están en uso, detiene la carga;
+ * cuando llevan 3 min apagados, la reanuda (solo si la detuvo este teléfono y nadie la tocó a mano). Así funciona
+ * aunque el Moto no esté en la casa. Los enchufes (con su clave local) los publica el Moto en el estado cifrado.
+ * Umbrales: secadora 60 W (el motor solo ya da 133 W), cocina 25 W (el ventilador del airfryer da 41 W).
+ */
+object Enchufes {
+    class Plug(val name: String, val key: String, var ip: String?) {
+        @Volatile var watts: Double? = null
+        @Volatile var atMs = 0L
+        /** Último barrido de la red buscándolo (máximo uno cada 10 min si no aparece). */
+        var scanMs = 0L
+        val threshold get() = when {
+            name.contains("secadora", true) -> 60.0
+            name.contains("cocina", true) -> 25.0
+            else -> 50.0
+        }
+        val inUse get() = (watts ?: 0.0) >= threshold && System.currentTimeMillis() - atMs < 5 * 60_000L
+        val short get() = name.replace(Regex("(?i)^enchufe\\s+"), "")
+    }
+
+    /** Alguno en uso ahora (para el círculo de la pantalla principal). */
+    val anyInUse get() = plugs.any { it.inUse }
+
+    private const val FREE_MS = 3 * 60_000L
+    private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
+    @Volatile var plugs: List<Plug> = emptyList(); private set
+    private var freeSinceMs = 0L
+
+    fun pausedBy(c: Context): String? = prefs(c).getString("detenido_por", null)
+    fun cancel(c: Context) { if (pausedBy(c) != null) prefs(c).edit().remove("detenido_por").apply() }
+
+    /** La lista que publica el Moto (null si su versión aún no la manda: se conserva la anterior). */
+    fun onShared(c: Context, a: JSONArray?) {
+        if (a == null) return
+        val ips = plugs.associate { it.key to it.ip }
+        val list = (0 until a.length()).map { a.getJSONObject(it) }.filter { it.optString("clave").length == 16 }
+            .map { Plug(it.optString("nombre", "Enchufe"), it.getString("clave"), ips[it.getString("clave")] ?: it.optString("ip").ifEmpty { null }) }
+        if (list.map { it.key } != plugs.map { it.key }) plugs = list
+    }
+
+    private fun read(pl: Plug, scan: (String) -> String?) {
+        fun once(ip: String) = TuyaLocal(ip, pl.key, timeoutMs = 3_000).use { JSONObject(it.connect().status()) }
+        val j = runCatching { once(pl.ip ?: error("sin ip")) }.getOrElse {
+            if (System.currentTimeMillis() - pl.scanMs < 10 * 60_000L) return
+            pl.scanMs = System.currentTimeMillis()
+            val ip = scan(pl.key) ?: return
+            pl.ip = ip
+            runCatching { once(ip) }.getOrElse { return }
+        }
+        val d = j.optJSONObject("dps") ?: return
+        pl.watts = if (d.optBoolean("1", true)) d.optDouble("19", 0.0) / 10 else 0.0
+        pl.atMs = System.currentTimeMillis()
+    }
+
+    /** En el hilo de Mini (cada 30 s), con Wi-Fi de la casa. [stop]/[start] bloqueantes: null si salió bien. */
+    fun tick(c: Context, st: Status?, scan: (String) -> String?, stop: () -> String?, start: () -> String?, log: (String) -> Unit,
+             alert: (String, String) -> Unit) {
+        if (plugs.isEmpty()) return
+        plugs.forEach { runCatching { read(it, scan) } }
+        val now = System.currentTimeMillis()
+        val busy = plugs.filter { it.inUse }
+        if (busy.isNotEmpty()) {
+            freeSinceMs = 0L
+            if (st?.charging == true) {
+                val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" }
+                if (stop() == null) {
+                    prefs(c).edit().putString("detenido_por", why).apply()
+                    log("carga detenida: $why")
+                    alert("Carga detenida", "En uso: $why. Se reanuda sola cuando se apague.")
+                }
+            }
+            return
+        }
+        if (pausedBy(c) == null) return
+        if (freeSinceMs == 0L) { freeSinceMs = now; return }
+        if (now - freeSinceMs < FREE_MS) return
+        if (start() == null) {
+            prefs(c).edit().remove("detenido_por").apply()
+            freeSinceMs = 0L
+            log("carga reanudada: enchufes libres")
+        }
+    }
+}
+
+/** Círculo sobre la pila (11-dic, pedido del usuario): vacío, o verde si la secadora o la cocina están en uso. */
+class EnchufesDot(c: Context, private val on: Boolean) : android.view.View(c) {
+    private val d = c.resources.displayMetrics.density
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (26 * d).toInt())
+    override fun onDraw(cv: android.graphics.Canvas) {
+        val r = 10 * d
+        paint.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
+        paint.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
+        cv.drawCircle(width / 2f, height / 2f, r, paint)
+    }
+}
