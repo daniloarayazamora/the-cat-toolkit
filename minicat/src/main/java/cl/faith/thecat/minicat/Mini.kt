@@ -186,7 +186,7 @@ object Mini {
         listener?.invoke(); serviceListener?.invoke()
     }
 
-    private fun onWifi(c: Context): Boolean {
+    fun onWifi(c: Context): Boolean {
         val cm = c.getSystemService(ConnectivityManager::class.java)
         return cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
     }

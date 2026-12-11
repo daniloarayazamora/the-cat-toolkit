@@ -48,12 +48,6 @@ object Enchufes {
     private var freeSinceMs = 0L
 
     /** Detenido por los enchufes (texto para la notificación) o null. */
-    /**
-     * Auto conectado al cargador (11-dic, pedido del usuario): solo entonces se muestran los círculos de los enchufes
-     * (verde: en uso; vacío: libre). Sin auto, no se muestran.
-     */
-    fun carConnected(st: ChargerStatus?) = st != null && st.fresh() && st.state !in setOf("charger_free", "charger_free_fault")
-
     fun pausedBy(c: Context): String? = prefs(c).getString("detenido_por", null)
 
     /** Iniciar o Detener a mano: deja de manejar la carga hasta el próximo uso de un enchufe. */
@@ -187,7 +181,7 @@ object Enchufes {
         val paused = pausedBy(c)
         val now = System.currentTimeMillis()
         if (onWifi) plugs.forEach { runCatching { readLocal(c, it) } }
-        else if (cloud != null && (carConnected(st) || paused != null) && now - lastCloudMs >= 120_000L) {
+        else if (cloud != null && (st?.charging == true || paused != null) && now - lastCloudMs >= 120_000L) {
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
         }
