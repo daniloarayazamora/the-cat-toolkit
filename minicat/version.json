@@ -1,6 +1,6 @@
 {
-  "versionCode": 22,
-  "versionName": "1.22",
-  "novedades": "Si la secadora está andando y se usa la cocina, apaga el enchufe de la secadora y lo vuelve a encender al terminar",
-  "apk": "{\"v\": 2, \"iv\": \"3h1Vx04vB9sILC+N\", \"datos\": \"lo/JSilxYgfUmQ8fSqF6gblT00Gn9PCt8sXUU9awEWv6x1vzoe5a96aMDQ0oSb8NCA==\"}"
+  "versionCode": 23,
+  "versionName": "1.23",
+  "novedades": "Con la cocina o la secadora en uso, al enchufar el auto el cargador se apaga en segundos",
+  "apk": "{\"v\": 2, \"iv\": \"Nyfyilnqi1V70Pnh\", \"datos\": \"JKaD/Uqv+26Kd8aneioKNy61VVqu51NFAlQOH0dsCgcxMNGIVuWs4X3vHrsK2H6k3Q==\"}"
 }

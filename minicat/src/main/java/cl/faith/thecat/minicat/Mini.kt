@@ -159,6 +159,15 @@ object Mini {
         applyKeys(app)
         loadEstimator(app)
         exec.scheduleWithFixedDelay({ tick(app) }, 0, 30, TimeUnit.SECONDS)
+        // 11-dic: con la cocina o la secadora en uso, el cargador se revisa cada 5 s: al enchufar el auto se apaga al tiro
+        exec.scheduleWithFixedDelay({
+            runCatching {
+                if (Enchufes.plugs.any { it.inUse } && paired(app) && onWifi(app)) {
+                    poll(app)
+                    if (last?.charging == true) { plugs(app); listener?.invoke(); serviceListener?.invoke() }
+                }
+            }.onFailure { Log.w(TAG, "enchufes rápido", it) }
+        }, 5, 5, TimeUnit.SECONDS)
     }
 
     fun refreshNow(c: Context) = exec.execute { tick(c.applicationContext) }

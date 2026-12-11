@@ -108,6 +108,16 @@ object Charger {
             onUpdate(last)
             notifyListeners()
         }, 1, 30, TimeUnit.SECONDS)
+        // 11-dic (pedido del usuario): con la cocina o la secadora en uso, el cargador se revisa cada 5 s: al enchufar
+        // el auto se apaga al tiro (antes hasta ~1 min cargando)
+        exec.scheduleWithFixedDelay({
+            runCatching {
+                if (Enchufes.plugs.any { it.inUse } && configured(app) && onWifi(app)) {
+                    poll(app)
+                    if (last?.charging == true) { plugs(app); onUpdate(last); notifyListeners() }
+                }
+            }.onFailure { Log.w(TAG, "enchufes rápido", it) }
+        }, 5, 5, TimeUnit.SECONDS)
     }
 
     /** Lectura inmediata (al abrir la app o tras un comando). */
