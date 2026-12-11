@@ -12,6 +12,8 @@ import java.util.Locale
 class XiaoActivity : Activity() {
     private val h = Handler(Looper.getMainLooper())
     private lateinit var txt: TextView
+    private var altBase: Double? = null
+    private companion object { const val OFFSET_HPA = 9.2 }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,6 +36,13 @@ class XiaoActivity : Activity() {
                 if (l == null) { append("\nSin datos todavía."); return@buildString }
                 append(String.format(es, "Último dato: hace %.1f s\n\n", edad))
                 append(l.hpa?.let { String.format(es, "Presión: %.2f hPa\n", it) } ?: "Presión: —\n")
+                l.hpa?.let { hpa ->
+                    // 10-dic: este BMP280 lee 9,2 hPa de menos (casa a 32 m con 1012,4 hPa a nivel del mar); base 1013,25
+                    val alt = 44330.0 * (1 - Math.pow((hpa + OFFSET_HPA) / 1013.25, 1 / 5.255))
+                    val base = altBase ?: alt.also { altBase = it }
+                    append(String.format(es, "Altura estimada: %.0f m (±50 m según el clima)\n", alt))
+                    append(String.format(es, "Cambio desde que abriste: %+.1f m\n", alt - base))
+                }
                 append(l.tempC?.let { String.format(es, "Temperatura del módulo: %.1f °C\n", it) } ?: "")
                 append(l.acel?.let { (x, y, z) -> String.format(es, "\nAceleración: %.2f  %.2f  %.2f m/s²\n", x, y, z) } ?: "\nAceleración: —\n")
                 append(l.inclinacion?.let { (f, s) -> String.format(es, "Inclinación: %.1f° adelante · %.1f° al lado\n", f, s) } ?: "")
