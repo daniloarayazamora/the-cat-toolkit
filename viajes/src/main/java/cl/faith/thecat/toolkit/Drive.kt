@@ -110,6 +110,8 @@ object Drive {
     private var modoBtn: ModoBoton? = null
     private var recorder: TripRecorder? = null
     private var location: Location? = null
+    /** Velocidad del GPS del viaje (km/h), null sin viaje o sin dato reciente. */
+    fun velocidadKmh(): Double? = location?.takeIf { active && it.hasSpeed() && System.currentTimeMillis() - it.time < 5_000 }?.let { it.speed * 3.6 }
     private var pressureAlt: Double? = null
     /** Presión del barómetro (hPa), para el registro del viaje (7-dic). */
     @Volatile private var pressureHpa: Float? = null
@@ -497,12 +499,14 @@ object Drive {
         main.post(tick)
         Log.i(TAG, "inicio (manual=$manual)")
         Events.add("viaje empezó (${if (manual) "a mano" else "automático"})")
+        if (!Edition.amigos) XiaoSensores.usar(app, "viaje", true)   // 10-dic: sensores y proximidad de la XIAO
         notifyListeners()
     }
 
     fun stop(c: Context) {
         if (!active) return
         Resaltos.stopTrip()
+        XiaoSensores.usar(app, "viaje", false)
         saveTrip(ended = true)
         // 3-dic (llegó a Santiago y la pila decía 99 %): si en el viaje llegó alguna lectura del tablero del Sidekick, la
         // llegada es esa lectura menos lo andado desde entonces, al tiro. Si después llega su lectura final, la reemplaza.

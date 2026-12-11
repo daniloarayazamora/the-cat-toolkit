@@ -23,6 +23,19 @@ class XiaoActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(pad, pad * 3, pad, pad)
             addView(TextView(context).apply { textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD); text = "Sensores XIAO" })
             addView(txt)
+            val bips = android.widget.Button(context).apply { isAllCaps = false }
+            fun pintar() { bips.text = if (Proximidad.activo(context)) "🔊 Bips de proximidad: sí" else "🔇 Bips de proximidad: no" }
+            pintar(); bips.setOnClickListener { Proximidad.setActivo(context, !Proximidad.activo(context)); pintar() }
+            addView(bips)
+            val off = TextView(context).apply { textSize = 16f }
+            fun pintarOff() { off.text = "Del sensor a la punta del parachoques: ${Proximidad.offset(context)} cm" }
+            pintarOff()
+            addView(off)
+            addView(LinearLayout(context).apply {
+                listOf(-5, -1, 1, 5).forEach { dlt -> addView(android.widget.Button(context).apply {
+                    text = if (dlt > 0) "+$dlt" else "$dlt"
+                    setOnClickListener { Proximidad.setOffset(context, Proximidad.offset(context) + dlt); pintarOff() } }) }
+            })
         })
     }
 
@@ -47,12 +60,13 @@ class XiaoActivity : Activity() {
                 append(l.acel?.let { (x, y, z) -> String.format(es, "\nAceleración: %.2f  %.2f  %.2f m/s²\n", x, y, z) } ?: "\nAceleración: —\n")
                 append(l.inclinacion?.let { (f, s) -> String.format(es, "Inclinación: %.1f° adelante · %.1f° al lado\n", f, s) } ?: "")
                 append(l.giro?.let { (x, y, z) -> String.format(es, "Giro: %.1f  %.1f  %.1f °/s\n", x, y, z) } ?: "Giro: —\n")
-                append(l.cm?.let { String.format(es, "\nDistancia: %.0f cm\n", it) } ?: "\nDistancia: — (nada al frente o sin sensor)\n")
+                append(l.cm?.let { String.format(es, "\nDistancia del sensor: %.0f cm\n", it) } ?: "\nDistancia: — (nada al frente o sin sensor)\n")
+                Proximidad.distancia()?.let { append(String.format(es, "Al parachoques: %.0f cm%s\n", it, if (Proximidad.callado) " (callado: no cambia)" else "")) }
             }
             h.postDelayed(this, 250)
         }
     }
 
-    override fun onResume() { super.onResume(); XiaoSensores.start(this); h.post(tick) }
-    override fun onPause() { super.onPause(); h.removeCallbacks(tick); XiaoSensores.stop() }
+    override fun onResume() { super.onResume(); XiaoSensores.usar(this, "pantalla", true); h.post(tick) }
+    override fun onPause() { super.onPause(); h.removeCallbacks(tick); XiaoSensores.usar(this, "pantalla", false) }
 }

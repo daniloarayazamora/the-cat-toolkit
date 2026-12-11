@@ -52,10 +52,18 @@ object XiaoSensores {
             if (g.all { it != null }) g.map { it!! }.toDoubleArray() else null, if (p.size > 10) d(10) else null)
     }
 
+    private val duenos = HashSet<String>()
+    /** Lo usan la pantalla de prueba y el viaje: se conecta mientras alguno lo pida. */
+    @Synchronized fun usar(c: Context, quien: String, si: Boolean) {
+        if (si) duenos += quien else duenos -= quien
+        if (duenos.isEmpty()) { stop(); Proximidad.detener() } else start(c)
+    }
+
     @Synchronized fun start(c: Context) {
         if (activo) return
         activo = true
         val app = c.applicationContext
+        ctx = app
         hilo = Thread({
             while (activo) {
                 runCatching { sesion(app) }.onFailure { estado = it.message ?: "error"; android.util.Log.w("XiaoSensores", "sesión: $estado", it) }
@@ -128,5 +136,6 @@ object XiaoSensores {
         }
     }
 
-    private fun llego(texto: String) { parse(texto)?.let { ultima = it } }
+    private var ctx: Context? = null
+    private fun llego(texto: String) { parse(texto)?.let { ultima = it; ctx?.let { c -> Proximidad.lectura(c, it.cm) } } }
 }
