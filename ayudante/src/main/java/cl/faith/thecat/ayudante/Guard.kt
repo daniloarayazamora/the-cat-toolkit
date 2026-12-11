@@ -46,7 +46,7 @@ class Guard(
     /** Suelta y vuelve a tomar la cámara trasera (para usar la delantera). */
     private val releaseBack: (Boolean) -> Unit,
 ) {
-    val detector = AlarmDetector(ctx, log) { onAlarm() }
+    val detector: AlarmDetector = AlarmDetector(ctx, log) { onAlarm() }
     private val prefs = ctx.getSharedPreferences("vigilancia", Context.MODE_PRIVATE)
     private val work = Executors.newSingleThreadExecutor()
     @Volatile var robbery = prefs.getBoolean("robo", false); private set
