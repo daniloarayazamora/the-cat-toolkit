@@ -6,6 +6,7 @@
 #include <math.h>
 
 static uint8_t mpu = 0, bmp = 0;
+static int sda0 = -1, scl0 = -1;
 
 static bool hay(uint8_t a) { Wire.beginTransmission(a); return Wire.endTransmission() == 0; }
 static void w8(uint8_t a, uint8_t r, uint8_t v) { Wire.beginTransmission(a); Wire.write(r); Wire.write(v); Wire.endTransmission(); }
@@ -48,14 +49,17 @@ static bool mpuInit() {
   w8(mpu, 0x6B, 0x01);   // despierto, reloj del giroscopio
   w8(mpu, 0x1A, 0x03);   // filtro ~44 Hz
   w8(mpu, 0x1B, 0x08);   // ±500 °/s
-  w8(mpu, 0x1C, 0x08);   // ±4 g
+  w8(mpu, 0x1C, 0x18);   // ±16 g (prueba: el clon satura en Y)
   return true;
 }
 
 void setup() {
   Serial.begin(115200);
   delay(1500);
-  Wire.begin(5, 6, 400000);
+  // Diagnóstico: sin pull-up interno, SDA/SCL quedan en 1 solo si los pull-ups de los módulos tienen 3V3
+  pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(5);   // con pull-down interno: 1 solo si hay pull-up externo
+  sda0 = digitalRead(5); scl0 = digitalRead(6);
+  Wire.begin(5, 6, 100000);
   Serial.println("\n== XIAO sensores: busco en el bus I2C ==");
   for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf("  algo en 0x%02X\n", a);
   if (hay(0x68)) mpu = 0x68; else if (hay(0x69)) mpu = 0x69;
@@ -66,13 +70,20 @@ void setup() {
 
 void loop() {
   char linea[200]; int n = 0;
+  static uint32_t busca = 0;
+  if (!bmp && millis() - busca > 2000) { busca = millis(); if (hay(0x76) || hay(0x77)) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; } }
   if (mpu) {
     uint8_t d[14];
     if (leer(mpu, 0x3B, d, 14)) {
       auto s = [&](int i) { return (int16_t)(d[i] << 8 | d[i + 1]); };
-      float ax = s(0) / 8192.0 * 9.80665, ay = s(2) / 8192.0 * 9.80665, az = s(4) / 8192.0 * 9.80665;
+      float ax = s(0) / 2048.0 * 9.80665, ay = s(2) / 2048.0 * 9.80665, az = s(4) / 2048.0 * 9.80665;
       float gx = s(8) / 65.5, gy = s(10) / 65.5, gz = s(12) / 65.5;
       float cab = atan2(ax, sqrt(ay * ay + az * az)) * 180 / M_PI, lado = atan2(ay, az) * 180 / M_PI;
+      static uint32_t diag = 0;
+      if (millis() - diag > 3000) { diag = millis(); uint8_t who = 0, ac = 0, pw = 0; leer(mpu, 0x75, &who, 1); leer(mpu, 0x1C, &ac, 1); leer(mpu, 0x6B, &pw, 1);
+        Serial.printf("[MPU 0x%02X who=0x%02X accel_cfg=0x%02X pwr=0x%02X crudo %d %d %d · bus:", mpu, who, ac, pw, s(0), s(2), s(4));
+        for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf(" 0x%02X", a);
+        Serial.println("]"); }
       n += snprintf(linea + n, sizeof(linea) - n, "acel %6.2f %6.2f %6.2f  giro %6.1f %6.1f %6.1f  incl %5.1f° lado %5.1f°", ax, ay, az, gx, gy, gz, cab, lado);
     }
   }
@@ -80,6 +91,19 @@ void loop() {
     float hpa, c;
     if (bmpLeer(hpa, c)) n += snprintf(linea + n, sizeof(linea) - n, "  %7.2f hPa %5.1f °C", hpa, c);
   }
-  if (n) Serial.println(linea); else Serial.println("sin sensores");
-  delay(200);
+  if (n) { Serial.println(linea); delay(200); return; }
+  // Sin sensores: se vuelven a buscar (contactos sin soldar pueden aparecer en cualquier momento)
+  if (!mpu && (hay(0x68) || hay(0x69))) { mpu = hay(0x68) ? 0x68 : 0x69; if (!mpuInit()) mpu = 0; }
+  if (!bmp && (hay(0x76) || hay(0x77))) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; }
+  if (mpu || bmp) return;
+  // Sin sensores: diagnóstico cada 2 s (líneas en reposo al arrancar; 1 = pull-ups de los módulos con 3V3)
+  // En vivo: se suelta el bus y se mira cada línea con pull-down interno (1 = llega el pull-up de un módulo)
+  Wire.end(); pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(2);
+  int sda = digitalRead(5), scl = digitalRead(6);
+  Wire.begin(5, 6, 100000);
+  Serial.printf("sin sensores · ahora SDA(D4)=%d SCL(D5)=%d · bus:", sda, scl);
+  if (!sda || !scl) { Serial.println(" (sin pull-up: no se escanea)"); delay(300); return; }
+  for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf(" 0x%02X", a);
+  Serial.println();
+  delay(500);
 }
