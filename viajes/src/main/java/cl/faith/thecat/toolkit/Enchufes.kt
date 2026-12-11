@@ -32,6 +32,11 @@ object Enchufes {
     /** Alguno en uso ahora (para el círculo de la pantalla principal). */
     val anyInUse get() = plugs.any { it.inUse }
 
+    /** "la cocina", "la secadora", "la cocina y la secadora" (por enchufe, no por aparato). */
+    private fun uses(busy: List<Plug>) = busy.map { "la " + it.short.lowercase() }.let {
+        if (it.size == 1) it[0] else it.dropLast(1).joinToString(", ") + " y " + it.last()
+    }
+
     private const val FREE_MS = 3 * 60_000L
     private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
     @Volatile var plugs: List<Plug> = emptyList(); private set
@@ -135,7 +140,7 @@ object Enchufes {
                 if (err == null) {
                     prefs(c).edit().putString("detenido_por", why).apply()
                     Events.add("carga detenida: $why")
-                    Charger.onAlert?.invoke("Carga detenida", "En uso: $why. Se reanuda sola cuando se apague.")
+                    Charger.onAlert?.invoke("Cargador apagado", "Apagué el cargador para que uses ${uses(busy)}. Lo vuelvo a encender cuando termines.")
                 } else Events.add("enchufes: $why en uso, pero no pude detener la carga ($err)")
             }
             return
