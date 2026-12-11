@@ -23,14 +23,14 @@ import java.util.concurrent.TimeUnit
 /**
  * Sensores de la XIAO ("JAC-Sensores", 10-dic) por Bluetooth LE: presión y temperatura (BMP280), aceleración y giro
  * (MPU6050), fijos al auto. La XIAO notifica cada 200 ms una línea de texto "S,<ms>,<hPa>,<°C>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>"
- * (m/s², °/s; vacío lo que no tenga). Ver xiao_sensores/Sensores. Se reconecta sola mientras esté encendida ([start]).
+ * (m/s², °/s; vacío lo que no tenga), y desde el 10-dic noche ",<cm>" del HC-SR04. Ver xiao_sensores/Sensores. Se reconecta sola mientras esté encendida ([start]).
  */
 @SuppressLint("MissingPermission")
 object XiaoSensores {
     private const val SERVICE = "6a1c0101-5c2e-4a8e-9d1f-0e5f2a7c3b10"
     private const val DATA = "6a1c0102-5c2e-4a8e-9d1f-0e5f2a7c3b10"
 
-    class Lectura(val hpa: Double?, val tempC: Double?, val acel: DoubleArray?, val giro: DoubleArray?, val wall: Long = System.currentTimeMillis()) {
+    class Lectura(val hpa: Double?, val tempC: Double?, val acel: DoubleArray?, val giro: DoubleArray?, val cm: Double? = null, val wall: Long = System.currentTimeMillis()) {
         /** Inclinación hacia adelante y hacia el lado, en grados (con la placa quieta; la aceleración del auto la mueve). */
         val inclinacion: Pair<Double, Double>? get() = acel?.let { (x, y, z) ->
             Math.toDegrees(Math.atan2(x, Math.hypot(y, z))) to Math.toDegrees(Math.atan2(y, z))
@@ -49,7 +49,7 @@ object XiaoSensores {
         fun d(i: Int) = p[i].toDoubleOrNull()
         val a = listOf(d(4), d(5), d(6)); val g = listOf(d(7), d(8), d(9))
         return Lectura(d(2), d(3), if (a.all { it != null }) a.map { it!! }.toDoubleArray() else null,
-            if (g.all { it != null }) g.map { it!! }.toDoubleArray() else null)
+            if (g.all { it != null }) g.map { it!! }.toDoubleArray() else null, if (p.size > 10) d(10) else null)
     }
 
     @Synchronized fun start(c: Context) {
@@ -58,7 +58,7 @@ object XiaoSensores {
         val app = c.applicationContext
         hilo = Thread({
             while (activo) {
-                runCatching { sesion(app) }.onFailure { estado = it.message ?: "error" }
+                runCatching { sesion(app) }.onFailure { estado = it.message ?: "error"; android.util.Log.w("XiaoSensores", "sesión: $estado", it) }
                 cerrar()
                 if (activo) Thread.sleep(3_000)
             }
@@ -97,10 +97,20 @@ object XiaoSensores {
             override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) { llego(String(ch.value)) }
             override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray) { llego(String(value)) }
         }, BluetoothDevice.TRANSPORT_LE)
-        fun esperar(que: String) { val p = paso.poll(10, TimeUnit.SECONDS); if (p != que) error(if (p == null) "sin respuesta ($que)" else "se cortó ($que)") }
+        // Se ignoran pasos repetidos (la XIAO también pide cambiar el MTU y llega un segundo "mtu")
+        fun esperar(que: String) {
+            val fin = System.currentTimeMillis() + 10_000
+            while (true) {
+                val p = paso.poll(maxOf(1, fin - System.currentTimeMillis()), TimeUnit.MILLISECONDS) ?: error("sin respuesta ($que)")
+                if (p == que) return
+                if (p == "desconectado") error("se cortó ($que)")
+            }
+        }
         esperar("conectado")
         val g = gatt ?: error("sin conexión")
         g.requestMtu(185); esperar("mtu")
+        // Android guarda los servicios de cada equipo: esta XIAO antes fue la cámara (JAC-Cam), hay que olvidarlos
+        runCatching { g.javaClass.getMethod("refresh").invoke(g) }
         g.discoverServices(); esperar("servicios")
         val ch = g.getService(UUID.fromString(SERVICE))?.getCharacteristic(UUID.fromString(DATA)) ?: error("la XIAO tiene otro firmware")
         g.setCharacteristicNotification(ch, true)

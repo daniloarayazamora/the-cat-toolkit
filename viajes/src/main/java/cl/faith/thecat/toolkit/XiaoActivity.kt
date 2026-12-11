@@ -47,6 +47,7 @@ class XiaoActivity : Activity() {
                 append(l.acel?.let { (x, y, z) -> String.format(es, "\nAceleración: %.2f  %.2f  %.2f m/s²\n", x, y, z) } ?: "\nAceleración: —\n")
                 append(l.inclinacion?.let { (f, s) -> String.format(es, "Inclinación: %.1f° adelante · %.1f° al lado\n", f, s) } ?: "")
                 append(l.giro?.let { (x, y, z) -> String.format(es, "Giro: %.1f  %.1f  %.1f °/s\n", x, y, z) } ?: "Giro: —\n")
+                append(l.cm?.let { String.format(es, "\nDistancia: %.0f cm\n", it) } ?: "\nDistancia: — (nada al frente o sin sensor)\n")
             }
             h.postDelayed(this, 250)
         }

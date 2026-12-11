@@ -7,7 +7,7 @@
 #include <BLE.h>
 
 // Bluetooth LE hacia el Moto (10-dic): "JAC-Sensores", servicio 6a1c0101-…, notificaciones de texto en 6a1c0102-… cada
-// 200 ms: "S,<ms>,<hPa>,<°C>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>" (m/s², °/s; vacío lo que no haya). Igual que JAC-Cam (GATT).
+// 200 ms: "S,<ms>,<hPa>,<°C>,<ax>,<ay>,<az>,<gx>,<gy>,<gz>,<cm>" (m/s², °/s; vacío lo que no haya). Igual que JAC-Cam (GATT).
 static const BLEUUID SVC("6a1c0101-5c2e-4a8e-9d1f-0e5f2a7c3b10");
 static const BLEUUID DAT("6a1c0102-5c2e-4a8e-9d1f-0e5f2a7c3b10");
 static BLECharacteristic datChr;
@@ -31,18 +31,36 @@ static void startBle() {
 }
 
 // Últimos valores para el Moto (NAN = no hay)
+static float vCm = NAN;
 static float vHpa = NAN, vC = NAN, vA[3] = {NAN, NAN, NAN}, vG[3] = {NAN, NAN, NAN};
 static void enviar() {
   static uint32_t ultimo = 0;
   if (!suscrito || millis() - ultimo < 200) return;
   ultimo = millis();
   char b[160]; int n = snprintf(b, sizeof b, "S,%lu", (unsigned long)millis());
-  float v[8] = {vHpa, vC, vA[0], vA[1], vA[2], vG[0], vG[1], vG[2]};
-  for (int i = 0; i < 8; i++) n += isnan(v[i]) ? snprintf(b + n, sizeof b - n, ",") : snprintf(b + n, sizeof b - n, i < 2 ? ",%.2f" : ",%.2f", v[i]);
+  float v[9] = {vHpa, vC, vA[0], vA[1], vA[2], vG[0], vG[1], vG[2], vCm};
+  for (int i = 0; i < 9; i++) n += isnan(v[i]) ? snprintf(b + n, sizeof b - n, ",") : snprintf(b + n, sizeof b - n, i < 2 ? ",%.2f" : ",%.2f", v[i]);
   datChr.notify(conn, (const uint8_t*)b, n);
 }
 
 static uint8_t mpu = 0, bmp = 0;
+
+// HC-SR04 (10-dic): TRIG en D2 (GPIO3), ECHO en D3 (GPIO4). Alimentado con 3V3 (ECHO a 5 V dañaría la XIAO).
+// Mediana de 5 disparos cada 60 ms; distancia en cm, NAN si no hay eco (nada a menos de ~4 m o sensor ausente).
+static const int TRIG = 3, ECHO = 4;
+static float distancia() {
+  float v[5]; int n = 0;
+  for (int i = 0; i < 5; i++) {
+    digitalWrite(TRIG, LOW); delayMicroseconds(3);
+    digitalWrite(TRIG, HIGH); delayMicroseconds(10); digitalWrite(TRIG, LOW);
+    unsigned long us = pulseIn(ECHO, HIGH, 25000);   // 25 ms ≈ 4,3 m
+    if (us > 0) v[n++] = us / 58.0f;
+    delay(12);
+  }
+  if (!n) return NAN;
+  for (int i = 1; i < n; i++) for (int j = i; j > 0 && v[j] < v[j - 1]; j--) { float t = v[j]; v[j] = v[j - 1]; v[j - 1] = t; }
+  return v[n / 2];
+}
 static int sda0 = -1, scl0 = -1;
 
 static bool hay(uint8_t a) { Wire.beginTransmission(a); return Wire.endTransmission() == 0; }
@@ -103,6 +121,7 @@ void setup() {
   pinMode(5, INPUT_PULLDOWN); pinMode(6, INPUT_PULLDOWN); delay(5);   // con pull-down interno: 1 solo si hay pull-up externo
   sda0 = digitalRead(5); scl0 = digitalRead(6);
   Wire.begin(5, 6, 100000); Wire.setTimeOut(50);
+  pinMode(TRIG, OUTPUT); pinMode(ECHO, INPUT);
   startBle();
   Serial.println("\n== XIAO sensores: busco en el bus I2C ==");
   for (uint8_t a = 1; a < 127; a++) if (hay(a)) Serial.printf("  algo en 0x%02X\n", a);
@@ -115,6 +134,8 @@ void setup() {
 void loop() {
   char linea[200]; int n = 0;
   vHpa = vC = NAN; for (int i = 0; i < 3; i++) vA[i] = vG[i] = NAN;
+  vCm = distancia();
+  if (!isnan(vCm)) n += snprintf(linea + n, sizeof(linea) - n, "  dist %6.1f cm", vCm);
   static uint32_t busca = 0;
   if (!bmp && millis() - busca > 2000) { busca = millis(); if (hay(0x76) || hay(0x77)) { bmp = hay(0x76) ? 0x76 : 0x77; if (!bmpInit()) bmp = 0; } }
   if (mpu) {
