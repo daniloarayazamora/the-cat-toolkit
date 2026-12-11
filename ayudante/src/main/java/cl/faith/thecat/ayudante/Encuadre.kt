@@ -66,17 +66,36 @@ object Encuadre {
         return null
     }
 
+    /** El teléfono se movió en el soporte hace más de 15 s (la zona fijada a mano deja de valer). */
+    fun movedInMount() = movedSince > 0 && System.currentTimeMillis() - movedSince > 15_000
+
+    /** Zona fijada a mano que sigue valiendo (el teléfono no se ha movido en el soporte). */
+    fun pin(c: Context): RectF? = Tablero.pinned(c)?.takeIf { !movedInMount() }
+
+    /** [a] y [b] se superponen en más de un 30 % del menor. */
+    fun overlaps(a: RectF, b: RectF): Boolean {
+        val i = RectF(); if (!i.setIntersect(a, b)) return false
+        return i.width() * i.height() > 0.3f * minOf(a.width() * a.height(), b.width() * b.height())
+    }
+
+    /** Fijada a mano (orden "zona"): queda bloqueada al tiro, aunque haya otra. */
+    @Synchronized fun force(r: RectF) { zona = RectF(r); lockedAt = System.currentTimeMillis(); lastReadAt = lockedAt; lockGrav = grav.copyOf().takeIf { gravAt > 0 }; movedSince = 0L }
+
     /** Se leyó el tablero con la zona [r]: queda bloqueada (si es otra, se cambia y se guarda). */
     @Synchronized fun read(c: Context, r: RectF) {
         val now = System.currentTimeMillis()
+        // 11-dic: con zona fijada a mano y el teléfono quieto, lo leído en otra parte no cuenta (el 11-dic bloqueó la
+        // pantalla del Moto, que también muestra "%" y "km", y antes la multimedia con Maps)
+        val pin = pin(c)
+        if (pin != null && !overlaps(pin, r)) return
         val cur = zona
         val other = cur == null || kotlin.math.abs(cur.centerX() - r.centerX()) > 0.03f || kotlin.math.abs(cur.centerY() - r.centerY()) > 0.03f ||
             r.width() < cur.width() * 0.7f || r.height() < cur.height() * 0.7f   // 10-dic: también al achicarse (ver Recorder.tighten)
         if (other) {
             if (!Tablero.plausible(r)) return
             zona = RectF(r); lockedAt = now
-            // La zona fijada a mano ya no manda: el bloqueo se actualiza solo
-            if (Tablero.pinned(c) != null) Tablero.pin(c, null)
+            // La zona fijada a mano solo se suelta si el teléfono se movió en el soporte (11-dic)
+            if (Tablero.pinned(c) != null && movedInMount()) { Tablero.pin(c, null); log?.invoke("encuadre: el teléfono se movió, suelto la zona fijada") }
             Tablero.remember(c, r)
             log?.invoke("encuadre: tablero bloqueado en " + String.format(java.util.Locale.US, "%.3f,%.3f,%.3f,%.3f", r.left, r.top, r.right, r.bottom))
         }

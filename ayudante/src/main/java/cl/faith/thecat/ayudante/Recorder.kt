@@ -216,7 +216,9 @@ class Recorder(
                         seen = z != null || lock != null; sure = z?.seguro == true || lock != null
                         // Buscando: una vez se prueba lo encontrado, la siguiente se vuelve al bloqueo (si lo encontrado era la
                         // multimedia, no se queda ahí); si en lo encontrado se lee, [Encuadre.read] lo bloquea
-                        val tryNew = z != null && (lock == null || searchFlip++ % 2 == 0)
+                        // 11-dic: con zona fijada a mano (y el teléfono quieto) solo se prueba lo que cae en ella
+                        val pin = Encuadre.pin(ctx)
+                        val tryNew = z != null && (lock == null || searchFlip++ % 2 == 0) && (pin == null || Encuadre.overlaps(pin, z.r))
                         if (z != null) { misses = 0; problem = null }
                         if (tryNew) { if (moved(z!!.r)) { cam.setZone(z.r); log("grabador: busco el tablero ($why): pruebo $z") } }
                         else if (lock != null) { if (moved(lock)) cam.setZone(lock) }

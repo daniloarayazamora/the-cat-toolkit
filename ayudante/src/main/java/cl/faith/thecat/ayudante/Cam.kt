@@ -51,7 +51,8 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
     @Volatile var ev = 0; private set
     val evRange get() = ch.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
 
-    fun setZone(z: android.graphics.RectF?) { zone = z; restartPreview() }
+    private var photosLogged = 0
+        fun setZone(z: android.graphics.RectF?) { zone = z; restartPreview() }
     fun setEv(v: Int) { ev = evRange?.let { v.coerceIn(it.lower, it.upper) } ?: 0; restartPreview() }
 
     /** Regiones de medición (exposición y foco) y compensación, para la vista previa y para las fotos. */
@@ -160,7 +161,8 @@ class Cam(private val ctx: Context, private val view: TextureView, private val l
                             out.writeBytes(bytes)
                             onPhoto?.let { cb -> onPhoto = null; cb(bytes) }
                             keepAs?.let { n -> File(ctx.getExternalFilesDir(null), "serie").apply { mkdirs() }.resolve(n).writeBytes(bytes); keepAs = null }
-                            log("foto lista ${it.width}x${it.height}")
+                            // 11-dic: una línea por foto (cada segundo en viaje) borraba el resto del registro en ~1 h
+                            if (photosLogged++ % 300 == 0) log("foto lista ${it.width}x${it.height} (se anota 1 de cada 300)")
                         }
                     }
                 }
