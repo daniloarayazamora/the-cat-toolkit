@@ -85,8 +85,9 @@ class MainActivity : Activity() {
         if (!hasCharger && !Charger.socKnown(this)) return
         val st = Charger.last
         val soc = Bateria.pct(this)
-        // Círculo de los enchufes medidores (verde: secadora o cocina en uso)
-        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.anyInUse), LinearLayout.LayoutParams(-1, -2)
+        // Un círculo por enchufe medidor, con su nombre (verde: en uso)
+        Enchufes.load(this)
+        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.states), LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
         // Pila con el % del auto
         list.addView(BatteryView(this).apply {

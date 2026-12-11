@@ -31,6 +31,8 @@ object Enchufes {
 
     /** Alguno en uso ahora (para el círculo de la pantalla principal). */
     val anyInUse get() = plugs.any { it.inUse }
+    /** (nombre corto, en uso) de cada enchufe, para los círculos. */
+    val states get() = plugs.map { it.short to it.inUse }
 
     /** "la cocina", "la secadora", "la cocina y la secadora" (por enchufe, no por aparato). */
     private fun uses(busy: List<Plug>) = busy.map { "la " + it.short.lowercase() }.let {
@@ -64,7 +66,7 @@ object Enchufes {
     fun summary(): String? = plugs.filter { it.watts != null }.takeIf { it.isNotEmpty() }
         ?.joinToString(" · ") { "${it.short} ${it.watts!!.toInt()} W" }
 
-    private fun load(c: Context) {
+    fun load(c: Context) {
         if (plugs.isNotEmpty()) return
         val a = runCatching { JSONArray(prefs(c).getString("lista", "[]")) }.getOrDefault(JSONArray())
         plugs = (0 until a.length()).map { a.getJSONObject(it) }.map {
@@ -158,15 +160,28 @@ object Enchufes {
     }
 }
 
-/** Círculo sobre la pila (11-dic, pedido del usuario): vacío, o verde si la secadora o la cocina están en uso. */
-class EnchufesDot(c: Context, private val on: Boolean) : android.view.View(c) {
+/**
+ * Un círculo por enchufe sobre la pila, con su nombre (11-dic, pedido del usuario): vacío, o verde si está en uso.
+ * Orden: Cocina, Secadora (los demás después).
+ */
+class EnchufesDot(c: Context, plugs: List<Pair<String, Boolean>>) : android.view.View(c) {
+    private val items = plugs.sortedBy { (n, _) -> listOf("cocina", "secadora").indexOf(n.lowercase()).let { if (it < 0) 9 else it } }
     private val d = c.resources.displayMetrics.density
-    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (26 * d).toInt())
+    private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
+    private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 16 * d * c.resources.configuration.fontScale }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (28 * d).toInt())
     override fun onDraw(cv: android.graphics.Canvas) {
-        val r = 10 * d
-        paint.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
-        paint.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
-        cv.drawCircle(width / 2f, height / 2f, r, paint)
+        val r = 10 * d; val gap = 8 * d; val sep = 28 * d
+        val widths = items.map { (n, _) -> 2 * r + gap + label.measureText(n) }
+        var x = (width - widths.sum() - sep * (items.size - 1)) / 2f
+        val cy = height / 2f
+        items.forEachIndexed { i, (n, on) ->
+            ring.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
+            ring.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
+            cv.drawCircle(x + r, cy, r, ring)
+            label.color = if (on) 0xFF4CC266.toInt() else 0xFF9E9E9E.toInt()
+            cv.drawText(n, x + 2 * r + gap, cy - (label.descent() + label.ascent()) / 2, label)
+            x += widths[i] + sep
+        }
     }
 }

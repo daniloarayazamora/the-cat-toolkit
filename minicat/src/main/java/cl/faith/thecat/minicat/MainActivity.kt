@@ -105,8 +105,8 @@ class MainActivity : Activity() {
             text = "⬆ Hay una versión nueva (${u.name}): descargar"
             setOnClickListener { startActivity(Update.updateIntent(this@MainActivity)) }
         }) }
-        // Círculo de los enchufes medidores (verde: secadora o cocina en uso)
-        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.anyInUse), LinearLayout.LayoutParams(-1, -2)
+        // Un círculo por enchufe medidor, con su nombre (verde: en uso)
+        if (Enchufes.plugs.isNotEmpty()) list.addView(EnchufesDot(this, Enchufes.states), LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * d).toInt() })
         list.addView(BatteryView(this).apply {
             this.soc = soc

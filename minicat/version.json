@@ -1,6 +1,6 @@
 {
-  "versionCode": 19,
-  "versionName": "1.19",
-  "novedades": "Apaga el cargador mientras usas la cocina o la secadora y avisa; círculo verde sobre la pila",
-  "apk": "{\"v\": 2, \"iv\": \"Qtt241GHBgHDQBSb\", \"datos\": \"BQX1jTnWfvuubgEkSMjSxIa9IhUd1hgtrKfIKSC1MQ7rEdJCNZSIgEMLYMDSFU083w==\"}"
+  "versionCode": 20,
+  "versionName": "1.20",
+  "novedades": "Un círculo por enchufe sobre la pila: Cocina y Secadora (verde = en uso)",
+  "apk": "{\"v\": 2, \"iv\": \"j2KlSECwCh+wFyZc\", \"datos\": \"Nx2W1zAS1tEz+e7w9tXtKoDJNN13n50ATnphp14NgKDPuTm36JCCHUCMU7WMfLCyMg==\"}"
 }
