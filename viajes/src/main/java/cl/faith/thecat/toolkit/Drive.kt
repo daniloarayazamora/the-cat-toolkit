@@ -766,7 +766,7 @@ object Drive {
                 // 7-dic: todo lo que sirva para aprender después: la velocidad que lee el Sidekick (anuncio Bluetooth reciente)
                 dashSpeed = sidekickSpeed(wall), soc = e.soc ?: readSoc?.takeIf { wall - readSocAt < 60_000 }, odometer = null, range = null, charging = false,
                 gradePercent = e.estimator.gradePercent()?.let { e.gradeBias.correct(it) },
-                pressureHpa = pressureHpa, cruise = false,
+                pressureHpa = pressureHpa, cruise = cruiseNow(wall, loc),
                 tempC = wx?.tempC, windKmh = wx?.windKmh, windFromDeg = wx?.windFromDeg,
                 headwindKmh = loc?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) },
                 hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
@@ -861,6 +861,19 @@ object Drive {
     private var skSpeedAt = 0L
     private var skSpeed: Int? = null
     /** Velocidad del tablero que leyó el Sidekick hace menos de 15 s (la prefs se lee a lo más cada 2 s). */
+    // Crucero (10-dic noche: venía siempre en 0 aunque el usuario lo usó en la bajada a Santos Ossa): la velocidad del
+    // tablero fija (±1) 15–20 s y además la del GPS pareja (±1,5 km/h), porque la del Sidekick puede repetirse si no lee.
+    private val cruiseDash = CruiseDetector()
+    private val cruiseGps = ArrayDeque<Pair<Long, Double>>()
+    private fun cruiseNow(wall: Long, loc: android.location.Location?): Boolean {
+        cruiseDash.push(wall, sidekickSpeed(wall))
+        loc?.takeIf { it.hasSpeed() && wall - it.time < 3_000 }?.let { cruiseGps.addLast(wall to it.speed * 3.6) }
+        while (cruiseGps.isNotEmpty() && wall - cruiseGps.first().first > 20_000) cruiseGps.removeFirst()
+        val gpsOk = cruiseGps.size >= 15 && cruiseGps.last().first - cruiseGps.first().first >= 15_000 &&
+            cruiseGps.maxOf { it.second } - cruiseGps.minOf { it.second } <= 3.0
+        return gpsOk && cruiseDash.active
+    }
+
     private fun sidekickSpeed(wall: Long): Int? {
         if (wall - skSpeedAt > 2_000) {
             skSpeedAt = wall
