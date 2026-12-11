@@ -106,7 +106,7 @@ class MainActivity : Activity() {
             setOnClickListener { startActivity(Update.updateIntent(this@MainActivity)) }
         }) }
         // Un círculo por enchufe medidor, con su nombre (verde: en uso)
-        if (Enchufes.plugs.isNotEmpty() && Mini.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.states), LinearLayout.LayoutParams(-1, -2)
+        if (Enchufes.plugs.isNotEmpty() && Mini.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.plugs) { Enchufes.askToggle(this, it) { render() } }, LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * d).toInt() })
         list.addView(BatteryView(this).apply {
             this.soc = soc

@@ -42,6 +42,11 @@ object Enchufes {
     @Volatile var plugs: List<Plug> = emptyList(); private set
     private var freeSinceMs = 0L
 
+    /** Prendido o apagado a mano desde el círculo: si era la secadora apagada por la regla, la regla la suelta. */
+    fun manual(c: Context, pl: Plug, on: Boolean) {
+        if (pl.short.equals("secadora", true)) prefs(c).edit().remove("secadora_apagada").apply()
+    }
+
     fun pausedBy(c: Context): String? = prefs(c).getString("detenido_por", null)
     fun cancel(c: Context) { if (pausedBy(c) != null) prefs(c).edit().remove("detenido_por").apply() }
 
@@ -146,17 +151,29 @@ object Enchufes {
     }
 }
 
-/**
- * Un círculo por enchufe sobre la pila (11-dic, pedido del usuario): vacío, o verde si está en uso. Los círculos van
- * juntos al medio: "Cocina ◯ ◯ Secadora".
- */
-class EnchufesDot(c: Context, plugs: List<Pair<String, Boolean>>) : android.view.View(c) {
-    private val items = plugs.sortedBy { (n, _) -> listOf("cocina", "secadora").indexOf(n.lowercase()).let { if (it < 0) 9 else it } }
+class EnchufesDot(c: Context, plugs: List<Enchufes.Plug>, onTap: ((Enchufes.Plug) -> Unit)? = null) : android.view.View(c) {
+    private val items = plugs.sortedBy { listOf("cocina", "secadora").indexOf(it.short.lowercase()).let { if (it < 0) 9 else it } }
     private val d = c.resources.displayMetrics.density
     private val ring = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2.5f * d }
     private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 16 * d * c.resources.configuration.fontScale }
+    private val centers = FloatArray(items.size)
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(android.view.View.MeasureSpec.getSize(w), (36 * d).toInt())
-    /** Los círculos juntos al medio; el nombre del primero a su izquierda y el de los demás a su derecha. */
+
+    init {
+        // 11-dic (pedido del usuario): tocar un círculo prende o apaga ese enchufe (con confirmación)
+        if (onTap != null) setOnTouchListener { v, e ->
+            if (e.action == android.view.MotionEvent.ACTION_UP) {
+                val i = centers.indices.minByOrNull { kotlin.math.abs(centers[it] - e.x) }
+                if (i != null && kotlin.math.abs(centers[i] - e.x) < 40 * d) { v.performClick(); onTap(items[i]) }
+            }
+            true
+        }
+    }
+
+    /**
+     * Los círculos juntos al medio; el nombre del primero a su izquierda y el de los demás a su derecha.
+     * Verde lleno: en uso. Vacío gris: encendido y libre. Gris con una raya roja: enchufe apagado.
+     */
     override fun onDraw(cv: android.graphics.Canvas) {
         if (items.isEmpty()) return
         val r = 14 * d; val between = 14 * d; val gap = 10 * d
@@ -164,14 +181,43 @@ class EnchufesDot(c: Context, plugs: List<Pair<String, Boolean>>) : android.view
         val total = items.size * 2 * r + (items.size - 1) * between
         var x = (width - total) / 2f
         val ty = cy - (label.descent() + label.ascent()) / 2
-        items.forEachIndexed { i, (n, on) ->
+        items.forEachIndexed { i, pl ->
+            val on = pl.inUse; val off = pl.relay == false
+            centers[i] = x + r
             ring.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE
             ring.color = if (on) 0xFF2E9E44.toInt() else 0xFF9E9E9E.toInt()
             cv.drawCircle(x + r, cy, r, ring)
+            if (off) {
+                ring.color = 0xFFD84343.toInt()
+                val k = r * 0.7f
+                cv.drawLine(x + r - k, cy + k, x + r + k, cy - k, ring)
+            }
+            val n = pl.short
             label.color = if (on) 0xFF4CC266.toInt() else 0xFF9E9E9E.toInt()
             if (i == 0) cv.drawText(n, x - gap - label.measureText(n), ty, label)
             else if (i == items.size - 1) cv.drawText(n, x + 2 * r + gap, ty, label)
             x += 2 * r + between
         }
     }
+}
+
+/** Confirma y prende o apaga el enchufe [pl] al tocar su círculo; [done] redibuja. */
+fun Enchufes.askToggle(a: android.app.Activity, pl: Enchufes.Plug, done: () -> Unit) {
+    val on = pl.relay == false
+    val what = pl.short.lowercase()
+    val msg = if (on) "¿Encender el enchufe de la $what?"
+        else if (pl.inUse) "La $what está en uso (${pl.watts?.toInt()} W). ¿Apagar el enchufe igual?" else "¿Apagar el enchufe de la $what?"
+    android.app.AlertDialog.Builder(a).setMessage(msg).setNegativeButton("No", null)
+        .setPositiveButton(if (on) "Encender" else "Apagar") { _, _ ->
+            Thread {
+                val err = runCatching { TuyaLocal(pl.ip ?: error("sin IP"), pl.key, timeoutMs = 3_000).use { it.connect().set(1, on.toString()) }; null }
+                    .getOrElse { it.message ?: "error" }
+                if (err == null) { pl.relay = on; if (!on) pl.watts = 0.0; manual(a, pl, on) }
+                a.runOnUiThread {
+                    android.widget.Toast.makeText(a, if (err == null) "Enchufe de la $what " + (if (on) "encendido" else "apagado")
+                        else "No pude ${if (on) "encender" else "apagar"} el enchufe: $err", android.widget.Toast.LENGTH_LONG).show()
+                    done()
+                }
+            }.start()
+        }.show()
 }

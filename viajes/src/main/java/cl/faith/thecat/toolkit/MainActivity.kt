@@ -87,7 +87,7 @@ class MainActivity : Activity() {
         val soc = Bateria.pct(this)
         // Un círculo por enchufe medidor, con su nombre (verde: en uso)
         Enchufes.load(this)
-        if (Enchufes.plugs.isNotEmpty() && Charger.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.states), LinearLayout.LayoutParams(-1, -2)
+        if (Enchufes.plugs.isNotEmpty() && Charger.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.plugs) { Enchufes.askToggle(this, it) { render() } }, LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
         // Pila con el % del auto
         list.addView(BatteryView(this).apply {
