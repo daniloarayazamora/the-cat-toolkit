@@ -410,6 +410,8 @@ class Guard(
     }.apply { isDaemon = true; name = "mensaje" }.start()
 
     private fun onAlarm() = work.execute {
+        // Con el Moto enlazado por Bluetooth el dueño está en el auto: no es robo (pedido del usuario 11-dic)
+        if (live?.connected == true) { detector.lastClip = null; log("alarma: escuchada con el Moto conectado, la ignoro"); return@execute }
         runCatching { onWake?.invoke("alarma") }
         alarmAt = System.currentTimeMillis(); publishStatus()
         if (messageOn) warn()
