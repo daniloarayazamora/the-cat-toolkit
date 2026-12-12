@@ -16,7 +16,7 @@ import kotlin.math.abs
 /**
  * Modo de manejo (8-dic, pedido del usuario), se elige con el botón redondo flotante ([ModoBoton]) o en Manejo:
  *  - Ciudad: ventanita de alturas, sin recomendaciones de velocidad.
- *  - Carretera: ventanita y recomendaciones siempre (sin esperar ir rápido y parejo, cuestas más cortas: [SpeedHints.compute] easy).
+ *  - Carretera: ventanita y recomendaciones por tramos fijos ([Tramos]); el espacio de los números queda aunque no haya.
  *  - Uber: sin ventanita de alturas y sin el aviso hablado de exceso de velocidad ("Máximo 50").
  * La barrita del Sidekick ([CamBar]) se ve en los tres mientras haya viaje.
  */

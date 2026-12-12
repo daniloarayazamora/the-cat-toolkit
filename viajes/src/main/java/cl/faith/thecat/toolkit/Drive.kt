@@ -61,7 +61,13 @@ object Drive {
 
     private fun knownDir() = app.getExternalFilesDir(null) ?: app.filesDir
 
+    /** Tramos guardados de los caminos recorridos ([Tramos]); se leen y escriben en [knownWorker]. */
+    @Volatile private var tramos: List<Tramos.Stored> = emptyList()
+    /** Máxima a lo largo del camino que viene (distancia → km/h), armada junto con la montañita. */
+    @Volatile private var aheadLimits: List<Pair<Double, Int?>> = emptyList()
+
     private fun loadKnown() = knownWorker.execute {
+        runCatching { tramos = Tramos.load(File(knownDir(), Tramos.FILE)) }
         runCatching {
             val k = KnownRoutes()
             k.load(File(knownDir(), KnownRoutes.HISTORY)); k.load(File(knownDir(), KnownRoutes.OWN))
@@ -87,6 +93,22 @@ object Drive {
                 // Instancia nueva (la actual la está leyendo la montañita en otro hilo)
                 known = KnownRoutes().apply { load(File(knownDir(), KnownRoutes.HISTORY)); load(File(knownDir(), KnownRoutes.OWN)) }
             }.onFailure { Log.w(TAG, "aprender camino: ${it.message}") }
+            // 12-dic: tramos fijos de las velocidades sugeridas (bordes por pendiente y máxima, con coordenadas)
+            runCatching {
+                val track = f.readLines().drop(1).mapNotNull { line ->
+                    val c = line.split(',')
+                    val la = c.getOrNull(1)?.toDoubleOrNull(); val lo = c.getOrNull(2)?.toDoubleOrNull()
+                    val acc = c.getOrNull(5)?.toDoubleOrNull()
+                    if (la == null || lo == null || (acc != null && acc > 30)) null else Triple(la, lo, c.getOrNull(21)?.toDoubleOrNull()?.toInt())
+                }
+                val dm = dem ?: Dem(demDir(app))
+                val store = Tramos.load(File(knownDir(), Tramos.FILE))
+                val (nuevos, repetidos) = Tramos.learn(store, track, { la, lo -> dm.elevation(la, lo) }, System.currentTimeMillis())
+                if (nuevos + repetidos > 0) {
+                    Tramos.save(File(knownDir(), Tramos.FILE), store); tramos = store.toList()
+                    Events.add("tramos de velocidad: $nuevos nuevos, $repetidos repetidos (${store.count { it.n >= Tramos.FREQUENT }} frecuentes)")
+                }
+            }.onFailure { Log.w(TAG, "aprender tramos: ${it.message}") }
         }
     }
     @Volatile private var horizonOdoM = 0.0
@@ -679,7 +701,8 @@ object Drive {
                     gap != null -> gapText.replaceFirstChar { it.uppercase() }
                     else -> "sin mapa de esta calle"
                 }
-                main.post { if (active) { lastAhead = ahead; horizon = h; horizonOdoM = odo; horizonReason = why; horizonGapM = gap?.first?.takeIf { h != null }; horizonGapText = gapText } }
+                val lims = runCatching { Tramos.limitsAlong(near, ahead) }.getOrDefault(emptyList())
+                main.post { if (active) { lastAhead = ahead; aheadLimits = lims; horizon = h; horizonOdoM = odo; horizonReason = why; horizonGapM = gap?.first?.takeIf { h != null }; horizonGapText = gapText } }
             }.onFailure { Log.w(TAG, "montañita: ${it.message}") }
         }
     }
@@ -745,11 +768,16 @@ object Drive {
             if ((s.speedKmh ?: 0) < SpeedHints.SLOW_KMH) lastSlowMs = now
             val head = location?.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.let { l -> wx?.headwindKmh(l.bearing.toDouble()) } ?: 0.0
             hints = runCatching {
-                // Modo (8-dic): Ciudad y Uber sin números; Carretera siempre, con condiciones más suaves
+                // Modo (8-dic): Ciudad y Uber sin números; Carretera siempre
+                // 12-dic: por tramos fijos (pendiente y máxima), los guardados de caminos frecuentes mandan ([Tramos])
                 when {
                     !modo.recomendaciones -> { hintLock.clear(); emptyList() }
                     horizon == null -> emptyList()               // sin montañita por un momento: se guardan los fijados
-                    else -> hintLock.update(horizonOdoM, SpeedHints.compute(horizon, true, head, easy = true), head)
+                    else -> {
+                        val fresh = Tramos.segments(horizon!!, aheadLimits, head)
+                        val segs = Tramos.withFixed(fresh, Tramos.fixed(tramos, lastAhead, head))
+                        hintLock.update(horizonOdoM, Tramos.hints(segs), head)
+                    }
                 }
             }.getOrDefault(emptyList())
             val loc = location?.takeIf { wall - it.time < 10_000 }

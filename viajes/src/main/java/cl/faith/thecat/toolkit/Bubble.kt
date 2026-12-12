@@ -104,7 +104,9 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         horizon.hints = Drive.hints
         // 12-dic: los resaltos van en su propia barrita (ResaltosFlotante), no en la montañita
         // Sin números: la ventanita se achica y queda solo la montañita
-        val strip = Drive.hints.isNotEmpty()
+        // 12-dic (pedido del usuario): en Carretera el espacio de los números queda siempre (que aparezca y desaparezca
+        // distrae); en Ciudad y Uber no hay
+        val strip = Modo.get(c).recomendaciones
         horizon.showStrip = strip
         val h = if (strip) tall else short
         // 9-dic: al cambiar de alto, la barrita del Sidekick se reacomoda debajo (antes quedaba montada o separada)
