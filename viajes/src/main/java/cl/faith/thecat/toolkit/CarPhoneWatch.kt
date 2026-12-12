@@ -137,6 +137,9 @@ object CarPhoneWatch {
             if (d.size >= 12 && (d[11].toInt() and 255) != 255) (d[11].toInt() and 255).let { r ->
                 if (r <= 100) j.put("anillo_power", r) else j.put("anillo_charge", r - 101)
             }
+            // Bytes 12 y 13 (12-dic, enlace en vivo): marcha del tablero (P/R/N/D) y crucero (km/h, 0 = puesto sin número)
+            if (d.size >= 13 && (d[12].toInt() and 255) != 255) j.put("marcha", (d[12].toInt() and 255).toChar().toString())
+            if (d.size >= 14 && (d[13].toInt() and 255) != 255) j.put("crucero", d[13].toInt() and 255)
         }
         c.getSharedPreferences("vigilancia", 0).edit().putString("ble", j.toString()).apply()
         if (d[0].toInt() == 2 && d.size >= 10) runCatching { dashOverBle(c, d, now) }

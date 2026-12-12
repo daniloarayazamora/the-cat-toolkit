@@ -155,7 +155,11 @@ class Guard(
         // (7-dic, solo por el enlace: el anuncio no tiene espacio): anillo del tablero, 0–100 % de Power, 101–201 = 101 +
         // % de Charge, 255 sin lectura de los últimos 10 s
         val ring = ringCode.takeIf { System.currentTimeMillis() - ringAt < 10_000L } ?: 255
-        liveStatus = st + ring.toByte()
+        // Bytes 12 y 13 (12-dic): marcha (código de P/R/N/D) y crucero (km/h, 0 = puesto sin número); 255 = no se vio en 15 s
+        val now2 = System.currentTimeMillis()
+        val gear = gearCode.takeIf { now2 - gearAt < 15_000L } ?: 255
+        val cru = cruiseCode.takeIf { now2 - cruiseAt < 15_000L } ?: 255
+        liveStatus = st + ring.toByte() + gear.toByte() + cru.toByte()
         if (live?.connected == true && liveBusy.compareAndSet(false, true)) liveExec.execute {
             try { liveStatus?.let { live?.send(Fcm.pack("vivo", JSONObject().put("b", android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)))) } }
             finally { liveBusy.set(false) }
@@ -186,6 +190,15 @@ class Guard(
 
     @Volatile private var dashSpeed: Int? = null
     @Volatile private var dashSpeedAt = 0L
+    // 12-dic: marcha y crucero del tablero, por el enlace en vivo (bytes 12 y 13)
+    @Volatile private var gearCode = 255; @Volatile private var gearAt = 0L
+    @Volatile private var cruiseCode = 255; @Volatile private var cruiseAt = 0L
+    fun noteGearCruise(g: Char?, cr: Int?) {
+        val now = System.currentTimeMillis(); var changed = false
+        if (g != null) { val c = g.code; changed = c != gearCode; gearCode = c; gearAt = now }
+        if (cr != null) { val c = cr.coerceIn(0, 250); changed = changed || c != cruiseCode; cruiseCode = c; cruiseAt = now }
+        if (changed) publishStatus()
+    }
     fun noteSpeed(v: Int) { val changed = v != dashSpeed; dashSpeed = v; dashSpeedAt = System.currentTimeMillis(); if (changed) publishStatus() }
 
     @Volatile private var dashSoc: Int? = null

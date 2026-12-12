@@ -27,6 +27,8 @@ class TripRecorder(private val dir: File) {
         val limitKmh: Int? = null, val socEst: Double? = null,
         /** Anillo del tablero que midió el Sidekick (7-dic): % del arco Power o Charge, y la potencia estimada (solo tracción). */
         val ringPower: Int? = null, val ringCharge: Int? = null, val powerKwEst: Double? = null,
+        /** Marcha (P/R/N/D) y crucero fijado (km/h; 0 = puesto sin número) leídos por el Sidekick (12-dic). */
+        val gear: String? = null, val cruiseKmh: Int? = null,
     )
 
     fun write(r: Row) {
@@ -45,7 +47,7 @@ class TripRecorder(private val dir: File) {
                 n(r.tempC), n(r.windKmh), n(r.windFromDeg), r.headwindKmh?.let { "%.1f".format(Locale.US, it) } ?: "",
                 n(r.hintKmh), r.hintCruise?.let { if (it) 1 else 0 } ?: "", r.hintUp?.let { if (it) "sube" else "baja" } ?: "",
                 n(r.limitKmh), r.socEst?.let { "%.1f".format(Locale.US, it) } ?: "",
-                n(r.ringPower), n(r.ringCharge), r.powerKwEst?.let { "%.1f".format(Locale.US, it) } ?: "").joinToString(",") + "\n")
+                n(r.ringPower), n(r.ringCharge), r.powerKwEst?.let { "%.1f".format(Locale.US, it) } ?: "", r.gear ?: "", n(r.cruiseKmh)).joinToString(",") + "\n")
             flush()
         }
     }
@@ -56,7 +58,7 @@ class TripRecorder(private val dir: File) {
         val f = File(dir, "viaje_" + SimpleDateFormat("yyyyMMdd_HHmm", Locale.US).format(Date(utcMs)) + ".csv")
         val isNew = !f.exists()
         writer = FileWriter(f, true).apply {
-            if (isNew) write("utc,lat,lon,alt_gps_m,vel_gps_kmh,precision_gps_m,vel_tablero_kmh,carga_pct,odometro_km,autonomia_km,cargando,pendiente_pct,presion_hpa,crucero,temp_c,viento_kmh,viento_desde_grados,viento_frente_kmh,sugerida_kmh,sugerida_crucero,sugerida_tramo,limite_kmh,bateria_estimada,anillo_power_pct,anillo_charge_pct,potencia_kw_est\n")
+            if (isNew) write("utc,lat,lon,alt_gps_m,vel_gps_kmh,precision_gps_m,vel_tablero_kmh,carga_pct,odometro_km,autonomia_km,cargando,pendiente_pct,presion_hpa,crucero,temp_c,viento_kmh,viento_desde_grados,viento_frente_kmh,sugerida_kmh,sugerida_crucero,sugerida_tramo,limite_kmh,bateria_estimada,anillo_power_pct,anillo_charge_pct,potencia_kw_est,marcha,crucero_tablero_kmh\n")
         }
         currentFile = f
     }

@@ -805,7 +805,7 @@ object Drive {
                 hintKmh = hintHere?.kmh, hintCruise = hintHere?.cruise, hintUp = hintHere?.up,
                 limitKmh = e.limit?.kmh, socEst = liveSoc(),
                 ringPower = sidekickRing(wall)?.first, ringCharge = sidekickRing(wall)?.second,
-                powerKwEst = ringKw(wall)))
+                powerKwEst = ringKw(wall), gear = sidekickGear(wall)?.first, cruiseKmh = sidekickGear(wall)?.second))
             // Velocidad contra el límite del mapa (para la nota del viaje, sin avisos): GPS, que no marca de más
             loc?.takeIf { it.hasSpeed() }?.let { l -> e.limit?.let { lim -> overLimit.feed(l.speed * 3.6, lim.kmh) } }
             lowBatteryTick()
@@ -904,6 +904,8 @@ object Drive {
         while (cruiseGps.isNotEmpty() && wall - cruiseGps.first().first > 20_000) cruiseGps.removeFirst()
         val gpsOk = cruiseGps.size >= 15 && cruiseGps.last().first - cruiseGps.first().first >= 15_000 &&
             cruiseGps.maxOf { it.second } - cruiseGps.minOf { it.second } <= 3.0
+        // 12-dic: si el Sidekick ve el circulito del crucero en el tablero, manda eso
+        if (sidekickGear(wall)?.second != null) return true
         return gpsOk && cruiseDash.active
     }
 
@@ -921,6 +923,12 @@ object Drive {
      * Anillo del tablero que midió el Sidekick hace menos de 10 s (por el enlace en vivo): (% Power, % Charge), uno de
      * los dos nulo. 7-dic: 100 % del arco Power ≈ 42 kW de batería; Charge todavía sin escala.
      */
+    /** Marcha y crucero que leyó el Sidekick en los últimos 15 s (enlace en vivo, 12-dic). */
+    private fun sidekickGear(wall: Long): Pair<String?, Int?>? =
+        CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 15_000 }?.let { j ->
+            (j.optString("marcha").ifEmpty { null }) to (if (j.has("crucero")) j.optInt("crucero") else null)
+        }?.takeIf { it.first != null || it.second != null }
+
     private fun sidekickRing(wall: Long): Pair<Int?, Int?>? {
         if (wall - skRingAt > 900) {
             skRingAt = wall

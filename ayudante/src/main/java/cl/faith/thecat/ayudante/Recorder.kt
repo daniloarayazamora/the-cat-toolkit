@@ -92,6 +92,8 @@ class Recorder(
 
     /** Velocidad leída en el tablero (para la barrita del Moto: así se ve si está leyendo). */
     @Volatile var onSpeed: ((Int) -> Unit)? = null
+    /** Marcha (P/R/N/D) y crucero (km/h; 0 = puesto sin número) leídos en el tablero (12-dic). */
+    @Volatile var onGearCruise: ((Char?, Int?) -> Unit)? = null
 
     fun stopAuto() {
         auto = false; stop(); sm.unregisterListener(this); if (running === this) running = null; Vision.quieto()
@@ -308,6 +310,7 @@ class Recorder(
             val d = Vision.parse(o.words)
             rememberMount()
             d.speed?.let { v -> runCatching { onSpeed?.invoke(v) } }
+            if (d.gear != null || d.cruise != null) runCatching { onGearCruise?.invoke(d.gear, d.cruise) }
             if ((d.speed ?: 0) >= 5) {
                 Vision.anda(); movingAt = lastPhotoAt; Senales.mark(Senales.S.TABLERO_VEL, "${d.speed} km/h")
                 AutoHold.departing(ctx)?.let { t -> log("Auto Hold: no se vio activado al partir"); runCatching { onAutoHold?.invoke(t) } }

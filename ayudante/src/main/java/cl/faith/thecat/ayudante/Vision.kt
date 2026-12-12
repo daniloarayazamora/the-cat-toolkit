@@ -184,7 +184,46 @@ object Vision {
                 .minByOrNull { kotlin.math.abs(it.r.centerY() - r.r.centerY()) }?.t?.get(0)?.uppercaseChar()
         }
         val msg = MESSAGES.entries.firstOrNull { it.value.containsMatchIn(all) }?.key
-        return Dash(bat, range, odo, speed, minutes, clock, cruise, lowBat, gear, readyW != null, msg)
+        // 12-dic: si no salió por READY / "Power" (suelen leerse mal: "RADY", "Puwer"), se buscan respecto de "km/h"
+        val (gear2, cruise2) = gearCruiseByKmh(words)
+        return Dash(bat, range, odo, speed, minutes, clock, cruise ?: cruise2, lowBat, gear ?: gear2, readyW != null, msg)
+    }
+
+    /**
+     * Marcha y crucero tomando "km/h" como referencia, sirva o no la orientación de la foto (12-dic, medido en fotos de
+     * viajes): la velocidad grande queda a un lado de "km/h"; la marcha, alineada con "km/h" al otro lado del número
+     * (3 a 12 alturas de letra); el crucero, un número chico a 1,7-4 anchos de "km/h" hacia el anillo Power/Charge,
+     * a 2-7 alturas hacia el mismo lado que la marcha. "002)" (102 mal leído) = crucero puesto sin número.
+     */
+    internal fun gearCruiseByKmh(words: List<Word>): Pair<Char?, Int?> {
+        val k = words.firstOrNull { Regex("""^k[mrni]{1,2}\s*[/i]?\s*h$""", RegexOption.IGNORE_CASE).matches(it.t) } ?: return null to null
+        val kh = k.r.height().coerceAtLeast(1).toDouble(); val kw = k.r.width().coerceAtLeast(1).toDouble()
+        val kx = k.r.exactCenterX().toDouble(); val ky = k.r.exactCenterY().toDouble()
+        // Hacia dónde está el número grande (o READY si la velocidad no salió como cifras)
+        val big = words.filter { it !== k && it.t.all(Char::isDigit) && it.r.height() > 2 * kh && kotlin.math.abs(it.r.exactCenterX() - kx) < 2 * kw }
+            .maxByOrNull { it.r.height() }
+        val ready = words.firstOrNull { Regex("""^R?[EF]?A[DO0]?[YV]$|^RE?ADY$""", RegexOption.IGNORE_CASE).matches(it.t) }
+        val u = when {
+            big != null -> if (big.r.exactCenterY() > ky) 1.0 else -1.0
+            ready != null -> if (ready.r.exactCenterY() > ky) 1.0 else -1.0
+            else -> 0.0
+        }
+        fun along(w: Word) = (w.r.exactCenterY() - ky) / kh * (if (u == 0.0) 1.0 else u)
+        val gear = words.filter { w -> w !== k && w.t.length in 1..2 && w.t[0].uppercaseChar() in "PRND" &&
+                (w.t.length == 1 || w.t[1].uppercaseChar() in "E3S") && w.r.height() >= 0.5 * kh &&
+                kotlin.math.abs(w.r.exactCenterX() - kx) < 1.5 * kw &&
+                (if (u == 0.0) kotlin.math.abs(along(w)) else along(w)) in 3.0..12.0 }
+            .minByOrNull { kotlin.math.abs(it.r.exactCenterX() - kx) }?.t?.get(0)?.uppercaseChar()
+        if (u == 0.0) return gear to null
+        val ring = words.firstOrNull { Regex("""harg|har[gy]e|Pow|P[uo]?[wvx]er|wer$""", RegexOption.IGNORE_CASE).containsMatchIn(it.t) }
+        val side = ring?.let { if (it.r.exactCenterX() > kx) 1.0 else -1.0 }
+        val cruise = words.filter { w -> w !== k && w !== big && Regex("""^\(?\d{2,3}\)?$""").matches(w.t) &&
+                w.r.height() in (0.5 * kh).toInt()..(1.6 * kh).toInt() &&
+                ((w.r.exactCenterX() - kx) / kw).let { dx -> kotlin.math.abs(dx) in 1.7..4.0 && (side == null || dx * side > 0) } &&
+                along(w) in 2.0..7.0 }
+            .minByOrNull { kotlin.math.abs(along(it) - 4.5) }
+            ?.let { w -> w.t.filter(Char::isDigit).toInt().takeIf { it in 20..140 } ?: CRUCERO_SIN_VEL }
+        return gear to cruise
     }
 
     /** Mensajes del tablero (en inglés) que vale la pena avisar al Moto. */

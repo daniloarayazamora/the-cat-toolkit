@@ -746,6 +746,7 @@ class MainActivity : Activity() {
         rec.onDashMessage = { k -> guard.sendDashMessage(k) }
         rec.onAutoHold = { t -> guard.tellMoto(t, "autohold") }
         rec.onSpeed = { v -> guard.noteSpeed(v) }
+        rec.onGearCruise = { g, cr -> guard.noteGearCruise(g, cr) }
         // Lo que lee el modo prueba o verboso, igual (5-dic)
         prueba.onSpeed = { v -> guard.noteSpeed(v) }
         prueba.onBattery = { soc, low -> guard.noteDash(soc, System.currentTimeMillis(), low); guard.sendLiveBattery(soc, low) }
@@ -852,6 +853,7 @@ class MainActivity : Activity() {
                     val b = android.graphics.BitmapFactory.decodeFile(f.path)
                     val (o, rot) = Vision.ocrEitherWay(b)
                     log("leer ${f.name}${if (rot) " (girada)" else ""}: ${Vision.parse(o.words)}  ← ${o.lines.joinToString(" | ").take(120)}")
+                    if (a.getOrNull(3) == "cajas") log("cajas ${f.name} ${b.width}x${b.height}: " + o.words.joinToString(" ") { "${it.t}@${it.r.left},${it.r.top},${it.r.width()}x${it.r.height()}" })
                 }
             }
             // detectar <carpeta>: qué pantalla elige el detector en cada foto completa guardada
