@@ -538,7 +538,7 @@ object Drive {
         recorder?.close(); recorder = null
         learnRoute(recFile)
         CloudSync.subirRegistro(app, recFile)
-        bubble?.hide(); camBar?.hide(); modoBtn?.hide()
+        bubble?.hide(); camBar?.hide(); bumpsWin?.hide(); modoBtn?.hide()
         flushRoute(); ringTripId = 0L; ringHist.clear()
         KeepAwake.set(app, false)
         tts?.shutdown(); tts = null
