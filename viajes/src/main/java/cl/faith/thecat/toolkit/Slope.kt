@@ -121,7 +121,7 @@ data class Advice(val terrain: Terrain, val text: String, val speech: String)
  */
 object EcoAdvisor {
     var massKg = 1150.0   // auto + conductor
-    var cdA = 0.65        // m² (calibrado 12-dic con bajadas a velocidad estable; ver Config.PRESETS)
+    var cdA = 0.72        // m² (confirmado 12-dic con bajadas sobre 110 km/h, en caída libre; ver Config.PRESETS)
     var crr = 0.011       // resistencia a la rodadura
     private const val RHO = 1.2
 

@@ -1,6 +1,5 @@
 package cl.faith.thecat.toolkit
 
-import kotlin.math.abs
 import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONObject
@@ -21,10 +20,10 @@ object Config {
 
     /** Modelos con valores conocidos; "otro" deja escribirlos. */
     val PRESETS = listOf(
-        // cdA 0,65 (12-dic): ajustado con las mesetas de velocidad en la bajada de la Ruta 68 tras el desvío a Viña
-        // (114-120 km/h estables al 4,7 % según el mapa de alturas; el usuario puso neutro un par de veces); con 0,72
-        // la física daba ~108. Con 0,65 da ~135 km/h al 6 %, como los ~130 que ha visto en bajadas pronunciadas
-        Car("", "JAC e-JS1", 31.4, 1070.0, 0.65, 0.011),
+        // cdA 0,72 confirmado (12-dic): sobre 110 km/h el auto no da potencia ni regenera (dato del usuario), así que
+        // las bajadas sobre 110 son caída libre; 12 tramos de la Ruta 68 (balance de energía, mapa de alturas y viento)
+        // dan 0,71-0,74. Al 6 % la física da ~129 km/h, como los ~130 que ha visto
+        Car("", "JAC e-JS1", 31.4, 1070.0, 0.72, 0.011),
     )
     val CUSTOM = Car("", "Otro", 40.0, 1400.0, 0.70, 0.011)
 
@@ -43,8 +42,7 @@ object Config {
             model = p.getString("auto_modelo", base.model)!!,
             batteryKwh = p.getFloat("auto_bateria_kwh", base.batteryKwh.toFloat()).toDouble(),
             massKg = p.getFloat("auto_masa_kg", base.massKg.toFloat()).toDouble(),
-            // El 0,72 guardado por el asistente era el valor de fábrica anterior: pasa al calibrado
-            cdA = p.getFloat("auto_cda", base.cdA.toFloat()).toDouble().let { if (abs(it - 0.72) < 0.001 && base.model == "JAC e-JS1") base.cdA else it },
+            cdA = p.getFloat("auto_cda", base.cdA.toFloat()).toDouble(),
             crr = p.getFloat("auto_crr", base.crr.toFloat()).toDouble(),
         )
     }
