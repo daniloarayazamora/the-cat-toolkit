@@ -91,8 +91,13 @@ class Prueba(
         val lock = Encuadre.zona
         val why = Encuadre.suspect()
         fun locked(r: RectF) = Tablero.Zona(RectF(r), r.width() * r.height(), 0, 0f, true, Giro.toUpright(r))
+        // 12-dic: con zona fijada a mano (y el teléfono quieto) solo vale lo que cae en ella; si no, se sigue con el bloqueo
+        // (el verboso dijo "autonomía 14 km" leído en otra pantalla)
+        val pin = Encuadre.pin(ctx)
+        fun okPin(c: Tablero.Zona?) = c?.takeIf { pin == null || Encuadre.overlaps(pin, it.r) }
         val z = if (lock != null && (why == null || n % 4 != 0)) locked(lock)
-            else Tablero.find(jpg).firstOrNull() ?: textZone?.takeIf { t - textZoneAt < 30_000 } ?: Tablero.byText(jpg) ?: lock?.let { locked(it) }
+            else okPin(Tablero.find(jpg).firstOrNull()) ?: okPin(textZone?.takeIf { t - textZoneAt < 30_000 }) ?: okPin(Tablero.byText(jpg))
+                ?: lock?.let { locked(it) } ?: pin?.let { locked(it) }
         if (z == null) {
             Exposicion.update(cam, android.graphics.Bitmap.createBitmap(1, 1, android.graphics.Bitmap.Config.ARGB_8888), false)?.let { log("prueba: $it") }
             crop = null
@@ -136,8 +141,9 @@ class Prueba(
                 if (Vision.isDashboard(o2.lines)) { o = o2; bmp = rot; flipped = true; fixes += "El teléfono parece estar dado vuelta (lo leo girado)." }
             }
             var words = o.lines
-            // Si el recorte no se lee, probar la foto entera (por si eligió solo un pedazo del tablero)
-            if (!Vision.isDashboard(words)) {
+            // Si el recorte no se lee, probar la foto entera (por si eligió solo un pedazo del tablero). Con zona fijada no:
+            // en la foto entera también están la multimedia y el Moto, y sus números se colaban como del tablero (12-dic)
+            if (!Vision.isDashboard(words) && pin == null) {
                 val full = BitmapFactory.decodeByteArray(jpg, 0, jpg.size, BitmapFactory.Options().apply { inSampleSize = 2 })
                 val (o3, rotated) = Vision.ocrEitherWay(full)
                 if (Vision.isDashboard(o3.lines)) {

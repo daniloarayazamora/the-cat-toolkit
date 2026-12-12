@@ -152,6 +152,9 @@ object Vision {
             val rightPart = text(when { iPct >= 0 -> row.drop(iPct + 1); iClock >= 0 -> row.drop(iClock + 1); else -> emptyList() })
             range = Regex("""(\d{1,3})\s*k""", RegexOption.IGNORE_CASE).findAll(rightPart).lastOrNull()?.groupValues?.get(1)?.toIntOrNull()
                 ?.takeIf { it in 0..450 }
+            // 12-dic: la autonomía tiene que cuadrar con el % (~3 km por 1 %; se acepta de 1,5 a 4,5): "14 km" con 62 % era de otra pantalla
+            val b = bat
+            if (range != null && b != null && b >= 10 && (range!! < b * 1.5 || range!! > b * 4.5)) range = null
         }
         // Velocidad: el número justo encima de "km/h"
         val kmh = ws.firstOrNull { Regex("""k[mr]n?\s*/?\s*h""", RegexOption.IGNORE_CASE).matches(it.t) }
