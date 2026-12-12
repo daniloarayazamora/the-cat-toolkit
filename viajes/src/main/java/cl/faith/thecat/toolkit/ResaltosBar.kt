@@ -35,10 +35,10 @@ class ResaltosBar(c: Context) : View(c) {
     override fun onDraw(cv: Canvas) {
         val b = barra
         val r = 10 * d
-        val axis = height - 14 * d
+        val axis = height / 2f + 2 * d                      // la línea a la altura del centro del círculo
         // Círculo
         fill.color = when (b?.estado) { null -> Color.DKGRAY; 2 -> Color.rgb(220, 50, 50); 1 -> Color.rgb(240, 200, 30); else -> Color.rgb(46, 158, 68) }
-        cv.drawCircle(4 * d + r, height / 2f, r, fill)
+        cv.drawCircle(4 * d + r, axis, r, fill)
         val x0 = 4 * d + 2 * r + 12 * d
         val x1 = width - 8 * d
         val rango = b?.rangoM ?: Resaltos.BAR_M
@@ -86,5 +86,5 @@ class ResaltosBar(c: Context) : View(c) {
         while (m <= rango) { cv.drawText("$m", px(m.toDouble()), height - 2 * d, txt); m += paso }
     }
 
-    companion object { const val H_DP = 52 }
+    companion object { const val H_DP = 60 }
 }

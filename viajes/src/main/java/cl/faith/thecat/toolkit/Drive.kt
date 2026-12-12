@@ -1040,10 +1040,9 @@ object Drive {
         if (why != lastBubbleWhy) { lastBubbleWhy = why; Events.add("ventanita: $why") }
         if (!show) bubble?.hide()
         else (bubble ?: Bubble(app) { placeBar() }.also { bubble = it }).show(s)
-        if (!show) bumpsWin?.hide()
         // Barrita del Sidekick y botón de modo: siempre que haya viaje, aunque la ventanita no esté (no en la edición amigos)
         val extras = active && overlay && !Edition.amigos
-        if (!extras) { camBar?.hide(); modoBtn?.hide(); return }
+        if (!extras) { camBar?.hide(); bumpsWin?.hide(); modoBtn?.hide(); return }
         placeBar()
         (modoBtn ?: ModoBoton(app) { m -> onModo(m) }.also { modoBtn = it }).show()
     }
@@ -1055,20 +1054,24 @@ object Drive {
     private fun placeBar() {
         val b = bubble?.takeIf { it.visible }
         val dp = app.resources.displayMetrics.density
-        // 12-dic: la barrita de resaltos, justo bajo la ventanita de alturas; la del Sidekick, debajo de ella
+        // 12-dic: la barrita de resaltos va siempre que haya viaje (como la del Sidekick): justo bajo la ventanita de alturas
+        // si está, o sola en la posición de las barritas; la del Sidekick, debajo de ella
         val gap = (6 * dp).toInt()
-        val rw = if (b != null) (bumpsWin ?: ResaltosFlotante(app).also { bumpsWin = it }).also { it.show(b.barY, Resaltos.barra) } else { bumpsWin?.hide(); null }
-        val y = b?.let { it.barY + (rw?.height?.plus(gap) ?: 0) }
-            ?: prefs(app).getInt("bar_y", prefs(app).getInt("bubble_y", (160 * dp).toInt()) + (156 * dp).toInt())
+        val top = b?.barY ?: prefs(app).getInt("bar_y", prefs(app).getInt("bubble_y", (160 * dp).toInt()) + (156 * dp).toInt())
+        val rw = (bumpsWin ?: ResaltosFlotante(app).also { bumpsWin = it }).also { it.show(top, Resaltos.barra) }
+        val y = top + rw.height + gap
         (camBar ?: CamBar(app) { ny, fin -> dragBar(ny, fin) }.also { camBar = it }).show(y)
     }
 
     /** Arrastrando la barrita: con la ventanita visible se mueven juntas; sin ella, la barrita sola (con su posición propia). */
     private fun dragBar(y: Int, fin: Boolean) {
         val b = bubble?.takeIf { it.visible }
-        if (b != null) { b.moveForBar(y - (bumpsWin?.takeIf { it.shown }?.let { it.height + (6 * app.resources.displayMetrics.density).toInt() } ?: 0), fin); return }
+        val above = bumpsWin?.takeIf { it.shown }?.let { it.height + (6 * app.resources.displayMetrics.density).toInt() } ?: 0
+        if (b != null) { b.moveForBar(y - above, fin); return }
+        // Sin ventanita: se mueven juntas la de resaltos y la del Sidekick (la posición guardada es la de arriba)
+        bumpsWin?.takeIf { it.shown }?.show(y - above, Resaltos.barra)
         camBar?.show(y)
-        if (fin) prefs(app).edit().putInt("bar_y", y).apply()
+        if (fin) prefs(app).edit().putInt("bar_y", y - above).apply()
     }
 
     private fun onModo(m: Modo) {
