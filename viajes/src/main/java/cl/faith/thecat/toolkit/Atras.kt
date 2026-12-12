@@ -39,6 +39,14 @@ object Atras : Application.ActivityLifecycleCallbacks {
     )
     private val registrados = WeakHashMap<Activity, Any>()
 
+    /**
+     * "Abrir la app" desde la notificación fija o el widget (12-dic): igual que el ícono del inicio, trae la app tal como
+     * estaba. Antes abría otra pantalla principal encima de la que había, y atrás quedaba en la misma pantalla varias veces.
+     */
+    fun abrirApp(c: android.content.Context): Intent =
+        (c.packageManager.getLaunchIntentForPackage(c.packageName) ?: Intent(c, MainActivity::class.java))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+
     private fun subir(a: Activity): Boolean {
         val p = padre[a.javaClass] ?: return false
         if (!a.isTaskRoot) return false

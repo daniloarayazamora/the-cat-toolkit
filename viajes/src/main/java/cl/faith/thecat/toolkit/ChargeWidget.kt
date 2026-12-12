@@ -44,7 +44,7 @@ class ChargeWidget : AppWidgetProvider() {
                 v.setTextViewText(R.id.w_title, rest)
                 v.setViewVisibility(R.id.w_title, if (rest.isEmpty() || s.active) View.GONE else View.VISIBLE)
             }
-            v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 1, Intent(c, MainActivity::class.java),
+            v.setOnClickPendingIntent(R.id.w_root, PendingIntent.getActivity(c, 1, Atras.abrirApp(c),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             m.updateAppWidget(ids, v)
         }

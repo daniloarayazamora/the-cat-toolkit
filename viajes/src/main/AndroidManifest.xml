@@ -43,22 +43,22 @@
         android:label="${appLabel}"
         android:icon="@drawable/ic_launcher"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-        <activity android:name=".MainActivity" android:exported="true">
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
         <activity android:name=".AmigosActivity" android:exported="false" android:label="${appLabel}" />
-        <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" />
-        <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" />
-        <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" />
-        <activity android:name=".CloudActivity" android:exported="false" android:label="Google y Mini Cat" />
+        <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" android:launchMode="singleTop" />
+        <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" android:launchMode="singleTop" />
+        <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" android:launchMode="singleTop" />
+        <activity android:name=".CloudActivity" android:exported="false" android:label="Google y Mini Cat" android:launchMode="singleTop" />
         <activity android:name=".WizardActivity" android:exported="false" android:label="Configuración"
-            android:windowSoftInputMode="adjustResize" />
-        <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" />
-        <activity android:name=".XiaoActivity" android:exported="false" android:label="Sensores XIAO" />
-        <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Sidekick" />
+            android:windowSoftInputMode="adjustResize" android:launchMode="singleTop" />
+        <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" android:launchMode="singleTop" />
+        <activity android:name=".XiaoActivity" android:exported="false" android:label="Sensores XIAO" android:launchMode="singleTop" />
+        <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Sidekick" android:launchMode="singleTop" />
         <activity android:name=".AlertActivity" android:exported="false" android:label="Alarma del auto"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />
         <service android:name=".FcmService" android:exported="false">
@@ -66,7 +66,7 @@
         </service>
         <activity android:name=".CamSetupActivity" android:exported="false" android:label="Calibrar cámara"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
-        <activity android:name=".GalleryActivity" android:exported="false" android:label="Fotos" />
+        <activity android:name=".GalleryActivity" android:exported="false" android:label="Fotos" android:launchMode="singleTop" />
         <activity android:name=".PhotoActivity" android:exported="false" android:label="Foto" />
         <activity android:name=".SnapActivity" android:exported="false" android:label="Foto"
             android:excludeFromRecents="true" android:taskAffinity=".foto"
@@ -90,7 +90,7 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Recibe por Bluetooth (red compartida) los resúmenes de viaje del teléfono instalado en el auto" />
         </service>
-        <activity android:name=".ResumenActivity" android:exported="false" android:label="Resumen del día" />
+        <activity android:name=".ResumenActivity" android:exported="false" android:label="Resumen del día" android:launchMode="singleTop" />
         <!-- Exportado: el copiloto del PC avisa por adb que dejó un resumen nuevo (solo hace revisar si toca notificar) -->
         <receiver android:name=".ResumenAviso" android:exported="true" />
         <receiver android:name=".AlarmOff" android:exported="false" />

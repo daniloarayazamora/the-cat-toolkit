@@ -289,7 +289,7 @@ object Vigilancia {
             Intent(c, SidekickUpdateAction::class.java).putExtra("arg", arg), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
         val n = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle("⬇ Versión nueva del Sidekick").setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE))
+            .setContentIntent(PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
             .addAction(action("⬇ Instalar", "instalar", 301)).addAction(action("Seguir con la actual", "seguir", 302))
             .build()
         c.getSystemService(NotificationManager::class.java).notify(UPDATE_NOTIF, n)
@@ -300,7 +300,7 @@ object Vigilancia {
         val (text, links) = split(j)
         // Sin texto no hay nada que decir (4-dic: órdenes internas llegaban como "Auto" vacío)
         if (text.isBlank() && links.isEmpty()) return
-        val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
             .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; "autohold" -> "⚠ Auto Hold"; else -> "Auto" })
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))

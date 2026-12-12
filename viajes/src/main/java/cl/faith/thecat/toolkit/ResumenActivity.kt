@@ -59,6 +59,12 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var pausa: Button
     private lateinit var opciones: LinearLayout
 
+    // 12-dic: es singleTop; si llega otro resumen (notificación) con esta pantalla abierta, se rearma con el nuevo
+    override fun onNewIntent(i: android.content.Intent) {
+        super.onNewIntent(i)
+        if (i.getStringExtra(EXTRA_CLAVE) != null && i.getStringExtra(EXTRA_CLAVE) != intent.getStringExtra(EXTRA_CLAVE)) { setIntent(i); recreate() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val d = resources.displayMetrics.density
