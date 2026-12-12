@@ -49,7 +49,7 @@ class TripSummaryActivity : Activity() {
         val buttons = LinearLayout(this).apply { setPadding(0, pad / 2, 0, 0) }
         buttons.addView(Button(this).apply {
             text = "Ver viajes"; isAllCaps = false
-            setOnClickListener { startActivity(Intent(this@TripSummaryActivity, HistoryActivity::class.java)); finish() }
+            setOnClickListener { startActivity(Intent(this@TripSummaryActivity, HistoryActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); finish() }   // 12-dic: a la tarea de la app (antes quedaba en la del resumen, fuera de recientes)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         buttons.addView(Button(this).apply {
             text = "Cerrar"; isAllCaps = false

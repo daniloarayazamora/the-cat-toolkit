@@ -63,7 +63,23 @@ class WizardActivity : Activity() {
 
     // ------------------------------------------------------------ armado de cada pantalla
 
+    // 12-dic: el atrás del teléfono vuelve al paso anterior (antes cerraba la configuración en cualquier paso)
+    private fun pasoAnterior(): Boolean {
+        if (index == 0) return false
+        do index-- while (index > 0 && !visible(index)); show(); return true
+    }
+    private var atrasPaso: android.window.OnBackInvokedCallback? = null
+    private fun armarAtras() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        if (index > 0 && atrasPaso == null) {
+            atrasPaso = android.window.OnBackInvokedCallback { pasoAnterior() }
+                .also { onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, it) }
+        } else if (index == 0) atrasPaso?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it); atrasPaso = null }
+    }
+    @Deprecated("Android 12 o anterior") override fun onBackPressed() { if (!pasoAnterior()) @Suppress("DEPRECATION") super.onBackPressed() }
+
     private fun show() {
+        armarAtras()
         root.removeAllViews()
         val p = pages[index]
         val shown = pages.indices.filter(::visible)
