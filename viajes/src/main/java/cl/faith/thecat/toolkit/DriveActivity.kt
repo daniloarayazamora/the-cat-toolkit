@@ -27,6 +27,7 @@ class DriveActivity : Activity() {
     private lateinit var big: TextView
     private lateinit var advice: TextView
     private lateinit var profile: HorizonView
+    private lateinit var bumps: ResaltosBar
     private lateinit var trip: TextView
     private lateinit var status: TextView
     private lateinit var startBtn: Button
@@ -48,6 +49,7 @@ class DriveActivity : Activity() {
         advice = tv(30f, true)
         // La misma montañita de la ventanita: 500 m atrás, 4 km adelante y tu posición (punto blanco y raya)
         profile = HorizonView(this)
+        bumps = ResaltosBar(this)
         trip = tv(17f).apply { setTextColor(Color.LTGRAY) }
         status = tv(16f).apply { setTextColor(Color.GRAY) }
         fun btn(onClick: () -> Unit) = Button(this).apply { isAllCaps = false; setOnClickListener { onClick() } }
@@ -79,6 +81,7 @@ class DriveActivity : Activity() {
             addView(big, LinearLayout.LayoutParams(-1, 0, 3f))
             addView(advice, LinearLayout.LayoutParams(-1, -2))
             addView(profile, LinearLayout.LayoutParams(-1, ((150 + HorizonView.STRIP_DP) * d).toInt()).apply { topMargin = (12 * d).toInt() })
+            addView(bumps, LinearLayout.LayoutParams(-1, (ResaltosBar.H_DP * d).toInt()).apply { topMargin = (4 * d).toInt() })
             addView(trip, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * d).toInt() })
             addView(status, LinearLayout.LayoutParams(-1, -2))
             addView(View(context), LinearLayout.LayoutParams(-1, 0, 1f))
@@ -163,7 +166,7 @@ class DriveActivity : Activity() {
             }
             advice.setTextColor(Color.WHITE)
             trip.text = ""; status.text = ""
-            profile.reason = "la montañita aparece al manejar"; profile.points = null; profile.hints = emptyList(); profile.gapM = null
+            bumps.barra = null; profile.reason = "la montañita aparece al manejar"; profile.points = null; profile.hints = emptyList(); profile.gapM = null
         } else {
             val c = Drive.color(s.terrain)
             if (s.big == "—") {
@@ -173,7 +176,8 @@ class DriveActivity : Activity() {
                 big.text = "${Drive.arrow(s.terrain)} ${s.big}"; big.setTextColor(c)
                 advice.text = Drive.word(s.terrain); advice.setTextColor(c)
             }
-            profile.reason = Drive.horizonReason; profile.points = Drive.horizon; profile.hints = Drive.hints; profile.resaltos = Resaltos.marcas; profile.resaltoCerca = Resaltos.cerca; profile.gapM = Drive.horizonGapM; profile.gapText = Drive.horizonGapText
+            profile.reason = Drive.horizonReason; profile.points = Drive.horizon; profile.hints = Drive.hints; profile.gapM = Drive.horizonGapM; profile.gapText = Drive.horizonGapText
+            bumps.barra = Resaltos.barra
             trip.text = s.trip
             status.text = listOfNotNull(
                 if (s.gpsOk) "GPS ●" else "GPS ○",

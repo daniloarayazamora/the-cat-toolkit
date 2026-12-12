@@ -60,6 +60,8 @@ object Resaltos {
     private const val PATH_M = 12.0         // a cuánto del camino que viene cuenta como "en el camino"
     private const val WINDOW_M = 1_000.0
     private const val VOICE_MIN = 3
+    /** Barra de resaltos (12-dic): 400 m por omisión. */
+    const val BAR_M = 400.0
     private const val ALTO_IDX = 0.12
     private const val MEDIO_IDX = 0.05
 
@@ -396,7 +398,7 @@ object Resaltos {
             }
         }
         if (saveLater) save(c)
-        if (loc == null || path.size < 2) { marcas = emptyList(); show(c, null, 0.0); return }
+        if (loc == null || path.size < 2) { marcas = emptyList(); barra = null; show(c, null, 0.0); return }
         val ahead = along(path, loc.latitude, loc.longitude, Horizon.AHEAD_M)
         marcas = ahead.map { it.second to it.first.nivel() }
         // Los que estaban a menos de 40 m y ya no están adelante: se pasaron
@@ -406,6 +408,12 @@ object Resaltos {
 
         if (odo > stretchEnd + 50) stretchEnd = -1.0
         val window = ahead.filter { it.second <= WINDOW_M }
+        // Barra (12-dic, pedido del usuario): 400 m; con 3 o más en el próximo kilómetro abarca hasta el último del tramo y se
+        // va achicando con el avance hasta volver a 400 m
+        if (window.size >= VOICE_MIN) barTramoFin = max(barTramoFin, odo + window.last().second)
+        if (barTramoFin >= 0 && odo > barTramoFin + 20) barTramoFin = -1.0
+        val rango = if (barTramoFin > odo) max(BAR_M, barTramoFin - odo + 30) else BAR_M
+        val enBarra = ahead.filter { it.second <= rango }.map { it.second to it.first.nivel() }
         if (voiceOn) {
             if (stretchEnd < 0 && window.size >= VOICE_MIN) {
                 say("Tienes ${window.size} resaltos en el próximo kilómetro.")
@@ -421,7 +429,7 @@ object Resaltos {
         val decel = speeds.first().let { (t, v1) -> if (now - t >= 1_500) (v1 - v) / ((now - t) / 1000.0) else 0.0 }
         // 10-dic: los bips van siempre, también en el tramo anunciado por voz (la ventanita no)
         val first = ahead.firstOrNull()
-        if (first == null) { show(c, null, 0.0); bips(c, null, 0.0, 0.0, 0.0); return }
+        if (first == null) { barra = Barra(rango, emptyList(), 0); show(c, null, 0.0); bips(c, null, 0.0, 0.0, 0.0); return }
         val (r, d) = first
         val n = r.nivel()
         val vt = n.kmh / 3.6
@@ -430,6 +438,16 @@ object Resaltos {
         // Lejos: bastante antes (4 s o 60 m más), para empezar a soltar el acelerador con calma.
         val near = max(0.0, v * v - vt * vt) / (2 * 1.2) + v
         val far = near + max(4 * v, 60.0)
+        // Círculo de la barra: verde sin resaltos o a buena velocidad; amarillo, hay que bajar; rojo, ya no alcanzas a frenar
+        // bien (más de 2,5 m/s² para llegar a la velocidad del nivel)
+        val reqBar = (v * v - ok * ok) / (2 * max(d - v * 0.5, 1.0))
+        val estado = when {
+            d > rango || v <= ok -> 0
+            reqBar > 2.5 -> 2
+            d <= far -> 1
+            else -> 0
+        }
+        barra = Barra(rango, enBarra, estado)
         val vis = next?.takeIf { it.first.id == r.id }
         show(c, if (vis != null && d <= max(far, 40.0) && d <= 400) n else null, d)
         if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
@@ -515,7 +533,7 @@ object Resaltos {
         save(c)
     } }
 
-    fun stopTrip() { marcas = emptyList(); loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
+    fun stopTrip() { marcas = emptyList(); barra = null; barTramoFin = -1.0; loopId = null; handler.removeCallbacksAndMessages(null); beepId = null; speeds.clear(); show(null, null, 0.0); prevD.clear(); passed.clear(); stretchEnd = -1.0; lastTick = 0L; state = 0; gOk = false }
 
     /**
      * Los resaltos sobre el camino que viene (a menos de [PATH_M] de él), con la distancia por el camino desde donde
@@ -558,6 +576,11 @@ object Resaltos {
 
     /** Resaltos en los 4 km que vienen: (metros por el camino, nivel), para [HorizonView]. */
     @Volatile var marcas: List<Pair<Double, Nivel>> = emptyList(); private set
+
+    /** Lo que muestra la barra de resaltos: alcance (m), resaltos (m, nivel) y círculo (0 verde, 1 amarillo, 2 rojo). */
+    class Barra(val rangoM: Double, val marcas: List<Pair<Double, Nivel>>, val estado: Int)
+    @Volatile var barra: Barra? = null; private set
+    private var barTramoFin = -1.0
     /** El próximo, cuando ya está a distancia de aviso (fuera del tramo anunciado por voz): metros; null si no. */
     @Volatile var cerca: Double? = null; private set
 
