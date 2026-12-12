@@ -44,6 +44,16 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
         background = GradientDrawable().apply { cornerRadius = 10 * d; setColor(Color.argb(255, 55, 55, 55)) }
         setOnClickListener { f() }
     }
+    // 12-dic (pedido del usuario): verde = el Sidekick está leyendo el tablero; rojo parpadeante = enlazado pero no lee
+    // (se cayó del soporte, algo lo tapa…); gris = sin enlace (no se sabe)
+    private val dot = object : android.view.View(c) {
+        val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+        var color = Color.GRAY
+        override fun onDraw(cv: android.graphics.Canvas) { p.color = color; cv.drawCircle(width / 2f, height / 2f, minOf(width, height) * 0.32f, p) }
+    }
+    private val blink = android.animation.ObjectAnimator.ofFloat(dot, "alpha", 1f, 0.15f).apply {
+        duration = 500; repeatMode = android.animation.ValueAnimator.REVERSE; repeatCount = android.animation.ValueAnimator.INFINITE
+    }
     private var note: String? = null
     private var noteUntil = 0L
     private val tripBtn = button("⏹") { trip() }
@@ -54,7 +64,8 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
         val p = (8 * d).toInt(); setPadding(p / 2, p / 2, p / 2, p / 2)
         val bw = (44 * d).toInt(); val m = (4 * d).toInt()
         addView(antenna, LinearLayout.LayoutParams(bw, -1))
-        addView(dash, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (12 * d).toInt() })
+        addView(dot, LinearLayout.LayoutParams((26 * d).toInt(), -1))
+        addView(dash, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (6 * d).toInt() })
         addView(button("🗣") { order("verboso", JSONObject().put("arg", "5"), "verboso 5 min") }, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
         addView(tripBtn, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
     }
@@ -112,6 +123,10 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
     private fun refresh() {
         val st = status(c)
         antenna.setColorFilter(st.color)
+        val linked = st.color == BT_BLUE
+        dot.color = when { st.lee -> Color.rgb(46, 158, 68); linked -> Color.rgb(230, 50, 50); else -> Color.GRAY }
+        dot.invalidate()
+        if (linked && !st.lee) { if (!blink.isStarted) blink.start() } else { if (blink.isStarted) blink.cancel(); dot.alpha = 1f }
         tripBtn.text = if (Drive.active) "⏹" else "▶"
         if (note != null && System.currentTimeMillis() < noteUntil) { dash.text = note; dash.setTextColor(Color.LTGRAY); return }
         note = null
@@ -120,7 +135,7 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
     }
 
     companion object {
-        class Status(val color: Int, val dash: String, val reading: Boolean)
+        class Status(val color: Int, val dash: String, val reading: Boolean, val lee: Boolean = false)
         val BT_BLUE = Color.rgb(41, 121, 255)
 
         /** Ícono de Bluetooth del color del estado, para poner junto a un texto. */
@@ -153,7 +168,7 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
             // 7-dic (pedido del usuario): en vez de la velocidad, la última potencia del anillo que se mandó a ABRP
             val kw = Drive.abrpPowerKw?.takeIf { System.currentTimeMillis() - Drive.abrpPowerAt < 120_000 }
                 ?.let { Math.round(it).toInt().let { k -> if (k < 0) "−${-k}" else "$k" } } ?: "--"
-            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--")
+            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--", reading)
         }
     }
 
