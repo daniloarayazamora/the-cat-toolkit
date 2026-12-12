@@ -78,8 +78,16 @@ object Encuadre {
         return i.width() * i.height() > 0.3f * minOf(a.width() * a.height(), b.width() * b.height())
     }
 
-    /** Fijada a mano (orden "zona"): queda bloqueada al tiro, aunque haya otra. */
-    @Synchronized fun force(r: RectF) { zona = RectF(r); lockedAt = System.currentTimeMillis(); lastReadAt = lockedAt; lockGrav = grav.copyOf().takeIf { gravAt > 0 }; movedSince = 0L }
+    /**
+     * Fijada a mano (orden "zona"): queda bloqueada al tiro, aunque haya otra. La referencia para saber si el teléfono se
+     * movió es la del soporte en el auto ("grav_soporte"), no la de este momento: el 11-dic se fijó con el teléfono en el
+     * escritorio, y en el auto creyó que se había movido y soltó la zona.
+     */
+    @Synchronized fun force(c: Context, r: RectF) {
+        zona = RectF(r); lockedAt = System.currentTimeMillis(); lastReadAt = lockedAt; movedSince = 0L
+        lockGrav = c.getSharedPreferences("camara", 0).getString("grav_soporte", null)?.split(',')?.mapNotNull { it.toFloatOrNull() }
+            ?.takeIf { it.size == 3 }?.toFloatArray()
+    }
 
     /** Se leyó el tablero con la zona [r]: queda bloqueada (si es otra, se cambia y se guarda). */
     @Synchronized fun read(c: Context, r: RectF) {
@@ -95,7 +103,10 @@ object Encuadre {
             if (!Tablero.plausible(r)) return
             zona = RectF(r); lockedAt = now
             // La zona fijada a mano solo se suelta si el teléfono se movió en el soporte (11-dic)
-            if (Tablero.pinned(c) != null && movedInMount()) { Tablero.pin(c, null); log?.invoke("encuadre: el teléfono se movió, suelto la zona fijada") }
+            if (Tablero.pinned(c) != null && movedInMount()) {
+                Tablero.pin(c, null)
+                (log ?: { s: String -> android.util.Log.i("Ayudante", s) }).invoke("encuadre: el teléfono se movió en el soporte, suelto la zona fijada")
+            }
             Tablero.remember(c, r)
             log?.invoke("encuadre: tablero bloqueado en " + String.format(java.util.Locale.US, "%.3f,%.3f,%.3f,%.3f", r.left, r.top, r.right, r.bottom))
         }

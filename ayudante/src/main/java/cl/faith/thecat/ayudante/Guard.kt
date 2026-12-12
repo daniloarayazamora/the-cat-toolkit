@@ -686,7 +686,7 @@ class Guard(
     /** zona=l,t,r,b (fracciones del cuadro) fija la zona del tablero desde el PC; zona=no la borra (video completo). */
     private fun videoZone(z: String) {
         val v = z.split(',').mapNotNull { it.toFloatOrNull() }
-        if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) android.graphics.RectF(v[0], v[1], v[2], v[3]).let { Tablero.pin(ctx, it); Encuadre.force(it) }
+        if (v.size == 4 && v[0] < v[2] && v[1] < v[3]) android.graphics.RectF(v[0], v[1], v[2], v[3]).let { Tablero.pin(ctx, it); Encuadre.force(ctx, it) }
         else if (z == "no") { Tablero.pin(ctx, null); Tablero.lastGood = null; ctx.getSharedPreferences("camara", 0).edit().remove("zona_tablero").apply() }
     }
 
