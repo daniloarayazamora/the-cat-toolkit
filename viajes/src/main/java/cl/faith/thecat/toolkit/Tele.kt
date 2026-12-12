@@ -255,7 +255,7 @@ object Tele {
         "READ_APP_STATUS", "READ_INPUT_DEVICE_LIST", "CONTROL_MOUSE_AND_KEYBOARD", "CONTROL_TV_SCREEN")
 
     private fun abrirEnTele(url: String) {
-        val cf = runCatching { JSONObject(conf().readText()) }.getOrNull() ?: error("falta enlazar la tele (el PC deja su dirección al conectarse al Moto)")
+        val cf = runCatching { JSONObject(conf().readText()) }.getOrNull() ?: error("falta elegir la tele: toca el ícono de Transmitir")
         val ip = cf.optString("ip").ifEmpty { error("falta la dirección de la tele") }
         // La tele usa un certificado propio (autofirmado): se acepta solo para esta conexión, a su IP de la casa
         val confia = object : X509TrustManager {

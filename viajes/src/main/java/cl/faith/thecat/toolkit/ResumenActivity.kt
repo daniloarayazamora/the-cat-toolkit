@@ -116,14 +116,22 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
         raiz.addView(botones)
         // 9-dic: los de la tele en su propia fila (en una sola no cabían: "Catálogo" salía en vertical)
         val botonesTele = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
-        botonesTele.addView(Button(this).apply {
-            text = "📺 En la tele"
-            setOnClickListener {
-                val k = dias.getOrNull(idx)?.nameWithoutExtension ?: return@setOnClickListener
-                pausar(); subtitulo.text = "Abriéndolo en la tele…"
-                Tele.mostrar(this@ResumenActivity, k) { r -> subtitulo.text = r }
-            }
-        })
+        // 11-dic: el ícono de Transmitir elige la tele (busca las de la casa); los botones 📺 usan la elegida
+        lateinit var enTele: Button
+        val icono = IconoCast(this) { Teles.elegida(this) != null }
+        fun rotular() { enTele.text = "📺 En " + (Teles.elegida(this)?.let { if (it.length > 14) it.take(13) + "…" else it } ?: "la tele"); icono.invalidate() }
+        fun mostrarEnTele() {
+            val k = dias.getOrNull(idx)?.nameWithoutExtension ?: return
+            pausar(); subtitulo.text = "Abriéndolo en ${Teles.elegida(this) ?: "la tele"}…"
+            Tele.mostrar(this@ResumenActivity, k) { r -> subtitulo.text = r }
+        }
+        icono.setOnClickListener { Teles.dialogo(this) { n -> rotular(); if (n != null) mostrarEnTele() } }
+        botonesTele.addView(icono)
+        enTele = Button(this).apply {
+            setOnClickListener { if (Teles.elegida(this@ResumenActivity) == null) Teles.dialogo(this@ResumenActivity) { n -> rotular(); if (n != null) mostrarEnTele() } else mostrarEnTele() }
+        }
+        botonesTele.addView(enTele)
+        rotular()
         botonesTele.addView(Button(this).apply {
             text = "📺 Catálogo"
             setOnClickListener { pausar(); subtitulo.text = "Abriendo el catálogo en la tele…"; Tele.mostrar(this@ResumenActivity, null) { r -> subtitulo.text = r } }
