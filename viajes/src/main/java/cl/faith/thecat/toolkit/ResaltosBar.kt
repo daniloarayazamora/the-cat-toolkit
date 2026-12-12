@@ -6,48 +6,85 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.view.View
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 
 /**
- * Barra de resaltos (12-dic, pedido del usuario): debajo de la montañita, independiente de ella (la montañita mira 4 km,
- * demasiado para los resaltos). A la izquierda un círculo: verde = sin resaltos o vas a buena velocidad; amarillo = baja
- * la velocidad; rojo = ya te lo vas a comer rápido. La barra abarca 400 m (más si viene un tramo de 3 o más resaltos);
- * cada resalto es un lomito del color de su nivel. Los bips no cambian.
+ * Barra de resaltos (12-dic, pedido del usuario), independiente de la montañita de alturas: una línea horizontal, como la
+ * de alturas, que se levanta en una montañita en cada resalto (más alta y del color de su nivel: rojo alto, naranjo medio,
+ * amarillo bajo; la del próximo, más grande y con raya). A la izquierda un círculo: verde = sin resaltos o vas a buena
+ * velocidad; amarillo = baja la velocidad; rojo = ya te lo vas a comer rápido. Abarca 400 m (más si viene un tramo de
+ * 3 o más resaltos). Los bips no cambian.
  */
 class ResaltosBar(c: Context) : View(c) {
     var barra: Resaltos.Barra? = null
         set(v) { field = v; invalidate() }
     private val d = c.resources.displayMetrics.density
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.GRAY; textSize = 11 * d; textAlign = Paint.Align.RIGHT }
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE; strokeWidth = 3.5f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.rgb(200, 206, 214)
+    }
+    private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 1.5f * d }
+    private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.GRAY; textSize = 10 * d; textAlign = Paint.Align.CENTER }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (H_DP * d).toInt())
 
+    private fun alto(n: Resaltos.Nivel) = when (n) { Resaltos.Nivel.ALTO -> 20f; Resaltos.Nivel.MEDIO -> 15f; Resaltos.Nivel.BAJO -> 10f } * d
+
     override fun onDraw(cv: Canvas) {
         val b = barra
-        val cy = height / 2f
         val r = 10 * d
+        val axis = height - 14 * d
         // Círculo
-        p.style = Paint.Style.FILL
-        p.color = when (b?.estado) { null -> Color.DKGRAY; 2 -> Color.rgb(220, 50, 50); 1 -> Color.rgb(240, 200, 30); else -> Color.rgb(46, 158, 68) }
-        cv.drawCircle(4 * d + r, cy, r, p)
-        // Barra
-        val x0 = 4 * d + 2 * r + 10 * d
-        val label = b?.let { "${(Math.round(it.rangoM / 50) * 50)} m" } ?: ""
-        val x1 = width - 6 * d - txt.measureText("0000 m")
-        p.color = Color.rgb(90, 90, 90); p.strokeWidth = 3 * d; p.strokeCap = Paint.Cap.ROUND; p.style = Paint.Style.STROKE
-        cv.drawLine(x0, cy + 4 * d, x1, cy + 4 * d, p)
-        p.style = Paint.Style.FILL; p.color = Color.WHITE
-        cv.drawCircle(x0, cy + 4 * d, 3.5f * d, p)                 // tú
-        if (b != null) {
-            cv.drawText(label, width - 4 * d, cy + 8 * d, txt)
-            val w = 9 * d; val hh = 9 * d
-            for ((m, n) in b.marcas) {
-                val x = x0 + ((m / b.rangoM).coerceIn(0.0, 1.0) * (x1 - x0)).toFloat()
-                p.color = n.color
-                cv.drawPath(Path().apply { moveTo(x - w, cy + 4 * d); quadTo(x, cy + 4 * d - 2 * hh, x + w, cy + 4 * d); close() }, p)
+        fill.color = when (b?.estado) { null -> Color.DKGRAY; 2 -> Color.rgb(220, 50, 50); 1 -> Color.rgb(240, 200, 30); else -> Color.rgb(46, 158, 68) }
+        cv.drawCircle(4 * d + r, height / 2f, r, fill)
+        val x0 = 4 * d + 2 * r + 12 * d
+        val x1 = width - 8 * d
+        val rango = b?.rangoM ?: Resaltos.BAR_M
+        fun px(m: Double) = x0 + ((m / rango).coerceIn(0.0, 1.0) * (x1 - x0)).toFloat()
+        val marcas = b?.marcas.orEmpty()
+        val half = 14 * d                                     // media base de cada montañita
+        fun bump(x: Float): Float {
+            var y = 0f
+            marcas.forEachIndexed { i, (m, n) ->
+                val t = (x - px(m)) / (if (i == 0) half * 1.25f else half)
+                if (abs(t) < 1f) y = maxOf(y, alto(n) * (if (i == 0) 1.25f else 1f) * ((cos(PI * t) + 1) / 2).toFloat())
             }
+            return y
         }
+        // Relleno de cada montañita con el color de su nivel
+        marcas.forEachIndexed { i, (m, n) ->
+            val xc = px(m); val hw = if (i == 0) half * 1.25f else half
+            val p = Path().apply {
+                moveTo(xc - hw, axis)
+                var x = xc - hw
+                while (x <= xc + hw) { lineTo(x, axis - bump(x)); x += 1.5f * d }
+                lineTo(xc + hw, axis); close()
+            }
+            fill.color = n.color; fill.alpha = 200; cv.drawPath(p, fill); fill.alpha = 255
+        }
+        // La línea: plana, con las montañitas
+        val path = Path().apply {
+            moveTo(x0, axis - bump(x0))
+            var x = x0
+            while (x <= x1) { lineTo(x, axis - bump(x)); x += 1.5f * d }
+        }
+        cv.drawPath(path, line)
+        // El próximo: raya del color de su nivel
+        marcas.firstOrNull()?.let { (m, n) ->
+            val x = px(m); marker.color = n.color; marker.strokeWidth = 2 * d
+            cv.drawLine(x, 2 * d, x, axis - alto(n) * 1.25f, marker)
+            marker.color = Color.WHITE; marker.strokeWidth = 1.5f * d
+        }
+        // Tú
+        cv.drawLine(x0, 4 * d, x0, axis, marker)
+        cv.drawCircle(x0, axis, 4.5f * d, marker)
+        // Metros
+        val paso = if (rango <= 450) 100 else if (rango <= 1000) 200 else 500
+        var m = paso
+        while (m <= rango) { cv.drawText("$m", px(m.toDouble()), height - 2 * d, txt); m += paso }
     }
 
-    companion object { const val H_DP = 30 }
+    companion object { const val H_DP = 52 }
 }
