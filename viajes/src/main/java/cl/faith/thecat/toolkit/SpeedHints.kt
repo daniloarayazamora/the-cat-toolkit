@@ -31,7 +31,9 @@ object SpeedHints {
     const val MIN_RISE_M = 15.0
     const val SECTION_M = 1_000.0
     const val MIN_DEG = 1.0
-    const val CRUISE_MAX = 100
+    /** Crucero máximo del auto (12-dic, dato del usuario): 102 km/h. */
+    const val CRUISE_MAX = 102
+    /** Tope del auto: 110 km/h (en bajadas pronunciadas, sin acelerar, ha llegado a 130). */
     const val CAR_MAX = 110
     const val MIN_DOWN_KMH = 60
     /** Potencia en las ruedas que se considera razonable en subida (el motor da ~50 kW). */

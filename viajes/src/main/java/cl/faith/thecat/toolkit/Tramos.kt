@@ -43,11 +43,18 @@ object Tramos {
         val minPct = Math.tan(Math.toRadians(MIN_DEG)) * 100
         val v = when {
             gradePct >= minPct -> SpeedHints.climbKmh(gradePct, headwind)
-            gradePct <= -minPct -> SpeedHints.coastKmh(gradePct, headwind)?.takeIf { it >= SpeedHints.MIN_DOWN_KMH } ?: limit.toDouble()
-            else -> limit.toDouble()
+            gradePct <= -minPct -> SpeedHints.coastKmh(gradePct, headwind)?.takeIf { it >= SpeedHints.MIN_DOWN_KMH } ?: Double.MAX_VALUE
+            else -> Double.MAX_VALUE              // plano: el tope ([cap])
         }
-        return minOf(limit, ((v / 5).roundToInt() * 5).coerceAtLeast(40))
+        val c = cap(limit)
+        return if (v >= c) c else minOf(c, ((v / 5).roundToInt() * 5).coerceAtLeast(40))
     }
+
+    /**
+     * Lo más que se sugiere con esa máxima: la máxima, salvo en las de 100 o más, donde es el crucero máximo del auto
+     * (102, 12-dic: es lo que él pone donde la máxima es 100; el velocímetro marca algo más que el GPS).
+     */
+    fun cap(limit: Int) = if (limit >= 100) SpeedHints.CRUISE_MAX else limit
 
     /**
      * Tramos de [profile] (distancia → altura, x ≥ 0) con la máxima de cada punto [limits] (distancia → km/h, null =
@@ -92,7 +99,7 @@ object Tramos {
             val a = segs[k - 1]; val b = segs[k]
             if (abs(a.kmh - b.kmh) < JOIN_KMH && a.limit == b.limit) {
                 val w = (a.kmh * a.len + b.kmh * b.len) / (a.len + b.len)
-                merge(a, b); a.kmh = minOf(a.limit, (w / 5).roundToInt() * 5); segs.removeAt(k)
+                merge(a, b); val c = cap(a.limit); a.kmh = if (w >= c - 2.5) c else minOf(c, (w / 5).roundToInt() * 5); segs.removeAt(k)
             } else k++
         }
         return segs

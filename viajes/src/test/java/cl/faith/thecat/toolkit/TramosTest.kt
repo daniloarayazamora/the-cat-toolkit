@@ -25,8 +25,10 @@ class TramosTest {
         val h = Tramos.hints(segs)
         println(h)
         assertEquals(3, h.size)
-        assertTrue(h[0].kmh <= 60); assertTrue(h[1].kmh in 70..95); assertEquals(100, h[2].kmh)
+        assertTrue(h[0].kmh <= 60); assertTrue(h[1].kmh in 70..95); assertEquals(102, h[2].kmh)
     }
+
+    @Test fun bajadas() { for (g in listOf(-3.0, -4.0, -5.0, -6.0, -8.0, -10.0)) println("bajada $g %: " + SpeedHints.coastKmh(g)) }
 
     @Test fun numeros() { for (g in listOf(2.0, 3.0, 4.0, 5.0, 6.0, 8.0)) println("subida $g %: " + Tramos.target(g, 120, 0.0)) }
 
