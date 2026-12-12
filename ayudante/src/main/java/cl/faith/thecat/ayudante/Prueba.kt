@@ -173,7 +173,10 @@ class Prueba(
             if (Vision.isDashboard(words)) share(raw, d, t)
             crop?.let { Anillo.registrar(dir, t, it, o.words, d) }
             SocCheck.last(ctx)?.takeIf { t - it.second < 5_000 }?.let { v -> crop?.let { Plantillas.guardar(ctx, it, o.words, v.first, t) } }
-            d.bat?.let { read += "Batería $it %" }
+            // 12-dic: la voz dice el % confirmado, el mismo que va a la barrita del Moto; antes decía el más repetido de las
+            // últimas lecturas aunque la validación lo hubiera descartado (se oía un % que no llegaba a la barrita)
+            val okBat = SocCheck.last(ctx)?.takeIf { t - it.second < 5 * 60_000L }?.first
+            if (okBat != null) read += "Batería $okBat %" else if (d.bat != null) read += "Batería por confirmar"
             d.rangeKm?.let { read += "Autonomía $it km" }
             d.speed?.let { read += "$it km/h" }
             d.odo?.let { read += "ODO $it km" }
