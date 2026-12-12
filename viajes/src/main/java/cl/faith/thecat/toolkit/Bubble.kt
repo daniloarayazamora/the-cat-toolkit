@@ -37,8 +37,6 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
     private val pct = label(26f)
     private val word = label(17f)
     private val horizon = HorizonView(c)
-    private val bumps = ResaltosBar(c)
-    private val barH = (ResaltosBar.H_DP * density).toInt()
     private val view = LinearLayout(c).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -50,14 +48,10 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
             gravity = Gravity.CENTER
             addView(arrow); addView(pct); addView(word)
         }, LinearLayout.LayoutParams((96 * density).toInt(), -1))
-        addView(LinearLayout(c).apply {
-            orientation = LinearLayout.VERTICAL
-            addView(horizon, LinearLayout.LayoutParams(-1, 0, 1f))
-            addView(bumps, LinearLayout.LayoutParams(-1, (ResaltosBar.H_DP * density).toInt()))
-        }, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (6 * density).toInt() })
+        addView(horizon, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (6 * density).toInt() })
     }
     private val params = WindowManager.LayoutParams(
-        WindowManager.LayoutParams.MATCH_PARENT, tall + barH,
+        WindowManager.LayoutParams.MATCH_PARENT, tall,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
@@ -81,7 +75,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
                     val dy = e.rawY - downY
                     if (abs(dy) > 12 * density) moved = true
                     if (moved) {
-                        val maxY = c.resources.displayMetrics.heightPixels - tall - barH
+                        val maxY = c.resources.displayMetrics.heightPixels - tall
                         params.y = (startY + dy.toInt()).coerceIn(0, maxOf(0, maxY))
                         runCatching { wm.updateViewLayout(view, params) }
                         onMoved()
@@ -108,11 +102,11 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         horizon.reason = Drive.horizonReason
         horizon.points = Drive.horizon
         horizon.hints = Drive.hints
-        bumps.barra = Resaltos.barra
+        // 12-dic: los resaltos van en su propia barrita (ResaltosFlotante), no en la montañita
         // Sin números: la ventanita se achica y queda solo la montañita
         val strip = Drive.hints.isNotEmpty()
         horizon.showStrip = strip
-        val h = (if (strip) tall else short) + barH
+        val h = if (strip) tall else short
         // 9-dic: al cambiar de alto, la barrita del Sidekick se reacomoda debajo (antes quedaba montada o separada)
         if (params.height != h) { params.height = h; if (shown) runCatching { wm.updateViewLayout(view, params) }; onMoved() }
         horizon.gapM = Drive.horizonGapM; horizon.gapText = Drive.horizonGapText
@@ -121,7 +115,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
         if (!shown) {
             // Siempre dentro de la pantalla: una posición guardada por la versión anterior (o en horizontal) podía
             // dejarla fuera de la vista
-            val maxY = maxOf(0, c.resources.displayMetrics.heightPixels - tall - barH)
+            val maxY = maxOf(0, c.resources.displayMetrics.heightPixels - tall)
             params.x = 0; params.y = params.y.coerceIn(0, maxY)
             runCatching { wm.addView(view, params); shown = true }
                 .onFailure { Events.add("ventanita no se pudo mostrar: ${it.message}") }
@@ -131,7 +125,7 @@ class Bubble(private val c: Context, private val onMoved: () -> Unit = {}) {
 
     /** Mueve la ventanita para que la barrita quede en [barTop] (la barrita se arrastra y la ventanita la sigue). */
     fun moveForBar(barTop: Int, save: Boolean) {
-        val maxY = maxOf(0, c.resources.displayMetrics.heightPixels - tall - barH)
+        val maxY = maxOf(0, c.resources.displayMetrics.heightPixels - tall)
         params.y = (barTop - params.height - (6 * density).toInt()).coerceIn(0, maxY)
         if (shown) runCatching { wm.updateViewLayout(view, params) }
         onMoved()

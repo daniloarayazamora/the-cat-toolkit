@@ -98,6 +98,7 @@ object Drive {
     private var engine: DriveEngine? = null
     private var tts: TextToSpeech? = null
     private var bubble: Bubble? = null
+    private var bumpsWin: ResaltosFlotante? = null
     /** Barrita del Sidekick y botón de modo: mientras haya viaje, con o sin ventanita (8-dic, pedido del usuario). */
     private var camBar: CamBar? = null
     /** Segundos del anillo en cada % y puntos GPS pendientes de guardar, del viaje [ringTripId] (8-dic). */
@@ -1039,6 +1040,7 @@ object Drive {
         if (why != lastBubbleWhy) { lastBubbleWhy = why; Events.add("ventanita: $why") }
         if (!show) bubble?.hide()
         else (bubble ?: Bubble(app) { placeBar() }.also { bubble = it }).show(s)
+        if (!show) bumpsWin?.hide()
         // Barrita del Sidekick y botón de modo: siempre que haya viaje, aunque la ventanita no esté (no en la edición amigos)
         val extras = active && overlay && !Edition.amigos
         if (!extras) { camBar?.hide(); modoBtn?.hide(); return }
@@ -1053,14 +1055,18 @@ object Drive {
     private fun placeBar() {
         val b = bubble?.takeIf { it.visible }
         val dp = app.resources.displayMetrics.density
-        val y = b?.barY ?: prefs(app).getInt("bar_y", prefs(app).getInt("bubble_y", (160 * dp).toInt()) + (156 * dp).toInt())
+        // 12-dic: la barrita de resaltos, justo bajo la ventanita de alturas; la del Sidekick, debajo de ella
+        val gap = (6 * dp).toInt()
+        val rw = if (b != null) (bumpsWin ?: ResaltosFlotante(app).also { bumpsWin = it }).also { it.show(b.barY, Resaltos.barra) } else { bumpsWin?.hide(); null }
+        val y = b?.let { it.barY + (rw?.height?.plus(gap) ?: 0) }
+            ?: prefs(app).getInt("bar_y", prefs(app).getInt("bubble_y", (160 * dp).toInt()) + (156 * dp).toInt())
         (camBar ?: CamBar(app) { ny, fin -> dragBar(ny, fin) }.also { camBar = it }).show(y)
     }
 
     /** Arrastrando la barrita: con la ventanita visible se mueven juntas; sin ella, la barrita sola (con su posición propia). */
     private fun dragBar(y: Int, fin: Boolean) {
         val b = bubble?.takeIf { it.visible }
-        if (b != null) { b.moveForBar(y, fin); return }
+        if (b != null) { b.moveForBar(y - (bumpsWin?.takeIf { it.shown }?.let { it.height + (6 * app.resources.displayMetrics.density).toInt() } ?: 0), fin); return }
         camBar?.show(y)
         if (fin) prefs(app).edit().putInt("bar_y", y).apply()
     }
