@@ -42,6 +42,8 @@ object Enchufes {
     }
 
     private const val FREE_MS = 3 * 60_000L
+    /** Interruptor del cargador en la lectura anterior: para ver si se apagó con un enchufe en uso. */
+    private var lastSwitchOn: Boolean? = null
     private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
     @Volatile var plugs: List<Plug> = emptyList(); private set
     private var lastCloudMs = 0L
@@ -185,8 +187,10 @@ object Enchufes {
         if (plugs.isEmpty()) return
         val paused = pausedBy(c)
         val now = System.currentTimeMillis()
+        val wasOn = lastSwitchOn; st?.let { lastSwitchOn = it.switchOn }
+        val justOff = st != null && !st.switchOn && wasOn == true
         if (onWifi) plugs.forEach { runCatching { readLocal(c, it) } }
-        else if (cloud != null && (st?.charging == true || paused != null) && now - lastCloudMs >= 120_000L) {
+        else if (cloud != null && (st?.charging == true || paused != null || justOff) && (justOff || now - lastCloudMs >= 120_000L)) {
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
         }
@@ -197,6 +201,14 @@ object Enchufes {
         val busy = plugs.filter { it.inUse }
         if (busy.isNotEmpty()) {
             freeSinceMs = 0L
+            // 13-dic: la automatización de Tuya (en la nube, sin el teléfono) apaga el cargador si la secadora o la cocina
+            // están en uso. Si el cargador pasó de prendido a apagado con un enchufe en uso, se anota como pausa de los
+            // enchufes para retomar la carga cuando lleven 3 min libres (un apagado a mano o por el % objetivo no cuenta)
+            if (st != null && !st.switchOn && wasOn == true && paused == null) {
+                val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" } + " (automatización Tuya)"
+                prefs(c).edit().putString("detenido_por", why).apply()
+                Events.add("cargador apagado por la automatización de Tuya: $why; se retoma con los enchufes libres")
+            }
             if (st?.charging == true) {
                 val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" }
                 val err = stop()

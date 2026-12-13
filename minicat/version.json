@@ -1,6 +1,6 @@
 {
-  "versionCode": 27,
-  "versionName": "1.27",
-  "novedades": "Círculos: verde con rayo en uso, verde encendido, vacío apagado",
-  "apk": "{\"v\": 2, \"iv\": \"2mTzoquKzUjijqGf\", \"datos\": \"x9iTKB2tTEb7s7UJEO1a5m5mmEnLs6fgkM+27pzE5La8nzlirgsFxrBG0z1zHudPRw==\"}"
+  "versionCode": 28,
+  "versionName": "1.28",
+  "novedades": "Si la automatización de Tuya apaga el cargador por la secadora o la cocina, la carga se retoma sola con los enchufes libres 3 min",
+  "apk": "{\"v\": 2, \"iv\": \"uwUjzYW4Wu2+e5/T\", \"datos\": \"W0AX9AnphT+jwEGKL6AKxCEbVQAVFtK8GMU/Q7KtKgX5it9IUOMXtYqUEMMDc9KNJg==\"}"
 }

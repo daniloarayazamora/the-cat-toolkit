@@ -41,6 +41,8 @@ object Enchufes {
     private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
     @Volatile var plugs: List<Plug> = emptyList(); private set
     private var freeSinceMs = 0L
+    /** Interruptor del cargador en la lectura anterior: para ver si se apagó con un enchufe en uso. */
+    private var lastSwitchOn: Boolean? = null
 
     /** Prendido o apagado a mano desde el círculo: si era la secadora apagada por la regla, la regla la suelta. */
     fun manual(c: Context, pl: Plug, on: Boolean) {
@@ -120,6 +122,7 @@ object Enchufes {
              alert: (String, String) -> Unit) {
         if (plugs.isEmpty()) return
         plugs.forEach { runCatching { read(it, scan) } }
+        val wasOn = lastSwitchOn; st?.let { lastSwitchOn = it.switchOn }
         val now = System.currentTimeMillis()
         runCatching {
             dryerRule(c, { pl, on ->
@@ -130,6 +133,13 @@ object Enchufes {
         val busy = plugs.filter { it.inUse }
         if (busy.isNotEmpty()) {
             freeSinceMs = 0L
+            // 13-dic: la automatización de Tuya apaga el cargador con la secadora o la cocina en uso; si pasó de prendido a
+            // apagado con un enchufe en uso, se anota como pausa de los enchufes para retomarla con los enchufes libres
+            if (st != null && !st.switchOn && wasOn == true && pausedBy(c) == null) {
+                val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" } + " (automatización Tuya)"
+                prefs(c).edit().putString("detenido_por", why).apply()
+                log("cargador apagado por la automatización de Tuya: $why; se retoma con los enchufes libres")
+            }
             if (st?.charging == true) {
                 val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" }
                 if (stop() == null) {
