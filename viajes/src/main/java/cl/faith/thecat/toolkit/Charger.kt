@@ -551,6 +551,10 @@ object Charger {
     /** ¿El cargador de la casa está cargando el auto ahora (dato fresco)? */
     fun chargingAtHomeNow() = homeCharging()
 
+    /** El % estimado viene del cargador de la casa: está cargando o ya cargó algo desde la llegada (12-dic). */
+    fun homeEstimate(c: Context) = estimatedSoc != null && external(c) == null &&
+        (homeCharging() || prefs(c).getFloat("kwh_since_arrival", 0f) >= 0.05f)
+
     fun setArrival(c: Context, soc: Int, tripId: Long) {
         val p = prefs(c)
         // Lectura con la carga ya en curso (enchufado hace rato): es el % de AHORA, no el de llegada. Si se tomara como

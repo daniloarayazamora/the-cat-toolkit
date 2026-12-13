@@ -18,11 +18,13 @@ object Bateria {
             Drive.lecturaViaje()?.let { return Pct(it, true, true, Drive.below10) }
             return ultimaLectura(c)?.let { Pct(it.first.toDouble(), true, true, it.first < 0) }
         }
-        Charger.estimatedSoc?.let { return Pct(it, Charger.socExact(c), false) }
-        val now = System.currentTimeMillis()
-        Charger.external(c)?.takeIf { it.showing(now) }?.socAt(now)?.let { return Pct(it, false, false) }
-        if (!Charger.configured(c)) Charger.lastConfirmed(c)?.let { return Pct(it.toDouble(), false, false) }
-        return null
+        // 12-dic (pedido del usuario): aproximaciones solo con el cargador de la casa (cargando, o ya cargó desde la
+        // llegada: lectura + kWh medidos); en cualquier otro caso (carga fuera, sin cargador) solo lecturas reales
+        Charger.estimatedSoc?.let { s ->
+            if (Charger.socExact(c)) return Pct(s, true, false)
+            if (Charger.homeEstimate(c)) return Pct(s, false, false)
+        }
+        return ultimaLectura(c)?.takeIf { it.first >= 0 }?.let { Pct(it.first.toDouble(), true, false) }
     }
 
     /** Última lectura del tablero que llegó del Sidekick (%, hora); -1 = "--" (bajo 10 %). */
