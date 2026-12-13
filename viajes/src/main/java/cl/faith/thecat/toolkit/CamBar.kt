@@ -159,7 +159,7 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
                 dp.takeIf { it.contains("sidekick_soc") }?.let { it.getLong("sidekick_ms", 0L) to it.getInt("sidekick_soc", 0) },
                 s?.takeIf { it.has("tablero_soc") }?.let { it.optLong("tablero_ms") to it.optInt("tablero_soc") })
             // 10-dic: el mismo % de todos (Bateria), "≈" si es estimado; sin %, la última lectura que llegó
-            val soc = Bateria.actual(c)?.let { (if (it.exacto) "" else "≈") + Math.round(it.pct) }
+            val soc = Bateria.actual(c)?.let { if (it.bajo10 || it.pct < 0) "< 10" else (if (it.exacto) "" else "≈") + Math.round(it.pct) }
                 ?: cand.maxByOrNull { it.first }?.second?.let { if (it < 0) "< 10" else "$it" } ?: "--"
             val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
             // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)

@@ -723,7 +723,7 @@ object Charger {
         if (now > e.fullMs + 10 * 60_000L || now - lastExtAbrp < 10 * 60_000L) return
         lastExtAbrp = now
         logExternal(c, open = true)
-        sendSoc(e.socAtInt(now), charging = now < e.fullMs, label = "carga fuera")
+        // 12-dic: el % proyectado de la carga fuera ya no va a ABRP (solo lecturas reales)
     }
 
     /** Empezaste a manejar: termina la carga fuera y su % queda como último conocido. Devuelve ese %. */
@@ -753,7 +753,7 @@ object Charger {
         if (soc != null) prefs(c).edit()
             .putString("ext_points", DashPoint.listToJson(e.points + DashPoint(now, soc.coerceIn(0, 100), null, null))).apply()
         val end = Math.round(endExternal(c) ?: return null).toInt()
-        sendSoc(end, charging = false, label = "fin carga fuera")
+        if (soc != null) sendSoc(soc, charging = false, label = "fin carga fuera")   // solo si lo diste tú (dato real)
         return end
     }
 

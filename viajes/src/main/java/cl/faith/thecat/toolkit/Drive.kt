@@ -195,6 +195,8 @@ object Drive {
     @Volatile private var readSocAt = 0L
     /** La última lectura del tablero es de hace menos de 2 min: el % del viaje es un dato, no una estimación. */
     val lecturaReciente get() = readSoc != null && System.currentTimeMillis() - readSocAt < 120_000
+    /** Última lectura real del tablero en este viaje, o la de salida si vino del Sidekick; bajo 10 % ("--"), -1. */
+    fun lecturaViaje(): Double? = if (below10) -1.0 else readSoc?.toDouble() ?: startSoc?.takeIf { sidekickStart }
     private var doubtSoc: Int? = null
     private var doubtAt = 0L
     private var dashKm = 0.0
@@ -977,8 +979,9 @@ object Drive {
             loc.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },
             pressureAlt ?: loc.takeIf { it.hasAltitude() }?.altitude,
             loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble(),
-            // % en vivo: la lectura del Sidekick (o el de salida) descontando lo manejado desde entonces
-            e.soc ?: liveSoc()?.let { Math.round(it).toInt() }, extTempC = wx?.tempC,
+            // 12-dic (pedido del usuario): solo un % leído en el tablero hace < 2 min; sin eso, nada (ABRP estima solo y
+            // aprende el consumo de los datos reales, no de nuestra estimación)
+            readSoc?.takeIf { lecturaReciente && !below10 }, extTempC = wx?.tempC,
             // 7-dic: potencia del anillo del tablero (promedio de 10 s), para que ABRP aprenda el consumo real
             powerKw = abrpPower(wall))
         val sentPower = abrpPower(wall)

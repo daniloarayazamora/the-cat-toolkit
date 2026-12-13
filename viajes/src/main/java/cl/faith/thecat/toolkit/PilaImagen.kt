@@ -43,7 +43,7 @@ object PilaImagen {
         val ext = Charger.external(c)?.takeIf { it.showing(now) }
         // El mismo % de todos (Bateria): manejando, el del viaje; detenido, el del cargador
         val b = Bateria.actual(c)
-        soc = b?.pct
+        soc = b?.pct?.takeIf { it >= 0 }   // bajo 10 % ("--" en el tablero) no se inventa un número
         charging = (st != null && st.fresh(now) && st.charging) || ext != null
         target = Charger.target(c)
         exact = b?.exacto == true
