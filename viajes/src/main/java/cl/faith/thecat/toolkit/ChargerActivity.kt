@@ -122,6 +122,13 @@ class ChargerActivity : Activity() {
             isClickable = true
             setOnClickListener { finish() }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
+        // 10-dic (12-dic: desde la principal): la pila es una estimación y hay una lectura del tablero: botón para usarla como % de todos
+        if (Bateria.actual(this)?.exacto != true && !Drive.active) PilaImagen.ultimaLectura(this)?.let { l ->
+            list.addView(Button(this).apply {
+                isAllCaps = false; textSize = 16f; text = "🔋 Usar la lectura del " + l
+                setOnClickListener { Toast.makeText(this@ChargerActivity, Vigilancia.syncFromSidekick(this@ChargerActivity), Toast.LENGTH_LONG).show(); list.postDelayed({ render() }, 300) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         ChargeSummary.from(this).takeIf { it.fullAtMs == null }?.eta?.let { e -> list.addView(TextView(this).apply { textSize = 15f; gravity = android.view.Gravity.CENTER; text = e }) }
         list.addView(TextView(this).apply { textSize = 18f; setTypeface(typeface, Typeface.BOLD); text = "Cargador"; setPadding(0, 16, 0, 0) })
         list.addView(TextView(this).apply {
