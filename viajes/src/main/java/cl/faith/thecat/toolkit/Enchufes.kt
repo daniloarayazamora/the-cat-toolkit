@@ -1,6 +1,7 @@
 package cl.faith.thecat.toolkit
 
 import android.content.Context
+import android.content.Intent
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -42,6 +43,25 @@ object Enchufes {
     }
 
     private const val FREE_MS = 3 * 60_000L
+    private val NO_CAR = setOf("charger_free", "charger_free_fault")
+    /** "la secadora" / "la cocina" / "la secadora y la cocina": enchufes libres con el cargador apagado a mano. */
+    var onOffer: ((String) -> Unit)? = null
+
+    /** Enchufes libres 3 min con el cargador apagado a mano y el auto conectado (sin lleno ni % objetivo): se pregunta. */
+    private fun offer(c: Context, st: ChargerStatus?, now: Long) {
+        val what = prefs(c).getString("ofrecer_carga", null) ?: return
+        if (st == null) return
+        if (st.switchOn || st.state in NO_CAR) { prefs(c).edit().remove("ofrecer_carga").apply(); freeSinceMs = 0L; return }
+        if (freeSinceMs == 0L) { freeSinceMs = now; return }
+        if (now - freeSinceMs < FREE_MS) return
+        prefs(c).edit().remove("ofrecer_carga").apply(); freeSinceMs = 0L
+        val soc = Charger.estimatedSoc; val target = Charger.target(c)
+        if (soc != null && (soc >= 99 || (target in 1..99 && soc >= target))) return
+        if (ChargePause.until(c) != null) return
+        Events.add("enchufes libres ($what) con el cargador apagado a mano: pregunto si cargar")
+        onOffer?.invoke(what)
+    }
+
     /** Interruptor del cargador en la lectura anterior: para ver si se apagó con un enchufe en uso. */
     private var lastSwitchOn: Boolean? = null
     private fun prefs(c: Context) = c.getSharedPreferences("enchufes", Context.MODE_PRIVATE)
@@ -190,7 +210,7 @@ object Enchufes {
         val wasOn = lastSwitchOn; st?.let { lastSwitchOn = it.switchOn }
         val justOff = st != null && !st.switchOn && wasOn == true
         if (onWifi) plugs.forEach { runCatching { readLocal(c, it) } }
-        else if (cloud != null && (st?.charging == true || paused != null || justOff) && (justOff || now - lastCloudMs >= 120_000L)) {
+        else if (cloud != null && (st?.charging == true || paused != null || justOff || prefs(c).contains("ofrecer_carga")) && (justOff || now - lastCloudMs >= 120_000L)) {
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
         }
@@ -209,6 +229,12 @@ object Enchufes {
                 prefs(c).edit().putString("detenido_por", why).apply()
                 Events.add("cargador apagado por la automatización de Tuya: $why; se retoma con los enchufes libres")
             }
+            // 13-dic (pedido del usuario): cargador apagado a mano con el auto conectado y un enchufe en uso → al quedar
+            // libres se pregunta "¿Comienzo a cargar?" (no se prende solo: lo apagó el usuario)
+            if (st != null && pausedBy(c) == null) {
+                if (!st.switchOn && st.state !in NO_CAR) prefs(c).edit().putString("ofrecer_carga", uses(busy)).apply()
+                else if (st.switchOn) prefs(c).edit().remove("ofrecer_carga").apply()
+            }
             if (st?.charging == true) {
                 val why = busy.joinToString { "${it.short} ${it.watts!!.toInt()} W" }
                 val err = stop()
@@ -220,7 +246,7 @@ object Enchufes {
             }
             return
         }
-        if (paused == null) return
+        if (paused == null) { offer(c, st, now); return }
         // Todos libres: 3 min seguidos y se reanuda
         if (freeSinceMs == 0L) { freeSinceMs = now; return }
         if (now - freeSinceMs < FREE_MS) return
@@ -306,4 +332,38 @@ fun Enchufes.askToggle(a: android.app.Activity, pl: Enchufes.Plug, done: () -> U
                 }
             }.start()
         }.show()
+}
+
+/** Botones del aviso "¿Comienzo a cargar?": Cargar prende el cargador; No solo cierra el aviso. */
+class EnchufesOfferAction : android.content.BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        c.getSystemService(android.app.NotificationManager::class.java).cancel(NOTIF)
+        val app = c.applicationContext
+        Events.init(app)
+        if (i.getStringExtra("arg") != "cargar") { Events.add("aviso de enchufes libres: no cargar"); return }
+        val done = goAsync()
+        Charger.command(app, 18, "true") { err ->
+            Events.add(if (err == null) "carga iniciada desde el aviso de enchufes libres" else "aviso de enchufes libres: no pude iniciar la carga ($err)")
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(app, if (err == null) "Cargando" else "No pude prender el cargador ($err)", android.widget.Toast.LENGTH_LONG).show()
+            }
+            done.finish()
+        }
+    }
+
+    companion object {
+        const val NOTIF = 74
+
+        fun show(c: Context, channel: String, what: String) {
+            val plural = what.contains(" y ")
+            val text = what.replaceFirstChar { it.uppercase() } + (if (plural) " ya están apagadas." else " ya está apagada.") + " ¿Comienzo a cargar?"
+            fun action(label: String, arg: String, code: Int) = android.app.Notification.Action.Builder(null, label,
+                android.app.PendingIntent.getBroadcast(c, code, Intent(c, EnchufesOfferAction::class.java).putExtra("arg", arg),
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)).build()
+            val n = android.app.Notification.Builder(c, channel).setSmallIcon(R.drawable.ic_stat_cat)
+                .setContentTitle("¿Cargar el auto?").setContentText(text).setStyle(android.app.Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true).addAction(action("⚡ Cargar", "cargar", 741)).addAction(action("No", "no", 742)).build()
+            c.getSystemService(android.app.NotificationManager::class.java).notify(NOTIF, n)
+        }
+    }
 }

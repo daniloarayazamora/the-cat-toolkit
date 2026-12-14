@@ -94,6 +94,7 @@
         <!-- Exportado: el copiloto del PC avisa por adb que dejó un resumen nuevo (solo hace revisar si toca notificar) -->
         <receiver android:name=".ResumenAviso" android:exported="true" />
         <receiver android:name=".AlarmOff" android:exported="false" />
+        <receiver android:name=".EnchufesOfferAction" android:exported="false" />
         <receiver android:name=".ChargePauseEnd" android:exported="false" />
         <receiver android:name=".SidekickUpdateAction" android:exported="false" />
         <receiver android:name=".SmsAlarmReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">

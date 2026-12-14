@@ -67,6 +67,7 @@ class ReceiverService : Service() {
                 .setStyle(Notification.BigTextStyle().bigText(text))
                 .setContentIntent(openApp()).setAutoCancel(true).build())
         }
+        Enchufes.onOffer = { what -> EnchufesOfferAction.show(this, CH_TRIP, what) }
         Charger.start(this) {
             Charger.tickExternal(this)
             CloudSync.tick(this)
