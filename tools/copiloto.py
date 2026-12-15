@@ -972,6 +972,14 @@ def privados(moto):
             except Exception as e: log(f"viajes largos: {e}")
     cap = adb("shell", f"run-as {pkg} cat files/capacidad.json", s=moto)
     if cap.strip().startswith("["): open(os.path.join(A, "moto_privado", "capacidad.json"), "w").write(cap)
+    # 15-dic: señal cruda de cada pasada por un resalto (tienen ubicación: quedan solo en este PC); se borran del Moto al bajarlas
+    dr = os.path.join(A, "moto_privado", "resaltos_senal"); os.makedirs(dr, exist_ok=True)
+    for f in adb("shell", f"run-as {pkg} ls files/resaltos_senal", s=moto).split():
+        if not f.endswith(".csv.gz"): continue
+        b = subprocess.run([ADB, "-s", moto, "exec-out", f"run-as {pkg} cat files/resaltos_senal/{f}"], capture_output=True, timeout=60).stdout
+        if len(b) > 100 and b[:2] == b"\x1f\x8b":
+            open(os.path.join(dr, f), "wb").write(b)
+            adb("shell", f"run-as {pkg} rm files/resaltos_senal/{f}", s=moto)
 
 def guiones_a_drive():
     """Cada guion nuevo o cambiado (viaje, día, semana, mes, año) a Drive: The Cat análisis/Guiones, con sus fondos de mapa."""

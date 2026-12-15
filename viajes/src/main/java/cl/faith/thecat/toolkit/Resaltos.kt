@@ -392,12 +392,14 @@ object Resaltos {
             if (wall - p.first < 5_000) false else {
                 // Uno del mapa: se mide el golpe (referencia de un resalto de verdad); si se sintió, no es pasada sin golpe
                 val r = synchronized(lock) { learned.firstOrNull { it.id == id } ?: osmTiles.values.flatten().firstOrNull { it.id == id } }
+                if (r != null) ResaltoSenal.passed(id, r.osm, r.lat, r.lon, p.second, p.third)   // 15-dic: señal cruda para la forma
                 val felt = r?.osm != null && runCatching { calibrate(c, r, p.third, p.second) }.getOrDefault(false)
                 if (!felt && p.second * 3.6 >= 20 && calibCount() >= CALIB_MIN) miss(c, id)
                 true
             }
         }
         if (saveLater) save(c)
+        ResaltoSenal.tick(c)
         if (loc == null || path.size < 2) { marcas = emptyList(); barra = null; show(c, null, 0.0); return }
         val ahead = along(path, loc.latitude, loc.longitude, Horizon.AHEAD_M)
         marcas = ahead.map { it.second to it.first.nivel() }

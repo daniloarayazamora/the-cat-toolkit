@@ -520,6 +520,10 @@ object Drive {
         val sm = app.getSystemService(SensorManager::class.java)
         sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(sensors, it, SensorManager.SENSOR_DELAY_GAME, main) }
         sm.getDefaultSensor(Sensor.TYPE_PRESSURE)?.let { sm.registerListener(sensors, it, SensorManager.SENSOR_DELAY_NORMAL, main) }
+        // 15-dic: señal cruda a ~100 Hz para la forma de los resaltos, en paquetes de 0,5 s (casi no despierta al procesador)
+        ResaltoSenal.orient = { engine?.estimator?.up to engine?.estimator?.forward }
+        sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(raw, it, 10_000, 500_000, main) }
+        sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(raw, it, 10_000, 500_000, main) }
         if (voice(app)) initTts()
         main.post(tick)
         Log.i(TAG, "inicio (manual=$manual)")
@@ -558,6 +562,7 @@ object Drive {
         main.removeCallbacks(tick)
         app.getSystemService(LocationManager::class.java).removeUpdates(gpsListener)
         app.getSystemService(SensorManager::class.java).unregisterListener(sensors)
+        app.getSystemService(SensorManager::class.java).unregisterListener(raw); ResaltoSenal.flush(app)
         val recFile = recorder?.currentFile
         recorder?.close(); recorder = null
         learnRoute(recFile)
@@ -597,11 +602,26 @@ object Drive {
         override fun onProviderDisabled(p: String) {}
     }
 
+    private val raw = object : SensorEventListener {
+        override fun onSensorChanged(e: SensorEvent) {
+            val t = e.timestamp / 1_000_000
+            when (e.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER -> ResaltoSenal.accel(t, e.values[0], e.values[1], e.values[2])
+                Sensor.TYPE_GYROSCOPE -> ResaltoSenal.gyro(t, e.values[0], e.values[1], e.values[2])
+            }
+        }
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
+    private var lastAccelMs = 0L
+
     private val sensors = object : SensorEventListener {
         override fun onSensorChanged(e: SensorEvent) {
             when (e.sensor.type) {
                 Sensor.TYPE_ACCELEROMETER -> {
                     val t = e.timestamp / 1_000_000
+                    // Con la señal cruda a 100 Hz el sensor puede entregar más seguido: aquí se sigue a ~50 Hz como antes
+                    if (t - lastAccelMs < 15) return
+                    lastAccelMs = t
                     engine?.onAccel(t, vec(e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble()))
                     // Resaltos (10-dic): los dos golpes de los ejes
                     runCatching { Resaltos.onAccel(app, t, e.values[0].toDouble(), e.values[1].toDouble(), e.values[2].toDouble(), engine?.speedNow(t), location) }
