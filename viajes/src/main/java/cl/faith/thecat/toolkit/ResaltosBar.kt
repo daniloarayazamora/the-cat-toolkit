@@ -26,6 +26,7 @@ class ResaltosBar(c: Context) : View(c) {
         style = Paint.Style.STROKE; strokeWidth = 3.5f * d; strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND; color = Color.rgb(200, 206, 214)
     }
     private val marker = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; strokeWidth = 1.5f * d }
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f * d }
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.GRAY; textSize = 10 * d; textAlign = Paint.Align.CENTER }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (H_DP * d).toInt())
@@ -53,6 +54,19 @@ class ResaltosBar(c: Context) : View(c) {
             }
             return y
         }
+        // 15-dic (pedido del usuario: "líneas que me hagan sentir que avanzo"): rayas fijas al suelo que corren hacia la
+        // izquierda, cada 100 m del viaje; donde cruza una calle perpendicular la raya va en la calle (más marcada) y se
+        // omite la de los 100 m que quede a menos de 35 m
+        val cruces = b?.cruces.orEmpty()
+        val odo = b?.odoM ?: 0.0
+        grid.color = Color.rgb(70, 74, 80)
+        var g = Math.ceil(odo / 100.0) * 100.0 - odo
+        while (g <= rango) {
+            if (g > 0 && cruces.none { abs(it - g) < 35 }) cv.drawLine(px(g), axis - 14 * d, px(g), axis + 10 * d, grid)
+            g += 100.0
+        }
+        grid.color = Color.rgb(120, 126, 134)
+        for (m in cruces) if (m in 0.0..rango) cv.drawLine(px(m), 4 * d, px(m), axis + 14 * d, grid)
         // Relleno de cada montañita con el color de su nivel
         marcas.forEachIndexed { i, (m, n) ->
             val xc = px(m); val hw = if (i == 0) half * 1.25f else half

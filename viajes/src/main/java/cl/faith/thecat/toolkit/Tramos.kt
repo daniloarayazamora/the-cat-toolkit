@@ -25,7 +25,8 @@ import kotlin.math.roundToInt
  */
 object Tramos {
     const val STEP_M = 50.0
-    const val MIN_M = 400.0
+    /** 15-dic (pedido del usuario): ningún tramo de menos de 1 km. */
+    const val MIN_M = 1_000.0
     const val JOIN_KMH = 10
     const val FREQUENT = 2
     /** Pendiente mínima (°) para que cuente como cuesta. */

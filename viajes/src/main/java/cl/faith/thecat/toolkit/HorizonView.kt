@@ -79,7 +79,8 @@ class HorizonView(context: Context) : View(context) {
         val top = 16 * d               // espacio para el desnivel
         val x0 = -Horizon.BACK_M; val x1 = Horizon.AHEAD_M
         fun px(x: Double) = ((x - x0) / (x1 - x0) * w).toFloat()
-        val p = points
+        // Se calcula más allá de lo que se muestra (Horizon.CALC_M): solo se dibuja hasta x1
+        val p = points?.filter { it.first <= x1 + 50 }
         if (p == null || p.size < 3) { drawReason(c, w, h); return }
         val shown = drawHints(c, w, h, ::px)
 
@@ -169,9 +170,12 @@ class HorizonView(context: Context) : View(context) {
         val bottom = h - 6 * d
         var lastRight = -Float.MAX_VALUE
         for (hint in hints.sortedBy { it.startM }) {
+            // 15-dic: el número entra por la derecha junto con el comienzo de su tramo (no aparece antes en el borde)
+            if (hint.startM >= Horizon.AHEAD_M || hint.endM <= 0) continue
             val label = "${hint.kmh}"
             val half = hintText.measureText(label) / 2 + padX
-            val cx = (px(maxOf(hint.startM, 0.0)) + half).coerceIn(half, w - half)
+            // Pegado a la izquierda mientras dura su tramo, pero sin pasarse de su fin
+            val cx = maxOf(px(hint.startM) + half, minOf(half, px(hint.endM) - half))
             if (cx - half < lastRight + gap) continue
             lastRight = cx + half
             shown += hint

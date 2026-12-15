@@ -54,7 +54,7 @@ object Drive {
     @Volatile var hints: List<SpeedHints.Hint> = emptyList(); private set
     private var lastSlowMs = 0L
     /** Números fijos de la franja (ver [HintLock]) y metros del viaje donde se armó la montañita actual. */
-    private val hintLock = HintLock()
+    private val hintLock = Cinta()
     /** Caminos que sueles recorrer ([KnownRoutes]); null hasta que se cargan. */
     @Volatile private var known: KnownRoutes? = null
     private val knownWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
@@ -698,10 +698,10 @@ object Drive {
         val d = dem ?: Dem(demDir(app).apply { mkdirs() }).also { dem = it }
         lastHorizonMs = SystemClock.elapsedRealtime()
         // Si el camino que viene se corta antes de 4 km, faltan calles más allá: pedir los cuadros de su final
-        lastAhead.lastOrNull()?.takeIf { it.first < Horizon.AHEAD_M - 100 }?.let { (_, la, lo) ->
+        lastAhead.lastOrNull()?.takeIf { it.first < Horizon.CALC_M - 100 }?.let { (_, la, lo) ->
             for (key in SpeedLimits.neighborKeys(la, lo)) ensureTile(key)
         }
-        val near = roads.roadsAround(l.latitude, l.longitude, 5)   // copia hecha aquí: los cuadros cambian en este hilo
+        val near = roads.roadsAround(l.latitude, l.longitude, 6)   // copia hecha aquí: los cuadros cambian en este hilo
         val back = recent.toList()
         val odo = back.lastOrNull()?.first ?: 0.0
         val prevAhead = lastAhead
@@ -709,7 +709,7 @@ object Drive {
             runCatching {
                 // Detenido (sin rumbo) se mantiene el camino anterior, corrido según lo avanzado
                 val ahead = if (bearing != null && near.isNotEmpty())
-                    RoadAhead.pathAhead(near, l.latitude, l.longitude, bearing, maxM = Horizon.AHEAD_M, known = known)
+                    RoadAhead.pathAhead(near, l.latitude, l.longitude, bearing, maxM = Horizon.CALC_M, known = known)
                 else prevAhead
                 // Donde se acaban las alturas por delante, la montañita se corta y lo dice (no se inventa la línea)
                 val gap = ahead.firstOrNull { (dd, la, lo) -> dd > 0 && d.elevation(la, lo) == null }
@@ -724,7 +724,8 @@ object Drive {
                     else -> "sin mapa de esta calle"
                 }
                 val lims = runCatching { Tramos.limitsAlong(near, ahead) }.getOrDefault(emptyList())
-                main.post { if (active) { lastAhead = ahead; aheadLimits = lims; horizon = h; horizonOdoM = odo; horizonReason = why; horizonGapM = gap?.first?.takeIf { h != null }; horizonGapText = gapText } }
+                val cruces = runCatching { Cruces.crossings(near, ahead) }.getOrDefault(emptyList())
+                main.post { if (active) { lastAhead = ahead; Resaltos.cruces = cruces; aheadLimits = lims; horizon = h; horizonOdoM = odo; horizonReason = why; horizonGapM = gap?.first?.takeIf { h != null }; horizonGapText = gapText } }
             }.onFailure { Log.w(TAG, "montañita: ${it.message}") }
         }
     }
@@ -798,7 +799,8 @@ object Drive {
                     else -> {
                         val fresh = Tramos.segments(horizon!!, aheadLimits, head)
                         val segs = Tramos.withFixed(fresh, Tramos.fixed(tramos, lastAhead, head))
-                        hintLock.update(horizonOdoM, Tramos.hints(segs), head)
+                        // 15-dic: cinta continua de tramos de ≥ 1 km, fijados antes de entrar en pantalla ([Cinta])
+                        hintLock.update(horizonOdoM, segs, lastAhead, horizon!!.last().first, head)
                     }
                 }
             }.getOrDefault(emptyList())

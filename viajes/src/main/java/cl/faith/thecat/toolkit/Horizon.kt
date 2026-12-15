@@ -11,6 +11,11 @@ import kotlin.math.abs
 object Horizon {
     const val BACK_M = 500.0
     const val AHEAD_M = 4_000.0
+    /**
+     * Cuánto se calcula por delante (15-dic): 2 km más de lo que se muestra, para que los tramos de la cinta ([Cinta])
+     * queden fijos antes de entrar en pantalla.
+     */
+    const val CALC_M = 6_000.0
     /** Pendiente (%) desde la que un tramo se pinta como subida o bajada (la misma de SUBE/BAJA). */
     const val FLAT_PCT = 1.0
     private const val SMOOTH_M = 50.0
@@ -31,7 +36,7 @@ object Horizon {
             }
         }
         for ((d, la, lo) in ahead) {
-            if (d > AHEAD_M) break
+            if (d > CALC_M) break
             elevation(la, lo)?.let { raw += d to it }
         }
         if (raw.size < 5 || raw.none { it.first > 0 }) return null
@@ -71,7 +76,7 @@ object Horizon {
     /** Subida y bajada acumuladas en lo que viene (m), para el texto de la ventanita. */
     fun climbAhead(p: List<Pair<Double, Double>>): Pair<Double, Double> {
         var up = 0.0; var down = 0.0
-        val ahead = p.filter { it.first >= 0 }
+        val ahead = p.filter { it.first >= 0 && it.first <= AHEAD_M }
         for (k in 1 until ahead.size) {
             val dh = ahead[k].second - ahead[k - 1].second
             if (dh > 0) up += dh else down += abs(dh)

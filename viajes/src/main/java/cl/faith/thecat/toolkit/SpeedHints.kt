@@ -197,3 +197,88 @@ class HintLock {
         private const val OVERLAP_M = 100.0
     }
 }
+
+/**
+ * Cinta de tramos de la franja (15-dic, pedido del usuario: "secciones fijas donde debo ir a cierta velocidad; mientras
+ * manejo no quiero ver aparecer números, solo que vengan de derecha a izquierda a medida que avanzo").
+ *  - Todo el camino que viene queda cortado en tramos de ≥ [Tramos.MIN_M] con su número, también los planos (la máxima
+ *    o 102): la franja es continua.
+ *  - Se calcula [Horizon.CALC_M] adelante y se muestra [Horizon.AHEAD_M]. Un tramo se fija solo cuando se conoce
+ *    [CONFIRM_M] más allá de su fin (o, si es muy largo, su parte ya conocida, que después se alarga fuera de pantalla):
+ *    lo que entra por la derecha ya está fijo.
+ *  - Los bordes de un tramo fijado no cambian nunca; su número solo si el viento cambió más de [WIND_KMH] km/h.
+ *  - Si doblas y un tramo por delante ya no está en el camino nuevo (2 cálculos seguidos), se borran él y los siguientes.
+ * Trabaja en metros recorridos del viaje. Lógica sin Android para poder probarla.
+ */
+class Cinta {
+    private class T(val start: Double, var end: Double, var kmh: Int, var grade: Double, val limit: Int, var wind: Double,
+                    val la: Double, val lo: Double, var misses: Int = 0)
+    private val fixed = ArrayList<T>()
+
+    fun clear() = fixed.clear()
+
+    /**
+     * [odo]: metros del viaje donde se armó [segs] (relativos al auto); [ahead]: el camino (distancia, lat, lon);
+     * [knownM]: hasta dónde hay alturas por delante.
+     */
+    fun update(odo: Double, segs: List<Tramos.Seg>, ahead: List<Triple<Double, Double, Double>>, knownM: Double,
+               headwind: Double): List<SpeedHints.Hint> {
+        fixed.removeAll { it.end <= odo }
+        // ¿Sigue cada tramo en el camino? (doblaste)
+        for (t in fixed) {
+            val rel = t.start - odo
+            if (rel <= 0) { t.misses = 0; continue }
+            val p = pointAt(ahead, rel)
+            if (p == null) continue
+            if (meters(p.first, p.second, t.la, t.lo) > OFF_PATH_M) t.misses++ else t.misses = 0
+        }
+        val bad = fixed.indexOfFirst { it.misses >= 2 }
+        if (bad >= 0) while (fixed.size > bad) fixed.removeAt(fixed.size - 1)
+        // Viento (15-dic, pedido del usuario): lo único que cambia un número, también en pantalla; los bordes nunca
+        for (t in fixed) if (abs(headwind - t.wind) > WIND_KMH) {
+            t.kmh = Tramos.target(t.grade, t.limit, headwind); t.wind = headwind
+        }
+        // Tramos nuevos al final de la cinta
+        val sure = minOf(knownM, ahead.lastOrNull()?.first ?: 0.0) - CONFIRM_M
+        var front = maxOf(fixed.lastOrNull()?.end ?: odo, odo)
+        for (s in segs) {
+            val ea = odo + minOf(s.end, sure)
+            if (ea <= front + 1) { if (s.end > sure) break else continue }
+            val start = maxOf(odo + s.start, front)
+            val last = fixed.lastOrNull()
+            val hidden = last != null && last.end > odo + Horizon.AHEAD_M && abs(last.end - start) < 1
+            // El mismo número a continuación, o un pedazo corto: se alarga el último (si su fin aún no se ve)
+            if (hidden && (last!!.kmh == s.kmh || ea - start < Tramos.MIN_M)) {
+                if (last.kmh == s.kmh || s.end <= sure) {
+                    last.grade = (last.grade * (last.end - last.start) + s.gradePct * (ea - last.end)) / (ea - last.start)
+                    last.end = ea; front = ea
+                }
+                if (s.end > sure) break else continue
+            }
+            if (ea - start < Tramos.MIN_M) break          // todavía no se sabe lo suficiente
+            val p = pointAt(ahead, start - odo) ?: break
+            fixed += T(start, ea, s.kmh, s.gradePct, s.limit, headwind, p.first, p.second)
+            front = ea
+            if (s.end > sure) break
+        }
+        return fixed.map { SpeedHints.Hint(it.start - odo, it.end - odo, it.kmh, cruise = true, up = it.grade > 0) }
+    }
+
+    private fun pointAt(path: List<Triple<Double, Double, Double>>, d: Double): Pair<Double, Double>? {
+        if (path.size < 2 || d > path.last().first) return null
+        val i = path.indexOfFirst { it.first >= d }
+        if (i <= 0) return path.first().let { it.second to it.third }
+        val a = path[i - 1]; val b = path[i]
+        val f = if (b.first == a.first) 0.0 else (d - a.first) / (b.first - a.first)
+        return a.second + (b.second - a.second) * f to a.third + (b.third - a.third) * f
+    }
+
+    private fun meters(la1: Double, lo1: Double, la2: Double, lo2: Double) =
+        Math.hypot((la2 - la1) * 110_540.0, (lo2 - lo1) * 111_320.0 * cos(Math.toRadians(la1)))
+
+    companion object {
+        const val CONFIRM_M = 1_000.0
+        const val WIND_KMH = 10.0
+        const val OFF_PATH_M = 60.0
+    }
+}

@@ -431,7 +431,8 @@ object Resaltos {
         val decel = speeds.first().let { (t, v1) -> if (now - t >= 1_500) (v1 - v) / ((now - t) / 1000.0) else 0.0 }
         // 10-dic: los bips van siempre, también en el tramo anunciado por voz (la ventanita no)
         val first = ahead.firstOrNull()
-        if (first == null) { barra = Barra(rango, emptyList(), 0); show(c, null, 0.0); bips(c, null, 0.0, 0.0, 0.0); return }
+        val cr = runCatching { alongPts(path, loc.latitude, loc.longitude, cruces, rango) }.getOrDefault(emptyList())
+        if (first == null) { barra = Barra(rango, emptyList(), 0, odo, cr); show(c, null, 0.0); bips(c, null, 0.0, 0.0, 0.0); return }
         val (r, d) = first
         val n = r.nivel()
         val vt = n.kmh / 3.6
@@ -449,7 +450,7 @@ object Resaltos {
             d <= far -> 1
             else -> 0
         }
-        barra = Barra(rango, enBarra, estado)
+        barra = Barra(rango, enBarra, estado, odo, cr)
         val vis = next?.takeIf { it.first.id == r.id }
         show(c, if (vis != null && d <= max(far, 40.0) && d <= 400) n else null, d)
         if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
@@ -580,7 +581,25 @@ object Resaltos {
     @Volatile var marcas: List<Pair<Double, Nivel>> = emptyList(); private set
 
     /** Lo que muestra la barra de resaltos: alcance (m), resaltos (m, nivel) y círculo (0 verde, 1 amarillo, 2 rojo). */
-    class Barra(val rangoM: Double, val marcas: List<Pair<Double, Nivel>>, val estado: Int)
+    /**
+     * [odoM]: metros recorridos (para que las rayas cada 100 m avancen con el auto); [cruces]: metros a las calles
+     * perpendiculares que vienen (15-dic, pedido del usuario: rayas que hagan sentir que avanzas, ajustadas a las calles).
+     */
+    class Barra(val rangoM: Double, val marcas: List<Pair<Double, Nivel>>, val estado: Int,
+                val odoM: Double = 0.0, val cruces: List<Double> = emptyList())
+    /** Cruces con calles perpendiculares del camino que viene (lat, lon), los pone Drive junto con el camino. */
+    @Volatile var cruces: List<Pair<Double, Double>> = emptyList()
+
+
+    /** Metros por el camino [path] hasta cada punto (lat, lon) que esté sobre él (a menos de 15 m), en (0, maxM]. */
+    private fun alongPts(path: List<Triple<Double, Double, Double>>, lat: Double, lon: Double, pts: List<Pair<Double, Double>>, maxM: Double): List<Double> {
+        if (path.size < 2 || pts.isEmpty()) return emptyList()
+        val kx = 111_320.0 * cos(Math.toRadians(lat)); val ky = 110_540.0
+        fun xy(la: Double, lo: Double) = doubleArrayOf((lo - lon) * kx, (la - lat) * ky)
+        val pp = path.map { xy(it.second, it.third) to it.first }
+        val (cur, _) = project(pp, doubleArrayOf(0.0, 0.0)) ?: return emptyList()
+        return pts.mapNotNull { (la, lo) -> project(pp, xy(la, lo))?.let { (s, off) -> (s - cur).takeIf { off < 15 && it > 0 && it <= maxM } } }.sorted()
+    }
     @Volatile var barra: Barra? = null; private set
     private var barTramoFin = -1.0
     /** El próximo, cuando ya está a distancia de aviso (fuera del tramo anunciado por voz): metros; null si no. */
@@ -592,4 +611,46 @@ object Resaltos {
      */
     @Suppress("UNUSED_PARAMETER")
     private fun show(c: Context?, n: Nivel?, d: Double) { cerca = if (n != null) d else null }
+}
+
+/** Cruces de calles para las rayas de la barra de resaltos (15-dic). Sin Android para poder probarlo. */
+object Cruces {
+    /**
+     * Dónde otra calle cruza [path] (distancia, lat, lon) en ángulo de 60–120° dentro de los primeros [maxM] m: (lat, lon).
+     * Lógica sin Android para poder probarla.
+     */
+    fun crossings(roads: List<SpeedLimits.Road>, path: List<Triple<Double, Double, Double>>, maxM: Double = 2_000.0): List<Pair<Double, Double>> {
+        val pp = path.filter { it.first <= maxM }
+        if (pp.size < 2) return emptyList()
+        val lat0 = pp[0].second; val lon0 = pp[0].third
+        val kx = 111_320.0 * cos(Math.toRadians(lat0)); val ky = 110_540.0
+        fun xy(la: Double, lo: Double) = doubleArrayOf((lo - lon0) * kx, (la - lat0) * ky)
+        val ps = pp.map { xy(it.second, it.third) }
+        val minX = ps.minOf { it[0] } - 20; val maxX = ps.maxOf { it[0] } + 20
+        val minY = ps.minOf { it[1] } - 20; val maxY = ps.maxOf { it[1] } + 20
+        val out = ArrayList<DoubleArray>()
+        for (r in roads) {
+            if (r.type in NO_CRUCE) continue
+            val rs = r.pts.map { xy(it.first, it.second) }
+            for (j in 0 until rs.size - 1) {
+                val c = rs[j]; val e = rs[j + 1]
+                if (maxOf(c[0], e[0]) < minX || minOf(c[0], e[0]) > maxX || maxOf(c[1], e[1]) < minY || minOf(c[1], e[1]) > maxY) continue
+                for (i in 0 until ps.size - 1) {
+                    val a = ps[i]; val b = ps[i + 1]
+                    val rx = b[0] - a[0]; val ry = b[1] - a[1]; val sx = e[0] - c[0]; val sy = e[1] - c[1]
+                    val den = rx * sy - ry * sx
+                    if (abs(den) < 1e-9) continue
+                    val t = ((c[0] - a[0]) * sy - (c[1] - a[1]) * sx) / den
+                    val u = ((c[0] - a[0]) * ry - (c[1] - a[1]) * rx) / den
+                    if (t < 0 || t > 1 || u < 0 || u > 1) continue
+                    val cosA = abs(rx * sx + ry * sy) / (hypot(rx, ry) * hypot(sx, sy))
+                    if (cosA > 0.5) continue                     // más inclinada que 60°: es la misma calle o un empalme
+                    val p = doubleArrayOf(a[0] + rx * t, a[1] + ry * t)
+                    if (out.none { hypot(it[0] - p[0], it[1] - p[1]) < 25 }) out += p
+                }
+            }
+        }
+        return out.map { lat0 + it[1] / ky to lon0 + it[0] / kx }
+    }
+    private val NO_CRUCE = setOf("footway", "path", "cycleway", "steps", "pedestrian", "track", "bridleway", "corridor", "proposed", "construction")
 }

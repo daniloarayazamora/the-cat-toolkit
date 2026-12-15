@@ -38,12 +38,12 @@ class TollsTest {
         val q = Tolls.PLAZAS.first { it.name == "Troncal Quillota" }
         // Camino recto que pasa por la caseta a 2 km
         val onRoad = (0..160).map { i -> val d = i * 25.0; Triple(d, q.lat + (d - 2000) / 111_000 * 0.7, q.lon + (d - 2000) / 93_000 * 0.7) }
-        val (p, m) = Tolls.upcoming(onRoad)!!
+        val (p, m) = Tolls.upcoming(onRoad, true)!!
         assertEquals("Troncal Quillota", p.name); assertEquals(2000.0, m, 80.0)
         // Camino paralelo a 1 km: nada
-        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first, it.second, it.third + 0.011) }))
+        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first, it.second, it.third + 0.011) }, true))
         // Ya a 500 m: tampoco (el aviso es antes)
-        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first - 1500, it.second, it.third) }.filter { it.first >= 0 }))
+        assertEquals(null, Tolls.upcoming(onRoad.map { Triple(it.first - 1500, it.second, it.third) }.filter { it.first >= 0 }, true))
         assertTrue(Tolls.warning(p, m, ms("2026-03-10T10:00:00"), -32.95, -71.30).startsWith("Peaje Troncal Quillota en 2 kilómetros: 5350 pesos"))
         assertEquals("Peaje Las Vegas en 2 kilómetros, con TAG.", Tolls.warning(Tolls.PLAZAS.first { it.name == "Las Vegas" }, 2100.0, 0, -32.8, -71.0))
     }
