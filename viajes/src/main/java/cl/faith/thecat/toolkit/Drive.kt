@@ -800,6 +800,11 @@ object Drive {
                         val fresh = Tramos.segments(horizon!!, aheadLimits, head)
                         val segs = Tramos.withFixed(fresh, Tramos.fixed(tramos, lastAhead, head))
                         // 15-dic: cinta continua de tramos de ≥ 1 km, fijados antes de entrar en pantalla ([Cinta])
+                        // Tu velocidad (tablero si el Sidekick la leyó recién; si no, GPS + 3 %, lo que marca de más el
+                        // velocímetro): puede reemplazar la teórica del tramo en que vas ([Cinta.noteSpeed])
+                        val mine = sidekickSpeed(wall)?.toDouble() ?: location?.takeIf { it.hasSpeed() && wall - it.time < 5_000 }?.let { it.speed * 3.6 * 1.03 }
+                        val odoNow = recent.lastOrNull()?.first ?: horizonOdoM
+                        hintLock.noteSpeed(wall, mine, odoNow, head)
                         hintLock.update(horizonOdoM, segs, lastAhead, horizon!!.last().first, head)
                     }
                 }

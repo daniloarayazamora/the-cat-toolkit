@@ -64,3 +64,32 @@ class CrucesTest {
         assertEquals(lat(500.0), c[0].first, 1e-5)
     }
 }
+
+class TuVelocidadTest {
+    private fun flat(theoryGrade: Double = 0.0): Cinta {
+        val c = Cinta()
+        val ahead = (0..240).map { i -> val d = i * 25.0; Triple(d, -33.0 + d / 110_540.0, -71.0) }
+        val prof = (0..240).map { i -> val d = i * 25.0; d to d * theoryGrade / 100 }
+        c.update(0.0, Tramos.segments(prof, emptyList(), 0.0), ahead, 6_000.0, 0.0)
+        return c
+    }
+    private fun shown(c: Cinta) = c.update(0.0, emptyList(), (0..240).map { i -> val d = i * 25.0; Triple(d, -33.0 + d / 110_540.0, -71.0) }, 6_000.0, 0.0).first().kmh
+    private fun drive(c: Cinta, from: Long, secs: Int, kmh: Double): Long { var t = from; repeat(secs) { c.noteSpeed(t, kmh, 10.0, 0.0); t += 1_000 }; return t }
+
+    @Test fun adoptsCloseAndKeepsFar() {
+        // Plano: teórica 102. A 99 pareja → 99; a 80 → vuelve a 102 (ir a 102 cuesta mucho más que a 80, pero es la teórica)
+        val c = flat()
+        assertEquals(102, shown(c))
+        var t = drive(c, 0, 5, 99.0); assertEquals(102, shown(c))        // aún no es pareja 10 s
+        t = drive(c, t, 8, 99.0); assertEquals(99, shown(c))
+        t = drive(c, t, 4, 80.0); assertEquals(99, shown(c))              // frenazo corto: nada
+        t = drive(c, t, 12, 80.0); assertEquals(102, shown(c))
+        // Sobre el tope: nunca
+        t = drive(c, t, 12, 108.0); assertEquals(102, shown(c))
+        // Histéresis: 100 entra (≤ 5 %); 98 sigue y queda 100 (se movió < 3 km/h); 95,5 sale (> 8 %)
+        t = drive(c, t, 12, 100.0); assertEquals(100, shown(c))
+        t = drive(c, t, 12, 98.0); assertEquals(100, shown(c))
+        drive(c, t, 12, 95.5); assertEquals(102, shown(c))
+        assertTrue(Cinta.extraRel(97.0, 102.0, 0.0, 0.0) in 0.05..0.08)
+    }
+}

@@ -212,10 +212,10 @@ class HintLock {
  */
 class Cinta {
     private class T(val start: Double, var end: Double, var kmh: Int, var grade: Double, val limit: Int, var wind: Double,
-                    val la: Double, val lo: Double, var misses: Int = 0)
+                    val la: Double, val lo: Double, var misses: Int = 0, var mine: Int? = null)
     private val fixed = ArrayList<T>()
 
-    fun clear() = fixed.clear()
+    fun clear() { fixed.clear(); speeds.clear() }
 
     /**
      * [odo]: metros del viaje donde se armó [segs] (relativos al auto); [ahead]: el camino (distancia, lat, lon);
@@ -261,7 +261,60 @@ class Cinta {
             front = ea
             if (s.end > sure) break
         }
-        return fixed.map { SpeedHints.Hint(it.start - odo, it.end - odo, it.kmh, cruise = true, up = it.grade > 0) }
+        return fixed.map { SpeedHints.Hint(it.start - odo, it.end - odo, it.mine ?: it.kmh, cruise = true, up = it.grade > 0) }
+    }
+
+    // ---- Tu velocidad en vez de la teórica (15-dic, pedido del usuario) ----
+    // "Si voy a 102 y me sugieres 101, cambia a 102; si voy a 80, cambia a 80 o mantén la teórica solo si seguirla es
+    // mucho mejor". En el tramo en que vas, con velocidad pareja ≥ [STEADY_MS] (±[STEADY_KMH]): si la fuerza para ir
+    // a tu velocidad (rodadura + pendiente + aire con viento) difiere de la de la teórica en ≤ [ADOPT_IN] de la fuerza en
+    // plano a la teórica, el número pasa a ser el tuyo. Histéresis: se vuelve a la teórica recién sobre [ADOPT_OUT] y con
+    // la nueva velocidad pareja (un frenazo por un camión no cambia nada); el número adoptado solo se mueve si tu
+    // velocidad pareja se aleja ≥ [STEP_KMH]. Nunca sobre el tope del tramo (máxima, o 102 donde es 100).
+    private val speeds = ArrayDeque<Pair<Long, Double>>()
+
+    /** [kmh]: tu velocidad del tablero (o GPS corregido); llamar en cada vuelta antes de [update]. */
+    fun noteSpeed(nowMs: Long, kmh: Double?, odo: Double, headwind: Double) {
+        if (kmh == null) { speeds.clear(); return }
+        speeds.addLast(nowMs to kmh)
+        while (speeds.size > 2 && nowMs - speeds.first().first > STEADY_MS + 2_000) speeds.removeFirst()
+        val t = fixed.firstOrNull { it.start <= odo && it.end > odo } ?: return
+        val win = speeds.filter { nowMs - it.first <= STEADY_MS }
+        val steady = speeds.isNotEmpty() && nowMs - speeds.first().first >= STEADY_MS &&
+            win.maxOf { it.second } - win.minOf { it.second } <= 2 * STEADY_KMH
+        if (!steady) return
+        val v = win.map { it.second }.average()
+        val cap = Tramos.cap(t.limit)
+        val rel = extraRel(v, t.kmh.toDouble(), t.grade, headwind)
+        val cur = t.mine
+        t.mine = when {
+            v > cap + 0.5 -> null
+            cur == null -> if (rel <= ADOPT_IN) v.roundToInt().coerceAtMost(cap) else null
+            rel > ADOPT_OUT -> null
+            abs(v - cur) >= STEP_KMH -> v.roundToInt().coerceAtMost(cap)
+            else -> cur
+        }
+    }
+
+    companion object {
+        const val CONFIRM_M = 1_000.0
+        const val WIND_KMH = 10.0
+        const val OFF_PATH_M = 60.0
+        const val STEADY_MS = 10_000L
+        const val STEADY_KMH = 2.0
+        const val ADOPT_IN = 0.05
+        const val ADOPT_OUT = 0.08
+        const val STEP_KMH = 3.0
+
+        /** Fuerza para mantener [kmh] en esa pendiente con ese viento en contra (N). */
+        fun force(kmh: Double, gradePct: Double, headwind: Double): Double {
+            val th = Math.atan(gradePct / 100); val v = kmh / 3.6; val w = headwind / 3.6
+            return EcoAdvisor.massKg * SlopeEstimator.G * (sin(th) + EcoAdvisor.crr * cos(th)) + 0.5 * 1.2 * EcoAdvisor.cdA * (v + w) * abs(v + w)
+        }
+
+        /** Diferencia de fuerza entre tu velocidad y la teórica, relativa a la fuerza en plano a la teórica. */
+        fun extraRel(mine: Double, theory: Double, gradePct: Double, headwind: Double): Double =
+            abs(force(mine, gradePct, headwind) - force(theory, gradePct, headwind)) / force(theory, 0.0, headwind).coerceAtLeast(50.0)
     }
 
     private fun pointAt(path: List<Triple<Double, Double, Double>>, d: Double): Pair<Double, Double>? {
@@ -276,9 +329,4 @@ class Cinta {
     private fun meters(la1: Double, lo1: Double, la2: Double, lo2: Double) =
         Math.hypot((la2 - la1) * 110_540.0, (lo2 - lo1) * 111_320.0 * cos(Math.toRadians(la1)))
 
-    companion object {
-        const val CONFIRM_M = 1_000.0
-        const val WIND_KMH = 10.0
-        const val OFF_PATH_M = 60.0
-    }
 }
