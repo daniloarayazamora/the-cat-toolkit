@@ -934,7 +934,7 @@ object Drive {
     private fun sidekickSpeed(wall: Long): Int? {
         if (wall - skSpeedAt > 2_000) {
             skSpeedAt = wall
-            skSpeed = CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 15_000 && it.has("vel") }?.optInt("vel")
+            skSpeed = CarPhoneWatch.lastSeen(app)?.takeIf { wall - it.optLong("ts") < 6_000 && it.has("vel") }?.optInt("vel")   // 15-dic: 15 s → 6 s (el Sidekick manda solo lo leído hace < 5 s)
         }
         return skSpeed
     }

@@ -146,8 +146,9 @@ class Guard(
         fun lo(ms: Long) = ((ms / 60_000L) and 0xFF).toByte()
         fun hi(ms: Long) = (((ms / 60_000L) shr 8) and 0xFF).toByte()
         val soc = when { dashLow -> 254; dashSoc != null -> dashSoc!!.coerceIn(0, 100); else -> 255 }
-        // Byte 10 (3-dic): velocidad leída en el último minuto (255: no está leyendo), para la barrita del Moto
-        val spd = dashSpeed?.takeIf { System.currentTimeMillis() - dashSpeedAt < 60_000L }?.coerceIn(0, 250) ?: 255
+        // Byte 10 (3-dic): velocidad leída hace menos de 5 s (255: no la está leyendo). 15-dic: antes valía la del último
+        // minuto y el Moto la tomaba como actual (102 km/h mostrados ~1 min después de frenar)
+        val spd = dashSpeed?.takeIf { System.currentTimeMillis() - dashSpeedAt < SPEED_FRESH_MS }?.coerceIn(0, 250) ?: 255
         val st = byteArrayOf(2, p.toByte(), f.toByte(), soc.toByte(), lo(dashAt), hi(dashAt),
             endSeq.toByte(), lo(endAt), hi(endAt), (tick++ and 0xFF).toByte(), spd.toByte())
         statusSink?.invoke(st)
@@ -199,7 +200,19 @@ class Guard(
         if (cr != null) { val c = cr.coerceIn(0, 250); changed = changed || c != cruiseCode; cruiseCode = c; cruiseAt = now }
         if (changed) publishStatus()
     }
-    fun noteSpeed(v: Int) { val changed = v != dashSpeed; dashSpeed = v; dashSpeedAt = System.currentTimeMillis(); if (changed) publishStatus() }
+    /** Lectura de velocidad: se publica si cambió o cada 3 s aunque se repita (el Moto la descarta a los 6 s sin estado nuevo). */
+    fun noteSpeed(v: Int) {
+        val now = System.currentTimeMillis()
+        val publish = v != dashSpeed || now - speedPublishedAt >= 3_000L
+        dashSpeed = v; dashSpeedAt = now
+        if (publish) { speedPublishedAt = now; publishStatus() }
+        // Si deja de leer, un estado nuevo a los 5 s apaga la velocidad en el Moto
+        speedExpire.removeCallbacksAndMessages(null)
+        speedExpire.postDelayed({ if (System.currentTimeMillis() - dashSpeedAt >= SPEED_FRESH_MS) publishStatus() }, SPEED_FRESH_MS + 100)
+    }
+    @Volatile private var speedPublishedAt = 0L
+    private val speedExpire = android.os.Handler(android.os.Looper.getMainLooper())
+    private val SPEED_FRESH_MS = 5_000L
 
     @Volatile private var dashSoc: Int? = null
     @Volatile private var dashLow = false
