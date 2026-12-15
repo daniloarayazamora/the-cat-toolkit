@@ -220,7 +220,12 @@ class Recorder(
                         // multimedia, no se queda ahí); si en lo encontrado se lee, [Encuadre.read] lo bloquea
                         // 11-dic: con zona fijada a mano (y el teléfono quieto) solo se prueba lo que cae en ella
                         val pin = Encuadre.pin(ctx)
-                        val tryNew = z != null && (lock == null || searchFlip++ % 2 == 0) && (pin == null || Encuadre.overlaps(pin, z.r))
+                        // 15-dic: con un bloqueo que leyó en los últimos 10 min y el teléfono quieto en el soporte, solo se
+                        // prueba lo que se superpone con él. El volante y las manos lo tapan a ratos, y entonces se iba a la
+                        // multimedia (30 s por vez; ~1 de cada 5 recortes del viaje del 15-dic)
+                        val keepLock = lock != null && !Encuadre.movedInMount() && Encuadre.sinceRead() < 10 * 60_000L
+                        val tryNew = z != null && (lock == null || searchFlip++ % 2 == 0) && (pin == null || Encuadre.overlaps(pin, z.r)) &&
+                            (!keepLock || Encuadre.overlaps(lock!!, z.r))
                         if (z != null) { misses = 0; problem = null }
                         if (tryNew) { if (moved(z!!.r)) { cam.setZone(z.r); log("grabador: busco el tablero ($why): pruebo $z") } }
                         else if (lock != null) { if (moved(lock)) cam.setZone(lock) }
@@ -245,7 +250,11 @@ class Recorder(
                     val crop = runCatching { save(jpg, t0, burst) }.onFailure { log("grabador: guardar $it") }.getOrNull()
                     // 7-dic: cada ~5 s (antes 15): más lecturas del %, la velocidad y el anillo para aprender la potencia
                     // 10-dic: cada ~3 s, como el modo prueba (el usuario notaba que el verboso se ajustaba más: luz y lectura)
-                    if (frames % 3 == 1) runCatching { look(jpg, crop) }.onFailure { log("grabador: lectura $it") }
+                    // 15-dic: en cada foto (~1 s): el aro del volante y las manos tapan la velocidad buena parte del tiempo,
+                    // y leyendo cada 3 fotos se perdían las que sí se veían. Si leer tarda mucho (> 0,6 s), una de cada 2
+                    if (lookMs <= 600 || frames % 2 == 1) runCatching {
+                        val l0 = System.currentTimeMillis(); look(jpg, crop); lookMs = System.currentTimeMillis() - l0
+                    }.onFailure { log("grabador: lectura $it") }
                     // Anillo en cada foto (ubicado por el OCR): potencia por segundo
                     if (crop != null) runCatching { ring(crop.first, crop.second, t0, burst) }.onFailure { log("grabador: anillo $it") }
                     crop?.first?.recycle()
@@ -347,6 +356,8 @@ class Recorder(
     }
 
     @Volatile private var sure = false
+    /** Lo que tardó la última lectura (OCR) del tablero. */
+    private var lookMs = 0L
     private var searchFlip = 0
 
     /**

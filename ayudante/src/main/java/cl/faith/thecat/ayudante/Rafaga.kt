@@ -18,14 +18,19 @@ object Rafaga {
         val w = base.width; val h = base.height
         val px = frames.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) } }
         val lum = px.map { a -> IntArray(a.size) { i -> val c = a[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
-        val shifts = ArrayList<Pair<Int, Int>>().apply { add(0 to 0) }
-        for (k in 1 until frames.size) shifts.add(align(lum[0], lum[k], w, h))
+        val al = (1 until frames.size).map { align(lum[0], lum[it], w, h) }
+        val shifts = ArrayList<Pair<Int, Int>>().apply { add(0 to 0); al.forEach { add(it.first to it.second) } }
+        // 15-dic: fotos que no calzan ni alineadas (una mano o el volante que se movió, un salto más grande que ±16 px)
+        // dejaban la imagen doble y el OCR no la leía: solo entran las que quedan parecidas a la primera
+        val minC = al.minOfOrNull { it.third } ?: 0.0
+        val keep = listOf(0) + (1 until frames.size).filter { val c = al[it - 1].third; c <= MATCH || c <= 1.5 * minC && c <= 2 * MATCH }
+        if (keep.size < 2) { frames.drop(1).forEach { it.recycle() }; return Resultado(base, shifts) }
         val outPx = IntArray(w * h)
-        val n = frames.size
+        val n = keep.size
         val r = IntArray(n); val g = IntArray(n); val bl = IntArray(n)
         for (y in 0 until h) for (x in 0 until w) {
             var m = 0
-            for (k in 0 until n) {
+            for (k in keep) {
                 val (dx, dy) = shifts[k]
                 val xx = x + dx; val yy = y + dy
                 if (xx !in 0 until w || yy !in 0 until h) continue
@@ -45,7 +50,10 @@ object Rafaga {
     private fun med(a: IntArray, m: Int): Int { java.util.Arrays.sort(a, 0, m); return a[m / 2] }
 
     /** Desplazamiento (dx, dy) de [b] respecto de [a]: primero grueso a media resolución (±16 px), después ±1 px. */
-    private fun align(a: IntArray, b: IntArray, w: Int, h: Int): Pair<Int, Int> {
+    /** Diferencia media de brillo (0–255) bajo la que dos fotos alineadas se consideran la misma imagen. */
+    private const val MATCH = 10.0
+
+    private fun align(a: IntArray, b: IntArray, w: Int, h: Int): Triple<Int, Int, Double> {
         fun cost(dx: Int, dy: Int, step: Int): Double {
             var s = 0L; var n = 0
             val m = 20
@@ -68,6 +76,6 @@ object Rafaga {
         for (dy in -16..16 step 2) for (dx in -16..16 step 2) { val c = cost(dx, dy, 4); if (c < bc) { bc = c; best = dx to dy } }
         val (cx, cy) = best; bc = cost(cx, cy, 2)
         for (dy in cy - 1..cy + 1) for (dx in cx - 1..cx + 1) { val c = cost(dx, dy, 2); if (c < bc) { bc = c; best = dx to dy } }
-        return best
+        return Triple(best.first, best.second, bc)
     }
 }
