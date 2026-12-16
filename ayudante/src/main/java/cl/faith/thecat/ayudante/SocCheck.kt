@@ -10,13 +10,16 @@ import android.content.Context
  *  2. Con la autonomía en la misma fila: km/% tiene que cuadrar (±12 %) con lo aprendido (~3,0 km por 1 %).
  *  3. Ventana: andando el % solo baja (o sube 1 por regeneración), a lo más ~1 % por minuto más 2 de margen, si la
  *     última lectura buena es de hace menos de 20 min. Más tiempo puede haber sido una carga: sin ventana.
- *  4. Confirmar: dos lecturas iguales que pasaron lo anterior en 90 s (tres si no hay autonomía ni ventana).
+ *  4. Confirmar: dos lecturas iguales que pasaron lo anterior en 5 min (tres si no hay autonomía ni ventana). 16-dic: eran
+ *     90 s y con sol de mediodía las lecturas buenas salían cada 92, 96 y 211 s: el 79 % se leyó desde las 13:47 y recién
+ *     se confirmó a las 13:54 (el Moto mostró 89 % 21 min)
  *  5. Re-anclar: tres lecturas iguales fuera de la ventana pero que cuadran con la autonomía mandan (la ventana estaba mal).
  */
 object SocCheck {
     private class Cand(val t: Long, val soc: Int, val ranged: Boolean)
     private val pend = ArrayDeque<Cand>()
     private val out = ArrayDeque<Cand>()
+    private const val PAIR_MS = 5 * 60_000L
 
     private fun p(c: Context) = c.getSharedPreferences("camara", 0)
     fun last(c: Context): Pair<Int, Long>? = p(c).getInt("soc_ok", -1).takeIf { it >= 10 }?.let { it to p(c).getLong("soc_ok_ms", 0L) }
@@ -47,7 +50,7 @@ object SocCheck {
             log("% descartado: $soc % fuera de lo esperable (último ${anchor!!.first} % hace ${(t - anchor.second) / 60_000} min)")
             return null
         }
-        pend.addLast(Cand(t, soc, ratio != null)); while (pend.isNotEmpty() && t - pend.first().t > 90_000) pend.removeFirst()
+        pend.addLast(Cand(t, soc, ratio != null)); while (pend.isNotEmpty() && t - pend.first().t > PAIR_MS) pend.removeFirst()
         val need = if (ratio != null || anchor != null) 2 else 3
         if (pend.count { it.soc == soc } < need) return null
         return accept(c, soc, ratio, t, log, null)

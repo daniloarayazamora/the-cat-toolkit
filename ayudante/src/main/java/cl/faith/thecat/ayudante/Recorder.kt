@@ -334,8 +334,9 @@ class Recorder(
                 // La primera del viaje va al Moto como % de salida (así no pregunta "¿con cuánto sales?")
                 if (lastBat == null && !sentDeparture) { sentDeparture = true; runCatching { onDepartureBattery?.invoke(ok, lastPhotoAt, d.odo) } }
                 lastBat = ok; lastBatAt = lastPhotoAt; lastOdo = d.odo ?: lastOdo
-                // Al Moto cuando cambia (su batería en vivo); a lo más cada 30 s
-                if (ok != liveSent && lastPhotoAt - liveSentAt > 30_000) {
+                // Al Moto cuando cambia (su batería en vivo); a lo más cada 30 s. 16-dic: el mismo % se repite cada 2 min (el
+                // Moto deja en duda un % muy distinto de su estimación hasta recibir otro parecido, y no le llegaba otro)
+                if ((ok != liveSent && lastPhotoAt - liveSentAt > 30_000) || lastPhotoAt - liveSentAt > 120_000) {
                     liveSent = ok; liveSentAt = lastPhotoAt; runCatching { onLiveBattery?.invoke(ok, false) }
                 }
             }
