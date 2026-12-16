@@ -23,11 +23,9 @@ object Enchufes {
         @Volatile var relay: Boolean? = null
         /** Último barrido de la red buscándolo (máximo uno cada 10 min si no aparece). */
         var scanMs = 0L
-        val threshold get() = when {
-            name.contains("secadora", true) -> 60.0
-            name.contains("cocina", true) -> 25.0
-            else -> 50.0
-        }
+        /** 15-dic (pedido del usuario: basta saber si está encendido): apagados marcan 0 W; en uso, la secadora nunca bajó
+         *  de 80 W y la cocina de 20 W en 7 días. 5 W para los dos (lo mismo en las automatizaciones de Tuya). */
+        val threshold get() = 5.0
         val inUse get() = (watts ?: 0.0) >= threshold && System.currentTimeMillis() - atMs < 5 * 60_000L
         val short get() = name.replace(Regex("(?i)^enchufe\\s+"), "")
     }
