@@ -51,7 +51,7 @@ def main():
     e.setdefault("modo", "apagado"); e.setdefault("subidas", []); e["visto"] = max(e.get("visto", 0), time.time())
     def guardar(): json.dump(e, open(ESTADO, "w"))
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("0.0.0.0", PUERTO)); udp.settimeout(10)
-    ultimo_ping = ultimo_informe = 0; informado = None
+    ultimo_ping = ultimo_informe = ultimo_reabrir = 0; informado = None
     log("inicio")
     while True:
         # 1) latidos del Toolkit
@@ -78,6 +78,12 @@ def main():
         try:
             st = json.loads(cam.orden("estado"))
             if st["armado"] != armar: st = json.loads(cam.orden("armar " + ("1" if armar else "0"))); log(f"cámara {'armada' if armar else 'en espera'}")
+            # 16-dic: Android le quitó la cámara (servicio reiniciado desde atrás: "error de cámara 3"); abrir la app al
+            # frente se la devuelve. A lo más cada 10 min
+            if st.get("error") and ahora - ultimo_reabrir > 600:
+                ultimo_reabrir = ahora; log(f"cámara con error ({st['error']}): la reabro")
+                subprocess.run(["am", "start", "-n", "cl.faith.thecat.casacam/.MainActivity"], capture_output=True); time.sleep(5)
+                st = json.loads(cam.orden("estado"))
         except Exception as x:
             st = None
             log(f"la cámara no responde ({x}): la abro")
@@ -100,10 +106,10 @@ def main():
                     moto("casa_foto", {"url": r["url"], "hora_txt": hora, "nombre": f})   # para la lista del Toolkit, sin notificación
             except Exception as x: log(f"no pude subir {f} ({x})"); break
         # 5) informe al Toolkit cuando algo cambia (o cada 6 h)
-        resumen = (armar, en_casa, e["modo"], bool(st))
+        resumen = (armar, en_casa, e["modo"], bool(st) and not st.get("error"))
         if resumen != informado or ahora - ultimo_informe > 6 * 3600:
             try:
-                moto("casa_estado", {"armado": armar, "en_casa": en_casa, "modo": e["modo"], "camara_ok": bool(st),
+                moto("casa_estado", {"armado": armar, "en_casa": en_casa, "modo": e["modo"], "camara_ok": bool(st) and not st.get("error"),
                                      "ip": mi_ip(), "carpeta": e.get("carpeta_url") or "", "ultimo_mov": (st or {}).get("ultimo_mov", 0)})
                 informado, ultimo_informe = resumen, ahora
             except Exception as x: log(f"no pude informar ({x})")

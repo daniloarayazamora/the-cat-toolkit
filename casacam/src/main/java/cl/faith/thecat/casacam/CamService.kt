@@ -84,7 +84,13 @@ class CamService : Service() {
         if (prefs.getBoolean("armado", false)) h.post { armar(true) }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    // 16-dic: si Android reinició el servicio desde atrás (START_STICKY) quedó sin permiso de cámara ("error de cámara 3").
+    // Cada vez que la actividad lo arranca (al frente) se vuelve a declarar en primer plano: así recupera la cámara
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startForeground(1, aviso(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        if (error != null) h.post { error = null; cerrar(); if (armado) abrir() }
+        return START_STICKY
+    }
 
     override fun onDestroy() { h.post { cerrar() }; runCatching { wake.release() }; super.onDestroy() }
 
@@ -147,6 +153,7 @@ class CamService : Service() {
         runCatching {
             cm.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(d: CameraDevice) {
+                    error = null
                     cam = d; error = null
                     @Suppress("DEPRECATION")
                     d.createCaptureSession(listOf(yuv!!.surface, jpg!!.surface), object : CameraCaptureSession.StateCallback() {

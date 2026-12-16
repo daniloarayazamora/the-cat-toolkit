@@ -41,11 +41,14 @@ def topic(kind):
 
 
 _tok = None
+_tok_hasta = 0
 
 
 def _token():
-    global _tok
-    if _tok: return _tok
+    # 16-dic: el token dura 1 h; guardado para siempre, un proceso largo (casa/vigilancia.py) quedaba con 401 desde la 2.ª hora
+    global _tok, _tok_hasta
+    if _tok and time.time() < _tok_hasta: return _tok
+    _tok_hasta = time.time() + 50 * 60
     from cryptography.hazmat.primitives import hashes, serialization
     from cryptography.hazmat.primitives.asymmetric import padding
     sa = json.loads(Path(PROPS["firebase.serviceAccount"]).expanduser().read_text())
