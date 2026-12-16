@@ -71,7 +71,7 @@ object Vigilancia {
         // "hora" = cuándo pasó (el Sidekick la pone; "ts" es la hora de la firma, que en un aviso guardado es más tarde)
         if (j.has("hora")) j.put("ts", j.optLong("hora"))
         if (Casa.onMessage(c, j)) return                                     // teléfono de la casa: estado y fotos sin aviso
-        if (j.optString("t") == "casa_mov") { info(c, j); return }          // movimiento en la casa: aviso (no al historial del auto)
+        if (j.optString("t") == "casa_mov" || j.optString("t") == "casa_robo") { info(c, j); return }          // movimiento en la casa: aviso (no al historial del auto)
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         if (j.optString("t") == "bateria_viaje") {
             // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó
@@ -304,7 +304,7 @@ object Vigilancia {
         if (text.isBlank() && links.isEmpty()) return
         val open = PendingIntent.getActivity(c, 9, Intent(c, VigilanciaActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(c, CH_INFO).setSmallIcon(R.drawable.ic_stat_cat)
-            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; "autohold" -> "⚠ Auto Hold"; "casa" -> "🏠 The Cat Casa"; "casa_mov" -> "🏠 Movimiento en la casa"; else -> "Auto" })
+            .setContentTitle(when (j.optString("t")) { "golpe" -> "Movimiento en el auto"; "tablero" -> "⚠ Tablero del auto"; "autohold" -> "⚠ Auto Hold"; "casa" -> "🏠 The Cat Casa"; "casa_mov" -> "🏠 Movimiento en la casa"; "casa_robo" -> "🚨 Robo en la casa"; else -> "Auto" })
             .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open).setAutoCancel(true)
         // Los enlaces como botones de la notificación (fotos, audio, mapa), no como texto largo

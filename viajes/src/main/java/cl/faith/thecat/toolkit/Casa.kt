@@ -1,12 +1,15 @@
 package cl.faith.thecat.toolkit
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Toast
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
@@ -60,6 +63,16 @@ object Casa {
             val b = JSONObject().put("m", m["m"]).put("s", m["s"]).toString().toByteArray()
             DatagramSocket().use { it.send(DatagramPacket(b, b.size, InetAddress.getByName(ip), PUERTO)) }
         }
+    }
+
+    /**
+     * Orden a la casa desde donde sea (16-dic, modo robo): un archivo vacío en la carpeta del Toolkit en Drive cuyo nombre
+     * es la orden firmada; casa/vigilancia.py la lee en ≤ 1 min (20 s con la alarma sonando). Devuelve el error o null.
+     */
+    fun orden(c: Context, o: String): String? {
+        val m = "$o.${System.currentTimeMillis()}"
+        val f = java.io.File(c.cacheDir, "orden.txt").apply { writeText("") }
+        return CloudSync.uploadNow(c.applicationContext, "casa-orden-$m-${Fcm.sign(m)}.txt", f, "text/plain")
     }
 
     /** Hilo del servicio: latido cada 2 min. */
@@ -120,6 +133,32 @@ class CasaActivity : Activity() {
             list.addView(Button(this).apply { text = "Abrir carpeta en Drive"; isAllCaps = false
                 setOnClickListener { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } })
         }
+        // Modo robo (16-dic)
+        list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD); text = "🚨 Alarma de robo" })
+        list.addView(TextView(this).apply { textSize = 12f; alpha = 0.6f
+            text = "Suena sola si se llevan el teléfono mientras no estás. Desde aquí: activarla o apagarla (llega en ~1 min, por Drive)." })
+        fun enviar(o: String, ok: String) {
+            Toast.makeText(this, "Enviando…", Toast.LENGTH_SHORT).show()
+            kotlin.concurrent.thread {
+                val err = Casa.orden(this, o)
+                runOnUiThread { Toast.makeText(this, err?.let { "No se pudo: $it" } ?: ok, Toast.LENGTH_LONG).show() }
+            }
+        }
+        list.addView(Button(this).apply { text = "Activar alarma"; isAllCaps = false
+            setOnClickListener { AlertDialog.Builder(context).setMessage("¿Hacer sonar la alarma de robo en el teléfono de la casa?")
+                .setPositiveButton("Activar") { _, _ -> enviar("robo1", "Orden enviada: alarma") }.setNegativeButton("No", null).show() } })
+        list.addView(Button(this).apply { text = "Apagar alarma"; isAllCaps = false; setOnClickListener { enviar("robo0", "Orden enviada: apagar") } })
+        list.addView(Button(this).apply { text = "Clave de silbidos…"; isAllCaps = false
+            setOnClickListener {
+                val ed = EditText(context).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER; hint = "6 dígitos de 0 y 1 (1 = alto)" }
+                AlertDialog.Builder(context).setTitle("Clave de silbidos").setView(ed)
+                    .setMessage("Silbas 6 tonos, separados: alto = 1, bajo = 0. Debe tener de los dos. Con ella se apaga la alarma frente al teléfono.")
+                    .setPositiveButton("Guardar") { _, _ ->
+                        val k = ed.text.toString()
+                        if (k.length == 6 && k.all { it == '0' || it == '1' } && k.toSet().size == 2) enviar("clave$k", "Clave enviada")
+                        else Toast.makeText(context, "Tienen que ser 6 de 0 y 1, con los dos", Toast.LENGTH_LONG).show()
+                    }.setNegativeButton("Cancelar", null).show()
+            } })
         val f = Casa.fotos(this)
         list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD)
             text = if (f.length() == 0) "Sin fotos todavía" else "Últimas fotos" })

@@ -10,8 +10,15 @@ The Cat Casa: vigilancia de la casa (16-dic, pedido del usuario). Corre siempre 
   en Imágenes/TheCatCasa. Este script las sube a Drive (Mi unidad/The Cat Casa) y avisa al Moto con el enlace a la foto
   (un aviso cada 3 min como máximo; las demás fotos igual se suben).
 - Cada cambio de estado se informa al Toolkit ("casa_estado", sin notificación) para su sección Casa.
+- Modo robo (16-dic; la alarma la hace la app, ver Robo.kt): si lo toman con la vigilancia armada, aviso silencioso; si
+  se lo llevan, alarma: este script te avisa ("casa_robo"), sube las ubicaciones (The Cat Casa/robo_ubicaciones.csv,
+  cada minuto) y a lo más 2 fotos por minuto (frente y atrás; las demás quedan para cuando vuelva al Wi-Fi: con un chip
+  prepago no se puede subir una foto cada 6 s).
+- Órdenes desde fuera de la casa: el Toolkit deja en su carpeta de Drive un archivo vacío cuyo NOMBRE es la orden
+  firmada ("casa-orden-<orden>.<ms>-<firma>.txt"; robo1, robo0 o claveNNNNNN). Se revisa cada minuto (cada 20 s en modo
+  robo), se aplica la más nueva y los archivos se van a la papelera.
 """
-import base64, hashlib, hmac, json, os, socket, subprocess, sys, time
+import base64, hashlib, hmac, json, os, re, socket, subprocess, sys, time
 
 HOME = os.path.expanduser("~")
 sys.path.insert(0, os.path.join(HOME, "autoinfo/tools")); sys.path.insert(0, os.path.join(HOME, "casa"))
@@ -44,6 +51,41 @@ def mi_ip():
     except Exception: return None
     finally: s.close()
 
+def subir(nombre, datos, tipo):
+    from drive_analisis import _post
+    return _post({"archivo": {"nombre": nombre, "carpeta": "The Cat Casa", "tipo": tipo, "base64": base64.b64encode(datos).decode()}}, timeout=120)
+
+def hora_de(f):
+    m = re.search(r"_(\d{8})_(\d{2})(\d{2})", f)
+    return f"{m.group(2)}:{m.group(3)}" if m else "?"
+
+def revisar_ordenes(e, log):
+    """Órdenes firmadas del Toolkit en su carpeta de Drive (por el nombre del archivo)."""
+    from drive_analisis import _post
+    if not e.get("carpeta_toolkit"): e["carpeta_toolkit"] = _post({"raiz": True})["planilla"]
+    hechas = []
+    mejor = None
+    for a in _post({"listar": {"carpetaId": e["carpeta_toolkit"]}})["archivos"]:
+        m = re.fullmatch(r"casa-orden-([a-z0-9]+\.\d+)-([0-9a-f]{24})\.txt", a["nombre"])
+        if not m: continue
+        hechas.append(a["id"])
+        if not firma_ok(m.group(1), m.group(2)): log(f"orden con firma mala: {a['nombre']}"); continue
+        orden, ts = m.group(1).split(".")
+        if int(ts) <= e.get("orden_ts", 0) or abs(time.time() * 1000 - int(ts)) > 24 * 3600_000: continue
+        if mejor is None or int(ts) > mejor[1]: mejor = (orden, int(ts))
+    if mejor:
+        orden, ts = mejor
+        e["orden_ts"] = ts
+        if orden in ("robo1", "robo0"): r = cam.orden("robo " + orden[-1])
+        elif orden.startswith("clave"): r = cam.orden("clave " + orden[5:])
+        else: r = "desconocida"
+        log(f"orden del Toolkit: {orden if not orden.startswith('clave') else 'clave nueva'} → {r[:80]}")
+        try: moto("casa", {"texto": "Orden recibida: " + {"robo1": "alarma de robo activada", "robo0": "alarma de robo desactivada"}.get(orden, "clave de silbidos guardada")})
+        except Exception: pass
+    for i in hechas:
+        try: _post({"papelera": {"id": i}})
+        except Exception: pass
+
 def main():
     try: e = json.load(open(ESTADO))
     except Exception: e = {}
@@ -51,7 +93,8 @@ def main():
     e.setdefault("modo", "apagado"); e.setdefault("subidas", []); e["visto"] = max(e.get("visto", 0), time.time())
     def guardar(): json.dump(e, open(ESTADO, "w"))
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("0.0.0.0", PUERTO)); udp.settimeout(10)
-    ultimo_ping = ultimo_informe = ultimo_reabrir = 0; informado = None
+    ultimo_ping = ultimo_informe = ultimo_reabrir = ultimo_orden = ultimo_ubic = ultimo_robo_aviso = 0; informado = None
+    robo_subidas = {}
     log("inicio")
     while True:
         # 1) latidos del Toolkit
@@ -77,7 +120,8 @@ def main():
         # 3) la cámara: que esté viva y en el estado correcto
         try:
             st = json.loads(cam.orden("estado"))
-            if st["armado"] != armar: st = json.loads(cam.orden("armar " + ("1" if armar else "0"))); log(f"cámara {'armada' if armar else 'en espera'}")
+            for ev in json.loads(cam.orden("eventos")): log("app: " + ev)
+            if not st.get("robo") and st["armado"] != armar: st = json.loads(cam.orden("armar " + ("1" if armar else "0"))); log(f"cámara {'armada' if armar else 'en espera'}")
             # 16-dic: Android le quitó la cámara (servicio reiniciado desde atrás: "error de cámara 3"); abrir la app al
             # frente se la devuelve. A lo más cada 10 min
             if st.get("error") and ahora - ultimo_reabrir > 600:
@@ -88,18 +132,59 @@ def main():
             st = None
             log(f"la cámara no responde ({x}): la abro")
             subprocess.run(["am", "start", "-n", "cl.faith.thecat.casacam/.MainActivity"], capture_output=True); time.sleep(5)
+        robo = bool(st and st.get("robo"))
+        # 3b) modo robo: avisos, ubicaciones
+        try:
+            if st and st.get("tomado", 0) > e.get("tomado_avisado", 0) and not robo:
+                e["tomado_avisado"] = st["tomado"]; guardar(); log("tomaron el teléfono")
+                moto("casa", {"texto": "Tomaron el teléfono de la casa (estás fuera). Si se lo llevan, suena la alarma."})
+            if robo:
+                if not e.get("robo"):
+                    e["robo"] = ahora; guardar(); log("ALARMA DE ROBO")
+                    moto("casa_robo", {"texto": "🚨 Se están llevando el teléfono de la casa. Alarma sonando; ubicación y fotos a Drive (The Cat Casa)."})
+                nuevos = json.loads(cam.orden("ubic"))
+                if nuevos:
+                    with open(os.path.join(HOME, "casa/robo_ubicaciones.csv"), "a") as fu:
+                        for t, la, lo, pr, fu_ in nuevos: fu.write(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(t / 1000))},{la},{lo},{pr},{fu_}\n")
+                    e["ultima_ubic"] = nuevos[-1]; guardar()
+                if ahora - ultimo_ubic > 60 and os.path.exists(os.path.join(HOME, "casa/robo_ubicaciones.csv")):
+                    ultimo_ubic = ahora
+                    try:
+                        datos = b"hora,lat,lon,precision_m,fuente\n" + open(os.path.join(HOME, "casa/robo_ubicaciones.csv"), "rb").read()
+                        e["ubic_url"] = subir("robo_ubicaciones.csv", datos, "text/csv").get("url"); guardar()
+                    except Exception as x: log(f"no pude subir ubicaciones ({x})")
+                if ahora - ultimo_robo_aviso > 300 and e.get("ultima_ubic"):
+                    ultimo_robo_aviso = ahora
+                    _, la, lo, pr, _f = e["ultima_ubic"]
+                    moto("casa_robo", {"texto": f"🚨 Teléfono de la casa: https://maps.google.com/?q={la},{lo} (±{pr} m)" + (f"\nFoto: {e['foto_robo']}" if e.get("foto_robo") else "")})
+            elif e.get("robo"):
+                e["robo"] = 0; guardar(); log("alarma de robo desactivada")
+                moto("casa", {"texto": f"Alarma de robo desactivada ({(st or {}).get('desactivado_por') or 'sin dato'})."})
+        except Exception as x: log(f"robo: {x}")
+        # 3c) órdenes del Toolkit (Drive)
+        if ahora - ultimo_orden > (20 if robo else 60):
+            ultimo_orden = ahora
+            try: revisar_ordenes(e, log); guardar()
+            except Exception as x: log(f"órdenes: {x}")
         # 4) fotos nuevas → Drive; aviso al Moto (si estamos vigilando)
         try: nuevas = sorted(f for f in os.listdir(FOTOS) if f.endswith(".jpg") and f not in e["subidas"])
         except FileNotFoundError: nuevas = []
+        if robo:
+            # con datos móviles: a lo más una de cada cámara por minuto (la más nueva); el resto, después
+            elegidas = []
+            for pre in ("robo_frente", "robo_atras"):
+                c = [f for f in nuevas if f.startswith(pre)]
+                if c and ahora - robo_subidas.get(pre, 0) > 60: elegidas.append(c[-1]); robo_subidas[pre] = ahora
+            nuevas = elegidas
         for f in nuevas[:6]:
             try:
                 from drive_analisis import _post
-                r = _post({"archivo": {"nombre": f, "carpeta": "The Cat Casa", "tipo": "image/jpeg",
-                                       "base64": base64.b64encode(open(os.path.join(FOTOS, f), "rb").read()).decode()}}, timeout=120)
+                r = subir(f, open(os.path.join(FOTOS, f), "rb").read(), "image/jpeg")
                 e["subidas"] = (e["subidas"] + [f])[-2000:]; e["carpeta_url"] = r.get("carpeta"); guardar()
-                hora = f"{f[14:16]}:{f[16:18]}"
+                hora = hora_de(f)
+                if f.startswith("robo_"): e["foto_robo"] = r["url"]; guardar()
                 reciente = ahora - os.path.getmtime(os.path.join(FOTOS, f)) < 120
-                if armar and reciente and ahora - e.get("avisado", 0) > AVISO_S:
+                if armar and not robo and f.startswith("casa_") and reciente and ahora - e.get("avisado", 0) > AVISO_S:
                     moto("casa_mov", {"texto": f"Movimiento en la casa a las {hora}.\nFoto: {r['url']}", "url": r["url"], "hora_txt": hora})
                     e["avisado"] = ahora; guardar(); log(f"aviso de movimiento {hora}")
                 else:

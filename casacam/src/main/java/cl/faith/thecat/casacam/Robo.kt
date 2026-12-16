@@ -1,0 +1,323 @@
+package cl.faith.thecat.casacam
+
+import android.Manifest
+import android.app.Activity
+import android.app.admin.DeviceAdminReceiver
+import android.app.admin.DevicePolicyManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.graphics.Color
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioRecord
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.media.ToneGenerator
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.UserManager
+import android.view.Gravity
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.TextView
+import java.io.File
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sqrt
+
+/** Administrador del dispositivo (dueño, se fija una vez por adb: dpm set-device-owner cl.faith.thecat.casacam/.Admin). */
+class Admin : DeviceAdminReceiver()
+
+/** Al prender: el servicio (y la alarma, si estaba en modo robo: reiniciarlo a la fuerza no la apaga). */
+class Arranque : BroadcastReceiver() {
+    override fun onReceive(c: Context, i: Intent) {
+        c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+}
+
+/** Políticas de dueño del dispositivo (idempotente). */
+object Dueno {
+    private fun dpm(c: Context) = c.getSystemService(DevicePolicyManager::class.java)
+    private fun admin(c: Context) = ComponentName(c, Admin::class.java)
+    fun es(c: Context) = runCatching { dpm(c).isDeviceOwnerApp(c.packageName) }.getOrDefault(false)
+
+    fun preparar(c: Context, log: (String) -> Unit) {
+        if (!es(c)) return
+        val d = dpm(c); val a = admin(c)
+        runCatching {
+            d.setLockTaskPackages(a, arrayOf(c.packageName))
+            // Fijo en la alarma: sin menú de apagado, sin cortina, sin inicio ni recientes
+            d.setLockTaskFeatures(a, DevicePolicyManager.LOCK_TASK_FEATURE_NONE)
+            for (r in listOf(UserManager.DISALLOW_FACTORY_RESET, UserManager.DISALLOW_SAFE_BOOT, UserManager.DISALLOW_AIRPLANE_MODE))
+                d.addUserRestriction(a, r)
+            for (p in listOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO, Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_BACKGROUND_LOCATION, Manifest.permission.ACTIVITY_RECOGNITION))
+                d.setPermissionGrantState(a, c.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+            d.setLocationEnabled(a, true)
+        }.onFailure { log("dueño: $it") }
+    }
+
+    fun barraDeEstado(c: Context, off: Boolean) { if (es(c)) runCatching { dpm(c).setStatusBarDisabled(admin(c), off) } }
+}
+
+/**
+ * Modo robo de The Cat Casa (16-dic, pedido del usuario: si entran a robar y se llevan el teléfono, que se defienda).
+ *
+ * Cuándo (solo con la vigilancia armada, o sea sin ti en casa):
+ *  1. Lo toman: la gravedad gira > 30° respecto de donde estaba quieto, o un tirón de > 4 m/s². Se anota ([tomadoAt]):
+ *     la vigilancia te avisa en silencio y la cámara, armada, ya está sacando fotos.
+ *  2. Se lo llevan: en los 3 min siguientes, desenchufado y ≥ 6 pasos (podómetro: ~4 m) o fuera del Wi-Fi de la casa.
+ *     Ahí empieza la alarma. También se puede activar a mano (orden "robo 1").
+ * Alarma: pantalla destellando (fija con el modo kiosco: no se puede salir ni apagar desde el menú), voz a todo volumen
+ * (alarma.wav, en los archivos de la app: no va en el repositorio porque dice el departamento), GPS cada ~10 s y fotos
+ * cada 6 s alternando cámaras (salvo en el bolsillo: sensor de proximidad; o si la foto sale negra). A oscuras la foto
+ * de atrás va con flash, y si la cámara de adelante (iluminada por la pantalla) ve una cara, fogonazo blanco.
+ * Se apaga con la clave de silbidos ([Silbido], en las pausas de la voz) o con la orden "robo 0" (firmada, desde el
+ * Toolkit, vía casa/vigilancia.py).
+ */
+class Robo(private val s: CamService, private val h: Handler) : SensorEventListener {
+    private val prefs get() = s.getSharedPreferences("casa", 0)
+    val activo get() = prefs.getBoolean("robo", false)
+    @Volatile var tomadoAt = 0L; private set
+    @Volatile var enchufado = true; private set
+    @Volatile var pasos = 0; private set
+    @Volatile var lux = 100f; private set
+    @Volatile var cerca = false; private set
+    @Volatile var desactivadoPor: String? = null
+    private val fixes = ArrayDeque<Location>()
+    private var base: FloatArray? = null
+    private val g = FloatArray(3)
+    private var quietoDesde = 0L
+    private var tirones = 0
+    private var pasosAlTomar = 0
+    private var wifiCasa: String? = null
+    private val sm = s.getSystemService(SensorManager::class.java)
+    private val am = s.getSystemService(AudioManager::class.java)
+
+    fun iniciar() {
+        Dueno.preparar(s) { s.log(it) }
+        listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_STEP_DETECTOR, Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY).forEach { t ->
+            sm.getDefaultSensor(t)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, h) }
+        }
+        val bat = s.registerReceiver(object : BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) { enchufado = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0; revisar() }
+        }, IntentFilter(Intent.ACTION_BATTERY_CHANGED), null, h)
+        enchufado = (bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 1) != 0
+        if (activo) h.post { arrancar() }
+    }
+
+    /** La vigilancia se armó o desarmó: el Wi-Fi de ese momento es el de la casa. */
+    fun armado(on: Boolean) { if (on) wifiCasa = wifiActual(); base = null; tomadoAt = 0 }
+
+    @Suppress("DEPRECATION")
+    private fun wifiActual(): String? = runCatching {
+        s.applicationContext.getSystemService(WifiManager::class.java).connectionInfo?.bssid?.takeIf { it != "02:00:00:00:00:00" }
+    }.getOrNull()
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    override fun onSensorChanged(e: SensorEvent) {
+        when (e.sensor.type) {
+            Sensor.TYPE_LIGHT -> lux = e.values[0]
+            Sensor.TYPE_PROXIMITY -> cerca = e.values[0] < e.sensor.maximumRange
+            Sensor.TYPE_STEP_DETECTOR -> { pasos++; revisar() }
+            Sensor.TYPE_ACCELEROMETER -> acel(e.values)
+        }
+    }
+
+    private fun acel(v: FloatArray) {
+        val ahora = System.currentTimeMillis()
+        for (i in 0..2) g[i] = 0.8f * g[i] + 0.2f * v[i]
+        val mod = sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2])
+        if (abs(mod - 9.8f) < 0.6f) { if (quietoDesde == 0L) quietoDesde = ahora } else quietoDesde = 0L
+        val b = base
+        // Posición de reposo: 10 s quieto; después la sigue lento mientras siga quieto y casi igual
+        if (b == null) { if (quietoDesde > 0 && ahora - quietoDesde > 10_000) base = g.copyOf(); return }
+        val ang = angulo(b, g)
+        if (ang < 5 && quietoDesde > 0) for (i in 0..2) b[i] = 0.99f * b[i] + 0.01f * g[i]
+        if (!s.armado || activo) return
+        tirones = if (abs(mod - 9.8f) > 4f) tirones + 1 else 0
+        if ((ang > 30 || tirones >= 2) && ahora - tomadoAt > 3 * 60_000L) {
+            tomadoAt = ahora; pasosAlTomar = pasos
+            s.log("robo: tomaron el teléfono (giro ${ang.toInt()}°)")
+        }
+        revisar()
+    }
+
+    private fun angulo(a: FloatArray, b: FloatArray): Double {
+        val d = (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]).toDouble()
+        val n = sqrt((a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).toDouble()) * sqrt((b[0] * b[0] + b[1] * b[1] + b[2] * b[2]).toDouble())
+        return Math.toDegrees(acos((d / n).coerceIn(-1.0, 1.0)))
+    }
+
+    private fun revisar() {
+        if (activo || !s.armado || tomadoAt == 0L || System.currentTimeMillis() - tomadoAt > 3 * 60_000L || enchufado) return
+        val anduvo = pasos - pasosAlTomar >= 6
+        val salio = wifiCasa != null && wifiActual() != wifiCasa
+        if (anduvo || salio) activar(if (anduvo) "${pasos - pasosAlTomar} pasos" else "fuera del Wi-Fi de la casa")
+    }
+
+    fun activar(por: String) {
+        if (activo) return
+        prefs.edit().putBoolean("robo", true).putLong("robo_desde", System.currentTimeMillis()).apply()
+        desactivadoPor = null
+        s.log("robo: ALARMA ($por)")
+        h.post { arrancar() }
+    }
+
+    fun desactivar(por: String) {
+        if (!activo) return
+        prefs.edit().putBoolean("robo", false).apply()
+        desactivadoPor = por; tomadoAt = 0; base = null
+        s.log("robo: desactivada ($por)")
+        h.post { detener() }
+    }
+
+    // ---------- alarma ----------
+    private var gpsListener: LocationListener? = null
+    private var sonando: Thread? = null
+
+    private fun arrancar() {
+        Dueno.barraDeEstado(s, true)
+        s.startActivity(Intent(s, RoboActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        gps(true)
+        s.fotosRobo(true)
+        if (sonando?.isAlive != true) sonando = Thread({ sonar() }, "alarma").apply { isDaemon = true; start() }
+    }
+
+    private fun detener() {
+        gps(false); s.fotosRobo(false)
+        Dueno.barraDeEstado(s, false)
+        RoboActivity.actual?.let { a -> a.runOnUiThread { a.terminar() } }
+    }
+
+    @Suppress("MissingPermission")
+    private fun gps(on: Boolean) {
+        val lm = s.getSystemService(LocationManager::class.java)
+        gpsListener?.let { runCatching { lm.removeUpdates(it) } }; gpsListener = null
+        if (!on) return
+        val l = LocationListener { loc -> synchronized(fixes) { fixes.addLast(loc); while (fixes.size > 500) fixes.removeFirst() } }
+        gpsListener = l
+        for (p in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER))
+            runCatching { lm.requestLocationUpdates(p, 10_000L, 0f, l, h.looper) }.onFailure { s.log("robo: sin $p ($it)") }
+    }
+
+    /** Ubicaciones nuevas desde la última vez (las saca de la cola): [ms, lat, lon, precisión m, fuente]. */
+    fun sacarUbicaciones(): List<String> = synchronized(fixes) {
+        val r = fixes.map { "[${it.time},${it.latitude},${it.longitude},${it.accuracy.toInt()},\"${it.provider}\"]" }
+        fixes.clear(); r
+    }
+
+    private fun volumenMax() {
+        for (st in listOf(AudioManager.STREAM_ALARM, AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING))
+            runCatching { am.setStreamVolume(st, am.getStreamMaxVolume(st), 0) }
+        runCatching { am.ringerMode = AudioManager.RINGER_MODE_NORMAL }
+    }
+
+    /** Voz a todo volumen; en cada pausa escucha la clave de silbidos (3 s, más mientras siga silbando). */
+    @Suppress("MissingPermission")
+    private fun sonar() {
+        val wav = File(s.getExternalFilesDir(null), "alarma.wav")
+        val sil = Silbido()
+        while (activo) {
+            volumenMax()
+            if (wav.exists()) runCatching {
+                val listo = java.util.concurrent.CountDownLatch(1)
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+                    setDataSource(wav.path); prepare(); setOnCompletionListener { listo.countDown() }; start()
+                }
+                listo.await(30, java.util.concurrent.TimeUnit.SECONDS); mp.release()
+            }.onFailure { s.log("robo: audio ($it)") }
+            else runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 100).apply { startTone(ToneGenerator.TONE_CDMA_EMERGENCY_RINGBACK, 3000) }; Thread.sleep(3000) }
+            if (!activo) break
+            // escuchar
+            val clave = prefs.getString("clave", null)?.takeIf { Silbido.claveValida(it) } ?: run { Thread.sleep(1000); null } ?: continue
+            val min = AudioRecord.getMinBufferSize(Silbido.SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val rec = runCatching { AudioRecord(MediaRecorder.AudioSource.MIC, Silbido.SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192)) }.getOrNull() ?: continue
+            sil.reiniciar()
+            val pcm = ShortArray(1024)
+            val t0 = System.currentTimeMillis()
+            runCatching {
+                rec.startRecording()
+                while (activo) {
+                    val n = rec.read(pcm, 0, pcm.size); if (n > 0) sil.agregar(pcm, n)
+                    val t = System.currentTimeMillis() - t0
+                    val silbando = sil.silencio < 45 && sil.notas.isNotEmpty()   // 45 cuadros ≈ 1,5 s
+                    if (sil.codigo() == clave) { desactivar("clave de silbidos"); break }
+                    if (t > 20_000 || (t > 3_000 && !silbando)) break
+                }
+            }
+            runCatching { rec.stop() }; rec.release()
+        }
+    }
+}
+
+/** Pantalla de la alarma: destellos a pleno brillo, fija (modo kiosco del dueño del dispositivo). */
+class RoboActivity : Activity() {
+    companion object { @Volatile var actual: RoboActivity? = null }
+    private val h = Handler(Looper.getMainLooper())
+    private lateinit var v: TextView
+    private var fase = 0
+    @Volatile private var blancoHasta = 0L
+    @Volatile private var fogonazoHasta = 0L
+    private var saliendo = false
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        actual = this
+        setShowWhenLocked(true); setTurnScreenOn(true)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON or WindowManager.LayoutParams.FLAG_FULLSCREEN)
+        window.attributes = window.attributes.apply { screenBrightness = 1f }
+        v = TextView(this).apply { gravity = Gravity.CENTER; textSize = 44f; text = "TELÉFONO ROBADO\nRASTREADO POR GPS"; setTextColor(Color.WHITE) }
+        setContentView(v)
+        h.post(object : Runnable { override fun run() { destello(); if (!saliendo) h.postDelayed(this, 120) } })
+    }
+
+    private fun destello() {
+        val ahora = System.currentTimeMillis()
+        fase++
+        when {
+            ahora < fogonazoHasta -> v.setBackgroundColor(if (fase % 2 == 0) Color.WHITE else Color.BLACK).also { v.setTextColor(Color.TRANSPARENT) }
+            ahora < blancoHasta -> { v.setBackgroundColor(Color.WHITE); v.setTextColor(Color.TRANSPARENT) }
+            else -> { v.setBackgroundColor(if (fase % 4 < 2) Color.RED else Color.WHITE); v.setTextColor(if (fase % 4 < 2) Color.WHITE else Color.RED) }
+        }
+    }
+
+    /** Pantalla blanca fija [ms] (luz para la cámara de adelante). */
+    fun iluminar(ms: Long) { blancoHasta = System.currentTimeMillis() + ms }
+    /** Destello blanco/negro rápido en la cara de quien mira. */
+    fun fogonazo(ms: Long) { fogonazoHasta = System.currentTimeMillis() + ms }
+
+    override fun onResume() {
+        super.onResume()
+        if (getSharedPreferences("casa", 0).getBoolean("robo", false)) runCatching { startLockTask() } else terminar()
+    }
+
+    fun terminar() {
+        saliendo = true
+        runCatching { stopLockTask() }
+        actual = null
+        finish()
+    }
+
+    override fun onDestroy() { if (actual === this) actual = null; super.onDestroy() }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {}
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?) =
+        keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE || super.onKeyDown(keyCode, event)
+}

@@ -40,7 +40,8 @@ import kotlin.math.abs
  *   referencia que se adapta lento. Cambio en ≥ [CELDAS] celdas (descontando el cambio general de luz) en 2 cuadros
  *   seguidos = movimiento → 3 fotos de hasta 1600 px, una por segundo, y [PAUSA_MS] sin disparar.
  * - Las fotos van a Imágenes/TheCatCasa (MediaStore); Termux (casa/vigilancia.py) las sube a Drive y avisa al Moto.
- * - Órdenes por un socket local (127.0.0.1:[PUERTO], una línea): "estado", "armar 1", "armar 0", "foto", "giro N".
+ * - Órdenes por un socket local (127.0.0.1:[PUERTO], una línea): "estado", "armar 1", "armar 0", "foto", "giro N",
+ *   y del modo robo ([Robo]): "robo 1|0", "clave NNNNNN" (silbidos), "ubic" (saca las ubicaciones nuevas), "eventos".
  */
 class CamService : Service() {
     companion object {
@@ -59,7 +60,15 @@ class CamService : Service() {
     private var yuv: ImageReader? = null
     private var jpg: ImageReader? = null
     private var sensorGiro = 90
-    @Volatile private var armado = false
+    @Volatile var armado = false; private set
+    private lateinit var robo: Robo
+    private val eventos = ArrayDeque<String>()
+    fun log(m: String) = synchronized(eventos) { eventos.addLast("${SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())} $m"); while (eventos.size > 100) eventos.removeFirst() }
+    private var lente = CameraCharacteristics.LENS_FACING_BACK
+    @Volatile private var brillo = 128f
+    private var ultimaCara = 0L
+    @Volatile private var roboFotos = false
+    private var siguienteLente = CameraCharacteristics.LENS_FACING_FRONT
     @Volatile private var ultimoMov = 0L
     @Volatile private var fotos = 0
     @Volatile private var error: String? = null
@@ -77,17 +86,22 @@ class CamService : Service() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel("cam", "Cámara", NotificationManager.IMPORTANCE_MIN))
-        startForeground(1, aviso(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        primerPlano()
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "casacam:vigilancia")
         wake.acquire()
         thread(isDaemon = true, name = "ordenes") { escuchar() }
-        if (prefs.getBoolean("armado", false)) h.post { armar(true) }
+        robo = Robo(this, h)
+        robo.iniciar()
+        if (prefs.getBoolean("armado", false) && !robo.activo) h.post { armar(true) }
     }
+
+    private fun primerPlano() = startForeground(1, aviso(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
 
     // 16-dic: si Android reinició el servicio desde atrás (START_STICKY) quedó sin permiso de cámara ("error de cámara 3").
     // Cada vez que la actividad lo arranca (al frente) se vuelve a declarar en primer plano: así recupera la cámara
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startForeground(1, aviso(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA)
+        primerPlano()
         if (error != null) h.post { error = null; cerrar(); if (armado) abrir() }
         return START_STICKY
     }
@@ -117,14 +131,23 @@ class CamService : Service() {
             "foto" -> h.post { fotoAhora() }
             "giro" -> p.getOrNull(1)?.toIntOrNull()?.let { prefs.edit().putInt("giro", ((it % 360) + 360) % 360).apply() }
             "estado" -> {}
+            "robo" -> if (p.getOrNull(1) == "1") robo.activar("orden") else robo.desactivar("orden")
+            "clave" -> { val k = p.getOrNull(1) ?: ""; if (!Silbido.claveValida(k)) return "{\"error\":\"clave: 6 de 0/1, no todos iguales\"}"; prefs.edit().putString("clave", k).apply() }
+            "ubic" -> return "[" + robo.sacarUbicaciones().joinToString(",") + "]"
+            "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"
         }
-        return "{\"armado\":$armado,\"camara\":${cam != null},\"ultimo_mov\":$ultimoMov,\"fotos\":$fotos," +
+        return "{\"robo\":${robo.activo},\"tomado\":${robo.tomadoAt},\"enchufado\":${robo.enchufado},\"pasos\":${robo.pasos}," +
+            "\"lux\":${robo.lux},\"cerca\":${robo.cerca},\"dueno\":${Dueno.es(this)},\"clave\":${prefs.getString("clave", null) != null}," +
+            "\"desactivado_por\":${robo.desactivadoPor?.let { "\"$it\"" } ?: "null"}," +
+            "\"armado\":$armado,\"camara\":${cam != null},\"ultimo_mov\":$ultimoMov,\"fotos\":$fotos," +
             "\"giro\":${prefs.getInt("giro", -1)},\"error\":${error?.let { "\"" + it.replace("\"", "'") + "\"" } ?: "null"}}"
     }
 
     // ---- cámara ----
     private fun armar(on: Boolean) {
+        if (::robo.isInitialized && robo.activo) return      // en modo robo la cámara la maneja la alarma
+        if (on != armado && ::robo.isInitialized) robo.armado(on)
         armado = on; prefs.edit().putBoolean("armado", on).apply()
         getSystemService(NotificationManager::class.java).notify(1, aviso())
         if (on) abrir() else cerrar()
@@ -137,10 +160,12 @@ class CamService : Service() {
     }
 
     @Suppress("MissingPermission")
-    private fun abrir(listo: (() -> Unit)? = null) {
-        if (cam != null) { listo?.invoke(); return }
+    private fun abrir(cual: Int = CameraCharacteristics.LENS_FACING_BACK, listo: (() -> Unit)? = null) {
+        if (cam != null && cual == lente) { listo?.invoke(); return }
+        if (cam != null) cerrar()
+        lente = cual
         val cm = getSystemService(CameraManager::class.java)
-        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK } ?: "0"
+        val id = cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == cual } ?: "0"
         val ch = cm.getCameraCharacteristics(id)
         sensorGiro = ch.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         val mapa = ch.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)!!
@@ -186,7 +211,7 @@ class CamService : Service() {
         val img = r.acquireLatestImage() ?: return
         val ahora = System.currentTimeMillis()
         try {
-            if (!armado || ahora - ultimoCuadro < 1_000) return
+            if (!(armado || roboFotos) || ahora - ultimoCuadro < 1_000) return
             ultimoCuadro = ahora
             val pl = img.planes[0]; val b = pl.buffer; val rs = pl.rowStride; val ps = pl.pixelStride
             val gw = 32; val gh = 24; val cw = img.width / gw; val chh = img.height / gh
@@ -200,6 +225,15 @@ class CamService : Service() {
                     y += 4
                 }
                 cur[gy * gw + gx] = s.toFloat() / n
+            }
+            brillo = cur.average().toFloat()
+            if (roboFotos) {
+                // A oscuras, la cámara de adelante (con la pantalla de la alarma como luz): ¿alguien mirando? → fogonazo
+                if (lente == CameraCharacteristics.LENS_FACING_FRONT && robo.lux < 5 && ahora - ultimaCara > 4_000 && hayCara(img)) {
+                    ultimaCara = ahora; log("robo: una cara mirando a oscuras: fogonazo")
+                    RoboActivity.actual?.let { a -> a.runOnUiThread { a.fogonazo(3_000) } }
+                }
+                return
             }
             val rf = ref
             if (rf == null || calentando < 5) { ref = cur; calentando++; return }
@@ -216,20 +250,63 @@ class CamService : Service() {
         } finally { img.close() }
     }
 
-    private fun capturar(n: Int) {
+    /** Caras en el cuadro (detector de Android, sin servicios de Google), en 320×240 enderezado. */
+    private fun hayCara(img: android.media.Image): Boolean = runCatching {
+        val pl = img.planes[0]; val b = pl.buffer; val rs = pl.rowStride; val ps = pl.pixelStride
+        val w = 320; val hh = 240; val sx = img.width / w; val sy = img.height / hh
+        val px = IntArray(w * hh)
+        for (y in 0 until hh) for (x in 0 until w) { val v = b.get(y * sy * rs + x * sx * ps).toInt() and 0xff; px[y * w + x] = (0xff shl 24) or (v shl 16) or (v shl 8) or v }
+        val bmp = android.graphics.Bitmap.createBitmap(px, w, hh, android.graphics.Bitmap.Config.ARGB_8888)
+        val rot = android.graphics.Bitmap.createBitmap(bmp, 0, 0, w, hh, android.graphics.Matrix().apply { postRotate(sensorGiro.toFloat()) }, false)
+        val r565 = rot.copy(android.graphics.Bitmap.Config.RGB_565, false)
+        val ww = r565.width and 1.inv()
+        val usar = if (ww != r565.width) android.graphics.Bitmap.createBitmap(r565, 0, 0, ww, r565.height) else r565
+        val n = android.media.FaceDetector(usar.width, usar.height, 2).findFaces(usar, arrayOfNulls(2))
+        bmp.recycle(); rot.recycle(); n > 0
+    }.getOrDefault(false)
+
+    /** Modo robo: una foto cada 6 s, alternando cámaras (no en el bolsillo); a oscuras con flash o con la pantalla de luz. */
+    fun fotosRobo(on: Boolean) {
+        roboFotos = on
+        h.removeCallbacks(cicloRobo)
+        if (on) { armado = false; h.post(cicloRobo) } else { cerrar(); if (prefs.getBoolean("armado", false)) armar(true) }
+    }
+    private val cicloRobo: Runnable = object : Runnable {
+        override fun run() {
+            if (!roboFotos) return
+            h.postDelayed(this, 6_000)
+            if (robo.cerca) return                                   // en el bolsillo o tapado: nada que ver
+            val cual = siguienteLente
+            siguienteLente = if (cual == CameraCharacteristics.LENS_FACING_FRONT) CameraCharacteristics.LENS_FACING_BACK else CameraCharacteristics.LENS_FACING_FRONT
+            val oscuro = robo.lux < 5
+            if (oscuro && cual == CameraCharacteristics.LENS_FACING_FRONT) RoboActivity.actual?.let { a -> a.runOnUiThread { a.iluminar(3_000) } }
+            abrir(cual) { h.postDelayed({ capturar(1, flash = oscuro && cual == CameraCharacteristics.LENS_FACING_BACK) }, 1_500) }
+        }
+    }
+
+    private fun capturar(n: Int, flash: Boolean = false) {
         val d = cam ?: return; val s = ses ?: return; val j = jpg ?: return
-        val giro = prefs.getInt("giro", -1).takeIf { it >= 0 } ?: sensorGiro
+        // La de adelante: la foto sale espejada respecto de la de atrás; se gira según su sensor
+        val giro = if (lente == CameraCharacteristics.LENS_FACING_FRONT) sensorGiro else prefs.getInt("giro", -1).takeIf { it >= 0 } ?: sensorGiro
         for (k in 0 until n) h.postDelayed({
             runCatching {
                 val r = d.createCaptureRequest(CameraDevice.TEMPLATE_STILL_CAPTURE).apply {
                     addTarget(j.surface)
                     set(CaptureRequest.JPEG_QUALITY, 85.toByte())
                     set(CaptureRequest.JPEG_ORIENTATION, giro)
+                    if (flash) set(CaptureRequest.CONTROL_AE_MODE, CaptureRequest.CONTROL_AE_MODE_ON_ALWAYS_FLASH)
                 }
                 s.capture(r.build(), null, h)
             }
         }, k * 1_000L)
     }
+
+    /** Brillo medio de una foto (miniatura 1/16): la del flash se mide ya con el flash. */
+    private fun brilloJpg(j: ByteArray): Float = runCatching {
+        val m = android.graphics.BitmapFactory.decodeByteArray(j, 0, j.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = 16 })
+        val px = IntArray(m.width * m.height); m.getPixels(px, 0, m.width, 0, 0, m.width, m.height); m.recycle()
+        px.map { ((it shr 16 and 255) * 3 + (it shr 8 and 255) * 6 + (it and 255)) / 10f }.average().toFloat()
+    }.getOrDefault(128f)
 
     private val formato = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
 
@@ -237,8 +314,11 @@ class CamService : Service() {
         val img = r.acquireNextImage() ?: return
         try {
             val b = img.planes[0].buffer; val bytes = ByteArray(b.remaining()); b.get(bytes)
+            // Modo robo: si no se ve nada (negra) no se guarda
+            if (roboFotos && brilloJpg(bytes) < 12) { log("robo: foto negra, no se guarda"); return }
+            val pre = if (roboFotos) (if (lente == CameraCharacteristics.LENS_FACING_FRONT) "robo_frente" else "robo_atras") else "casa"
             val v = ContentValues().apply {
-                put(MediaStore.Images.Media.DISPLAY_NAME, "casa_${formato.format(Date())}.jpg")
+                put(MediaStore.Images.Media.DISPLAY_NAME, "${pre}_${formato.format(Date())}.jpg")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
                 put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/TheCatCasa")
             }
@@ -258,6 +338,9 @@ class MainActivity : Activity() {
         // aunque Termux la abra al arrancar con la pantalla apagada (16-dic: si no, "error de cámara 3", bloqueada)
         setShowWhenLocked(true); setTurnScreenOn(true)
         CamService.start(this)
+        // En modo robo (p. ej. después de un reinicio forzado) vuelve directo a la alarma
+        if (getSharedPreferences("casa", 0).getBoolean("robo", false))
+            startActivity(Intent(this, RoboActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         window.decorView.postDelayed({ finish() }, 2_000)
     }
 }
