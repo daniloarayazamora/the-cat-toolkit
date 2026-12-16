@@ -62,24 +62,37 @@ async def _abierto(ip, port, sem, hall):
             _, w = await asyncio.wait_for(asyncio.open_connection(ip, port), 0.4); hall.append(port); w.close()
         except Exception: pass
 
-def buscar_moto():
+def buscar_puerto(ip, clave):
+    """Puerto de la depuración inalámbrica (cambia cada vez): primero el último que sirvió, si no recorre 30000–50000.
+    15-dic: también para el Sidekick (sin mDNS: el adb de Termux en el teléfono de la casa no lo trae)."""
+    def probar(p):
+        return "connected" in adb("connect", f"{ip}:{p}", timeout=15) and f"{ip}:{p}" in dispositivos()
+    ult = estado.get("puertos", {}).get(clave)
+    if ult and probar(ult): return f"{ip}:{ult}"
     hall = []
     async def run():
         sem = asyncio.Semaphore(400)
-        await asyncio.gather(*(_abierto(MOTO_IP, p, sem, hall) for p in [5555] + list(range(30000, 50001))))
+        await asyncio.gather(*(_abierto(ip, p, sem, hall) for p in [5555] + list(range(30000, 50001))))
     asyncio.run(run())
     for p in sorted(hall):
-        if "connected" in adb("connect", f"{MOTO_IP}:{p}", timeout=15) and f"{MOTO_IP}:{p}" in dispositivos(): return f"{MOTO_IP}:{p}"
+        if p == 47621: continue                         # receptor del Toolkit, no es adb
+        if probar(p):
+            estado.setdefault("puertos", {})[clave] = p; guardar(); return f"{ip}:{p}"
+        adb("disconnect", f"{ip}:{p}", timeout=10)
     return None
+
+def buscar_moto(): return buscar_puerto(MOTO_IP, "moto")
 
 def telefonos():
     d = dispositivos(); g100 = moto = None
     for k, v in d.items():
         if "moto_g_100" in v: g100 = k
         if "edge_50_fusion" in v: moto = k
+    if not g100:   # Wi-Fi: el modo 5555 (se pierde al reiniciar) o la depuración inalámbrica (la enciende la app)
+        for k in d:
+            if k.startswith(G100_IP + ":"): g100 = k
     if not g100 and subprocess.run(["ping", "-c1", "-W1", G100_IP], capture_output=True).returncode == 0:
-        adb("connect", f"{G100_IP}:5555", timeout=15)
-        if f"{G100_IP}:5555" in dispositivos(): g100 = f"{G100_IP}:5555"
+        g100 = buscar_puerto(G100_IP, "g100")
     if not moto and subprocess.run(["ping", "-c1", "-W1", MOTO_IP], capture_output=True).returncode == 0:
         moto = buscar_moto()
     return g100, moto

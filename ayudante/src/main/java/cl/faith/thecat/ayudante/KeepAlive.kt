@@ -27,8 +27,10 @@ class KeepAlive : Service() {
         if (wake == null) wake = getSystemService(android.os.PowerManager::class.java)
             .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "sidekick:pantalla-apagada").apply { acquire() }
         if (watch == null) watch = Thread {
+            var vueltas = 0
             while (true) {
                 runCatching { Thread.sleep(3_000) }   // 10-dic: antes 10 s
+                if (vueltas++ % 20 == 0) DepuracionWifi.ensure(this)   // cada ~1 min
                 val on = getSystemService(android.os.PowerManager::class.java)?.isInteractive == true
                 // 9-dic: si la pantalla del Sidekick se cerró (no existe), se vuelve a abrir aunque la pantalla del teléfono
                 // esté apagada: el grabador vive en ella (el 9-dic se cerró a las 13:05 y no grabó el resto del viaje)
@@ -52,4 +54,23 @@ class KeepAlive : Service() {
 
     private var watch: Thread? = null
     private var wake: android.os.PowerManager.WakeLock? = null
+}
+
+/**
+ * 15-dic: depuración inalámbrica siempre pedida, para que el teléfono de la casa (y el PC) bajen los viajes por la red
+ * aunque el modo adb por TCP se haya perdido. Android solo la enciende en redes de confianza (la de la casa, marcada
+ * "permitir siempre en esta red" al vincular), así que pedirla en otra red no abre nada. Necesita WRITE_SECURE_SETTINGS
+ * (concedido una vez por adb: pm grant cl.faith.thecat.ayudante android.permission.WRITE_SECURE_SETTINGS).
+ */
+object DepuracionWifi {
+    private var avisado = false
+    fun ensure(c: android.content.Context) {
+        val cr = c.contentResolver
+        if (android.provider.Settings.Global.getInt(cr, "adb_wifi_enabled", 0) == 1) return
+        val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+        val wifi = cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true
+        if (!wifi) return
+        runCatching { android.provider.Settings.Global.putInt(cr, "adb_wifi_enabled", 1) }
+            .onFailure { if (!avisado) { avisado = true; android.util.Log.i("Ayudante", "depuración inalámbrica: falta el permiso ($it)") } }
+    }
 }

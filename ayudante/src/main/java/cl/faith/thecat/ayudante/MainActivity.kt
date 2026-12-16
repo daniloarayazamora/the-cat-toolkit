@@ -834,6 +834,7 @@ class MainActivity : Activity() {
             "soltar" -> { val m = a.getOrNull(1)?.let { when (it) { "off" -> 0; "siempre" -> 1_000_000; else -> it.toIntOrNull() } } ?: 30
                 freeUntil = System.currentTimeMillis() + m * 60_000L
                 getSharedPreferences("camara", 0).edit().putLong("suelto_hasta", freeUntil).apply()   // sobrevive reinicios
+                runOnUiThread { if (m > 0) runCatching { stopLockTask() } else Kiosk.pin(this) }   // 15-dic: también el kiosco
                 log(if (m == 0) "vuelve a quedarse al frente" else "suelto por $m min: no vuelvo solo al frente") }
             "frente" -> startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             "ble" -> { ble.start(); act = Actions(ble) }

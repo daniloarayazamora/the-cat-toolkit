@@ -42,6 +42,7 @@ object Kiosk {
     /** Fija la app en pantalla (sin salida por gestos ni toques). */
     fun pin(a: Activity) {
         if (!isOwner(a)) return
+        if (System.currentTimeMillis() < MainActivity.freeUntil) return   // 15-dic: "soltar" también suelta el kiosco
         val am = a.getSystemService(android.app.ActivityManager::class.java)
         if (am.lockTaskModeState == android.app.ActivityManager.LOCK_TASK_MODE_NONE) runCatching { a.startLockTask() }
     }
