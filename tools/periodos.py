@@ -232,7 +232,8 @@ def resumen(tipo, clave):
         g = re.search(r"(\d+(?:\.\d+)?)°", x)
         pts = (float(g[1]) * 4 if g else 0) if x.startswith(("Subida", "Bajada")) else \
               (50 if x.startswith("Viaje más parejo") and float(re.search(r"(\d+(?:\.\d+)?) km", x)[1]) >= 50 else 25) if x.startswith("Viaje más parejo") else \
-              (40 if int(re.search(r"(\d+) %", x)[1]) >= 70 else 15)
+              (40 if float(re.search(r"(\d+(?:[.,]\d+)?) kWh", x)[1].replace(",", ".")) >= 3 else 15) if re.search(r"\d kWh", x) else \
+              (40 if int(re.search(r"(\d+) %", x)[1]) >= 70 else 15) if re.search(r"\d+ %", x) else 15   # 16-dic: la regeneración trae kWh, no %
         cand.append((pts, "este hecho destacado, con gracia y con sus números", "mapa", x, x))
     cand.sort(key=lambda c: -c[0])
     elegidos, resto = cand[:2], cand[2:]

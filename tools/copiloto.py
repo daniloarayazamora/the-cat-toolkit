@@ -291,8 +291,9 @@ def analizar(path):
                           cru=r.get("crucero") == "1"))
     if len(filas) < 120: return None
     # distancia por GPS
-    km = 0.0; prev = None
+    km = 0.0; prev = None; km_t = []                   # km_t: [t, km acumulado] cada ~30 s (consumo entre lecturas, 16-dic)
     for f in filas:
+        if not km_t or f["t"] - km_t[-1][0] >= 30: km_t.append([round(f["t"]), round(km, 2)])
         if f["lat"] is not None and f["lon"] is not None:
             # 9-dic: la longitud se escala con la latitud MEDIA del paso (antes cada punto con la suya: al ir al norte o al sur
             # se sumaba un falso desplazamiento este-oeste; Valparaíso → Santiago daba 148,6 km en vez de 127)
@@ -311,7 +312,7 @@ def analizar(path):
             g = (b - a) / 3.6 / dtt
             ev = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"), de=round(a), a=round(b), ms2=round(abs(g), 1), _i=i,
                       lugar=lugar_cerca(filas[i]["lat"], filas[i]["lon"]) if filas[i]["lat"] else "?",
-                      pendiente_grados=round(math.degrees(math.atan(filas[i]["pend"] / 100)), 1) if filas[i]["pend"] is not None else None)
+                      pendiente_grados=pendiente_dem(filas, i))
             if g <= -3.5: frenadas.append(ev); i += 8; continue
             if g >= 3.0: acel.append(ev); i += 8; continue
         i += 1
@@ -350,7 +351,7 @@ def analizar(path):
         segundos_regenerando=sum(1 for r in reg if r > 3), segundos_con_anillo=len(reg),
         regen_kwh=recuperado_kwh(filas, vel),
         crucero_pct=round(100 * sum(1 for f in filas if f["cru"]) / len(filas)),
-        _ruta=ruta, _exceso=exceso_dib, _t0=t0, **cuestas)
+        _ruta=ruta, _exceso=exceso_dib, _t0=t0, _km_t=km_t + [[round(filas[-1]["t"]), round(km, 2)]], **cuestas)
 
 def publico(h):
     """Sin las claves internas (ruta, curvas, posiciones): lo que ve la IA y lo que queda en la nota."""
@@ -418,6 +419,28 @@ def cargadores_cerca(lat, lon, radio=500):
         time.sleep(1)
     return c[k]
 
+def pendiente_dem(filas, i, tramo_m=40):
+    """Pendiente del terreno (grados) en filas[i], con la altura del DEM ±tramo_m por el camino GPS. 16-dic: antes se usaba la
+    pendiente del Moto, pero en una frenada o aceleración brusca el acelerómetro confunde la desaceleración con inclinación
+    (3,5 m/s² ≈ 20°: salía "pendiente de 14°" en la Ruta 68). None si no hay GPS o DEM."""
+    def punto(paso):
+        d, j, prev = 0.0, i, None
+        while 0 <= j < len(filas):
+            f = filas[j]
+            if f["lat"] is not None and f["lon"] is not None:
+                if prev: d += 6371000 * math.hypot(math.radians(f["lat"] - prev[0]), math.radians(f["lon"] - prev[1]) * math.cos(math.radians(f["lat"])))
+                prev = (f["lat"], f["lon"])
+                if d >= tramo_m: return f, d
+            j += paso
+        return None, d
+    if filas[i]["lat"] is None: return None
+    (a, da), (b, db) = punto(-1), punto(1)
+    if not a or not b: return None
+    ha, hb = altura_dem(a["lat"], a["lon"]), altura_dem(b["lat"], b["lon"])
+    if ha is None or hb is None: return None
+    return round(math.degrees(math.atan((hb - ha) / (da + db))), 1)
+
+
 def altura_sol(lat, lon, t):
     """Grados del sol sobre el horizonte (fórmula aproximada, suficiente para saber si era de día)."""
     d = dt.datetime.fromtimestamp(t, dt.timezone.utc); n = d.timetuple().tm_yday
@@ -437,9 +460,13 @@ def tablero_sidekick(t0, t1):
         for r in csv.DictReader(open(f)):
             t = int(r["t_ms"]) / 1000
             if t0 - 60 <= t <= t1 + 60:
-                if num(r.get("bateria_pct")): bat.append(num(r["bateria_pct"]))
+                if num(r.get("bateria_pct")): bat.append((t, num(r["bateria_pct"])))
                 if num(r.get("odo_km")): odo.append(num(r["odo_km"]))
-    return (bat[0], bat[-1]) if len(bat) >= 2 else None, (odo[0], odo[-1]) if odo else None
+    # 16-dic: una lectura suelta mal leída ("9" por "69") se descarta: a más de 5 % de la mediana de sus vecinas (±5)
+    ok = [(t, b) for i, (t, b) in enumerate(bat)
+          if abs(b - sorted(o for _, o in bat[max(0, i - 5):i + 6])[len(bat[max(0, i - 5):i + 6]) // 2]) <= 5]
+    tablero_sidekick.horas = (ok[0][0], ok[-1][0]) if len(ok) >= 2 else None
+    return (ok[0][1], ok[-1][1]) if len(ok) >= 2 else None, (odo[0], odo[-1]) if odo else None
 
 def contexto(h):
     """Frases de contexto para la nota: clima, de día o de noche, batería y consumo, la misma ruta otras veces, carga previa."""
@@ -458,14 +485,28 @@ def contexto(h):
         if s0 < -6 and s1 < -6: out.append("Fue un viaje de noche.")
         elif s0 >= 0 > s1: out.append("Saliste de día y te pilló la noche.")
         elif s0 < 0 <= s1: out.append("Saliste antes del amanecer y llegaste de día.")
-    bat = h.get("bateria_pct")
-    if not bat:
-        bat, odo = tablero_sidekick(t0, t1)
-        if bat: h["bateria_pct"] = list(bat)
-    if bat and bat[0] - bat[1] >= 3 and h["km"] >= 5:
+    # 16-dic: el % se divide por los km recorridos ENTRE la primera y la última lectura del tablero (el Sidekick a veces
+    # empieza a leer minutos después de salir: el 15-dic, 5 % en 29 km daba 5,2 kWh/100 km, pero esos 5 % eran de ~20 km)
+    bat, odo = tablero_sidekick(t0, t1)
+    horas = getattr(tablero_sidekick, "horas", None)
+    if bat: h["bateria_pct"] = list(bat)
+    km_l = h["km"]
+    if bat and horas and h.get("_km_t"):
+        def km_en(t): return min(h["_km_t"], key=lambda p: abs(p[0] - t))[1]
+        km_l = km_en(horas[1]) - km_en(horas[0])
+    if bat and bat[0] - bat[1] >= 3 and km_l >= 5:
         import periodos as P
-        k = (bat[0] - bat[1]) / 100 * P.NOMINAL_KWH / h["km"] * 100
-        out.append(f"Consumo del viaje: {k:.1f} kWh cada 100 km (gastaste {bat[0] - bat[1]:.0f} % de batería).")
+        k = (bat[0] - bat[1]) / 100 * P.NOMINAL_KWH / km_l * 100
+        # desnivel neto del tramo medido (perfil [km, altura]): una bajada larga baja el consumo sin mérito del manejo
+        des = ""
+        pf = h.get("_perfil") or []
+        if pf and horas and h.get("_km_t"):
+            esc = pf[-1][0] / max(h["km"], 0.1)              # el perfil mide km a su manera (integra la pendiente): escalar
+            def alt(km): return min(pf, key=lambda p: abs(p[0] - km * esc))[1]
+            d = alt(km_en(horas[1])) - alt(km_en(horas[0]))
+            if abs(d) >= 80: des = f"; ojo: en ese tramo {'bajaste' if d < 0 else 'subiste'} {abs(d):.0f} m en total, eso explica buena parte del consumo"
+        out.append(f"Consumo del viaje: {k:.1f} kWh cada 100 km (gastaste {bat[0] - bat[1]:.0f} % de batería"
+                   f"{f' en los {km_l:.0f} km entre lecturas del tablero' if km_l < h['km'] - 2 else ''}{des}).")
     try:
         if ru:
             prev = None
