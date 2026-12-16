@@ -1,6 +1,6 @@
 {
-  "versionCode": 28,
-  "versionName": "1.28",
-  "novedades": "Si la automatización de Tuya apaga el cargador por la secadora o la cocina, la carga se retoma sola con los enchufes libres 3 min",
-  "apk": "{\"v\": 2, \"iv\": \"uwUjzYW4Wu2+e5/T\", \"datos\": \"W0AX9AnphT+jwEGKL6AKxCEbVQAVFtK8GMU/Q7KtKgX5it9IUOMXtYqUEMMDc9KNJg==\"}"
+  "versionCode": 29,
+  "versionName": "1.29",
+  "novedades": "La carga se pausa con la secadora o la cocina en uso desde 5 W (antes 60 y 25 W)",
+  "apk": "{\"v\": 2, \"iv\": \"C0BiVGRD4MVzOdmv\", \"datos\": \"aA8caFQiSxznwxWJCdcexCVIcmMU2u2PD1ZD6RigxpjTg1d2LLMU+zSq4+p9OVW8yQ==\"}"
 }
