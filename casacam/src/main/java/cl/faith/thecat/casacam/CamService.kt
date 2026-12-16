@@ -134,6 +134,8 @@ class CamService : Service() {
             "robo" -> if (p.getOrNull(1) == "1") robo.activar("orden") else robo.desactivar("orden")
             "clave" -> { val k = p.getOrNull(1) ?: ""; if (!Silbido.claveValida(k)) return "{\"error\":\"clave: 6 de 0/1, no todos iguales\"}"; prefs.edit().putString("clave", k).apply() }
             "ubic" -> return "[" + robo.sacarUbicaciones().joinToString(",") + "]"
+            // Deja de ser dueña del dispositivo (para deshacer: adb no puede quitarlo en una app que no es de prueba)
+            "soltar_dueno" -> { robo.desactivar("soltar_dueno"); Dueno.soltar(this) }
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"
         }

@@ -71,6 +71,16 @@ object Dueno {
         }.onFailure { log("dueño: $it") }
     }
 
+    fun soltar(c: Context) {
+        if (!es(c)) return
+        val d = dpm(c); val a = admin(c)
+        runCatching {
+            for (r in listOf(UserManager.DISALLOW_FACTORY_RESET, UserManager.DISALLOW_SAFE_BOOT, UserManager.DISALLOW_AIRPLANE_MODE)) d.clearUserRestriction(a, r)
+            d.setStatusBarDisabled(a, false)
+            @Suppress("DEPRECATION") d.clearDeviceOwnerApp(c.packageName)
+        }
+    }
+
     fun barraDeEstado(c: Context, off: Boolean) { if (es(c)) runCatching { dpm(c).setStatusBarDisabled(admin(c), off) } }
 }
 
