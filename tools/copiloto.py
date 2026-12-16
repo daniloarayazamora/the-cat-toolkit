@@ -31,9 +31,12 @@ RESUMEN_DIR = "/sdcard/Android/data/cl.faith.thecat.toolkit/files/resumenes"
 ADB = shutil.which("adb") or os.path.expanduser("~/Android/Sdk/platform-tools/adb")   # systemd no trae el PATH de la sesión
 IA_URL, IA_INICIO = "http://127.0.0.1:8341", os.path.expanduser("~/ia/iniciar.sh")
 TZ = dt.timezone(dt.timedelta(hours=-3))      # Chile (verano)
+# 15-dic: modo sombra (teléfono de la casa, en paralelo con el PC): baja y analiza igual, pero no escribe notas, no sube a
+# Drive, no manda nada a los teléfonos ni borra nada de ellos. Para comparar sus análisis con los del PC antes del cambio.
+SOMBRA = os.environ.get("THECAT_SOMBRA") == "1"
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
-for _d in (NOTAS, ANALISIS, RESUMENES): os.makedirs(_d, exist_ok=True)
+for _d in (NOTAS, ANALISIS, RESUMENES, os.path.join(A, "moto")): os.makedirs(_d, exist_ok=True)
 estado = json.load(open(ESTADO)) if os.path.exists(ESTADO) else {"bajados": {}, "notas": {}}
 def guardar(): json.dump(estado, open(ESTADO, "w"), ensure_ascii=False, indent=1)
 def log(m):
@@ -725,6 +728,8 @@ def notas(solo=None, maximo=3):
             except Exception as e: log(f"resumen breve {fn}: {e}"); hecho = None
             estado["notas"][fn] = "breve" if hecho else "corto"; guardar(); continue
         json.dump(h, open(os.path.join(ANALISIS, fn.replace(".csv", ".json")), "w"), ensure_ascii=False)
+        if SOMBRA:
+            estado["notas"][fn] = "sombra"; guardar(); hechas += 1; log(f"análisis (sombra) de {fn}"); continue
         dias.add(fn[6:14])
         texto = nota_ia(h)
         cab = f"=== {h['fecha']} · {h['desde']} → {h['hasta']} · {h['km']} km, {h['minutos']} min ==="
@@ -1295,13 +1300,14 @@ def main():
     if moto:
         n = sincronizar(moto, f"{MOTO_DIR}/viaje_*.csv", lambda r: os.path.join(A, "moto", os.path.basename(r)))
         if n: log(f"Moto: {n} archivo(s) nuevo(s)")
-    if not moto:
+    if not moto and not SOMBRA:
         try: registros_de_drive()
         except Exception as e: log(f"registros desde Drive: {e}")
     if g100:
         n = sincronizar(g100, f"{G100_DIR}/*/lecturas.csv {G100_DIR}/*/acel.csv {G100_DIR}/*/anillo_seg.csv {G100_DIR}/*/anillo.csv",
                         lambda r: os.path.join(A, *r.split("/")[-2:]))
         if n: log(f"Sidekick: {n} archivo(s) nuevo(s)")
+    if SOMBRA: notas(maximo=20); return
     if "--generar" in sys.argv: return generar(int(sys.argv[sys.argv.index("--generar") + 1]), moto,
                                               sys.argv[sys.argv.index("--tele") + 1] if "--tele" in sys.argv else None,
                                               sys.argv[sys.argv.index("--datos") + 1] if "--datos" in sys.argv else None)
