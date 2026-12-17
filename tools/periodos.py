@@ -31,8 +31,10 @@ def todos():
         if not (fn.startswith("viaje_") and fn.endswith(".csv")): continue
         src, cj = os.path.join(d, fn), os.path.join(C.ANALISIS, fn[:-4] + ".json")
         h = json.load(open(cj)) if os.path.exists(cj) and os.path.getmtime(cj) >= os.path.getmtime(src) else None
-        if h is None or "regen_kwh" not in h:            # 10-dic: la caché vieja no traía la energía recuperada
-            try: h = C.analizar(src)
+        if h is None or "regen_kwh" not in h or h.get("cuestas_v") != 2:   # 10-dic: energía recuperada; 17-dic: cuestas del terreno
+            try:
+                h = C.analizar(src)
+                if h: h["cuestas_v"] = 2
             except Exception as e: C.log(f"analizar {fn}: {e}"); h = None
             json.dump(h, open(cj, "w"), ensure_ascii=False)
         if h: h["_archivo"] = fn[:-4]; out.append(h)

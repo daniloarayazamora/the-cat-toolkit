@@ -167,18 +167,26 @@ def lugar_cerca(lat, lon):
 
 def cuestas_de(filas, vel, tramo=150):
     """La subida más empinada y la bajada más brava (promedio en ≥ 150 m andando), y el perfil de altura del viaje.
-    La altura sale de integrar la pendiente del Moto por la distancia GPS (la altura del GPS salta mucho)."""
+    17-dic: la altura sale del terreno (Copernicus GLO-30) en cada punto GPS. Antes se integraba la pendiente del Moto,
+    pero el acelerómetro confunde acelerar y frenar con inclinación: daba 17-20° en calles planas (Avenida España,
+    Costanera, 5 Norte) y hasta 53°. Sin terreno (fuera de los bloques bajados) se usa lo de antes."""
     dist, elev, d, e, prev = [], [], 0.0, 0.0, None
     for i, f in enumerate(filas):
         if f["lat"] is not None and prev is not None:
             dd = 6371000 * math.dist((math.radians(prev[0]), math.radians(prev[1]) * math.cos(math.radians(prev[0]))),
                                      (math.radians(f["lat"]), math.radians(f["lon"]) * math.cos(math.radians(f["lat"]))))
             if dd < 80:                                # saltos del GPS fuera
-                d += dd; e += (f["pend"] or 0) / 100 * dd
-                if f.get("alt") is not None:           # la pendiente da la forma; la altura GPS corrige la deriva (cada ~400 m)
-                    e += (f["alt"] - e) * min(1.0, dd / 400)
-        elif f["lat"] is not None and prev is None and f.get("alt") is not None:
-            e = f["alt"]
+                d += dd
+                z = altura_dem(f["lat"], f["lon"])
+                if z is not None: e = z                # 17-dic: altura del terreno (Copernicus 30 m); ver abajo
+                else:
+                    e += (f["pend"] or 0) / 100 * dd
+                    if f.get("alt") is not None:       # la pendiente da la forma; la altura GPS corrige la deriva (cada ~400 m)
+                        e += (f["alt"] - e) * min(1.0, dd / 400)
+        elif f["lat"] is not None and prev is None:
+            z = altura_dem(f["lat"], f["lon"])
+            if z is not None: e = z
+            elif f.get("alt") is not None: e = f["alt"]
         if f["lat"] is not None: prev = (f["lat"], f["lon"])
         dist.append(d); elev.append(e)
     if d < 1000: return {}
@@ -189,6 +197,7 @@ def cuestas_de(filas, vel, tramo=150):
         if j >= len(filas): break
         if dist[j] - dist[i] > tramo * 2.5 or not (vel[i] or 0) > 5: continue
         g = (elev[j] - elev[i]) / (dist[j] - dist[i])
+        if abs(g) > 0.58: continue                     # > 30°: túnel o puente (el terreno pasa por encima o por debajo del camino)
         if g > mejor["subida"][0]: mejor["subida"] = (g, (i, j))
         if g < mejor["bajada"][0]: mejor["bajada"] = (g, (i, j))
     out = {}
