@@ -145,6 +145,7 @@ class CamService : Service() {
                 Dueno.instalar(this, apk)?.let { return "{\"error\":\"${it.replace("\"", "'")}\"}" }
             }
             "preparar" -> Dueno.preparar(this) { log(it) }
+            "adb" -> Dueno.adbWifi(this, { log(it) }, forzar = true)
             "psst" -> when (p.getOrNull(1)) { "1" -> prefs.edit().putBoolean("psst", true).apply(); "0" -> prefs.edit().putBoolean("psst", false).apply(); else -> psst() }
             "soltar_dueno" -> { robo.desactivar("soltar_dueno"); Dueno.soltar(this) }
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }

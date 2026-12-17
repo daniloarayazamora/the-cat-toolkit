@@ -78,11 +78,18 @@ object Dueno {
     }
 
     /** Depuración inalámbrica siempre prendida (Android la apaga al reiniciar o al cambiar de red): adb de respaldo sin tocar el teléfono. */
-    fun adbWifi(c: Context, log: (String) -> Unit) {
+    private var adbReiniciado = false
+    fun adbWifi(c: Context, log: (String) -> Unit, forzar: Boolean = false) {
         if (!es(c)) return
         runCatching {
-            if (android.provider.Settings.Global.getInt(c.contentResolver, "adb_wifi_enabled", 0) != 1)
-                dpm(c).setGlobalSetting(admin(c), "adb_wifi_enabled", "1")
+            val d = dpm(c); val a = admin(c)
+            // Tras un reinicio el ajuste puede quedar en 1 sin que Android levante el servicio: la primera vez lo apaga y prende
+            if (forzar || !adbReiniciado) {
+                adbReiniciado = true
+                d.setGlobalSetting(a, "adb_wifi_enabled", "0"); Thread.sleep(1500)
+                d.setGlobalSetting(a, "adb_wifi_enabled", "1"); log("adb inalámbrico reiniciado")
+            } else if (android.provider.Settings.Global.getInt(c.contentResolver, "adb_wifi_enabled", 0) != 1)
+                d.setGlobalSetting(a, "adb_wifi_enabled", "1")
         }.onFailure { log("adb inalámbrico: $it") }
     }
 
