@@ -6,12 +6,12 @@ página en su navegador (el resumen del día animado que sirve el PC). Protocolo
   TELE_IP=… tele.py enlazar  # la tele muestra "¿Permitir?": acéptalo con el control
   tele.py aviso "texto"      # globito en la esquina de la tele
   tele.py abrir URL          # abre URL en el navegador de la tele
+  tele.py apagar / prender   # prender = Wake-on-LAN (MAC en tele.json; la tele con "Encender mediante Wi-Fi")
 
 La IP y la llave del enlace quedan en ~/.config/thecat/tele.json (fuera del repo).
 Requiere websocket-client (en ~/.local/share/thecat-venv).
 """
 import json, os, sys
-import websocket
 
 CONF = os.path.expanduser("~/.config/thecat/tele.json")
 
@@ -26,6 +26,7 @@ def conf():
 
 
 def conectar(espera_enlace=60):
+    import websocket  # aquí: "prender" (WOL) no lo necesita y corre también en el teléfono de la casa
     c = conf()
     ip = c.get("ip") or os.environ.get("TELE_IP") or sys.exit("Falta la IP de la tele: TELE_IP=… tele.py enlazar")
     import ssl
@@ -59,10 +60,23 @@ def pedir(ws, uri, payload=None):
         if r.get("id") == "q1": return r
 
 
+def prender():
+    """Wake-on-LAN (la tele debe tener "Encender mediante Wi-Fi"): paquete mágico a la MAC guardada en tele.json."""
+    import socket
+    mac = json.load(open(CONF)).get("mac") or sys.exit("Falta la MAC de la tele en tele.json")
+    pkt = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    for _ in range(3):
+        s.sendto(pkt, ("255.255.255.255", 9))
+    s.close()
+
+
 if __name__ == "__main__":
     accion = sys.argv[1] if len(sys.argv) > 1 else "enlazar"
+    if accion == "prender": prender(); print("paquete enviado"); sys.exit()
     ws = conectar()
-    if accion == "aviso": print(pedir(ws, "ssap://system.notifications/createToast", {"message": sys.argv[2]}))
+    if accion == "apagar": print(pedir(ws, "ssap://system/turnOff"))
+    elif accion == "aviso": print(pedir(ws, "ssap://system.notifications/createToast", {"message": sys.argv[2]}))
     elif accion == "abrir": print(pedir(ws, "ssap://system.launcher/open", {"target": sys.argv[2]}))
     else: print("enlazada")
     ws.close()
