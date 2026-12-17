@@ -130,7 +130,19 @@ def libre(texto, claude=False):
     datos = [f"- Últimos 30 días: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min; frenadas bruscas: {m['frenadas']}"
              + (f" ({m['frenadas100']} cada 100 km)" if m["frenadas100"] is not None else "")
              + (f"; energía recuperada {m['regen_kwh100']} kWh cada 100 km" if m["regen_kwh100"] is not None else "") + (f"; consumo {m['kwh100']} kWh cada 100 km" if m["kwh100"] else "") + "."]
-    datos += [f"- Viaje {h['fecha']}: de {h['desde']} a {h['hasta']}, {h['km']} km, {h['minutos']} min, {h['n_frenadas']} frenadas bruscas." for h in ult]
+    def viaje(h):
+        t = f"- Viaje {h['fecha']}: de {h['desde']} a {h['hasta']}, {h['km']} km, {h['minutos']} min"
+        # velocidad (17-dic: el usuario preguntó por ella y no estaba en los datos)
+        if h.get("vel_media_andando"): t += f", velocidad media andando {h['vel_media_andando']} km/h"
+        if h.get("vel_max"): t += f", máxima {h['vel_max']} km/h"
+        if h.get("segundos_sobre_limite_mas_10"):
+            t += f", {round(h['segundos_sobre_limite_mas_10'] / 60, 1)} min a más de 10 km/h sobre el límite"
+            ex = h.get("_exceso") or {}
+            if h.get("peor_exceso"): t += f" (peor: {h['peor_exceso']} km/h sobre el límite" + (f" en {ex['lugar']}, {ex['hora']}" if ex.get("lugar") else "") + ")"
+        t += f", {h['n_frenadas']} frenadas bruscas"
+        if h.get("n_aceleraciones"): t += f", {h['n_aceleraciones']} aceleraciones bruscas"
+        return t + "."
+    datos += [viaje(h) for h in ult]
     sa = P.salud()
     if sa: datos.append(f"- Capacidad estimada de la batería: {sa[-1][1]} kWh (de unos {P.NOMINAL_KWH} kWh de fábrica).")
     ini = dt.datetime.now(C.TZ).replace(day=1, hour=0, minute=0, second=0)
