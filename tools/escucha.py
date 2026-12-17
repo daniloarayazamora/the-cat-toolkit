@@ -9,7 +9,8 @@ llave que el copiloto deja en el Moto):
 
 Preguntas que entiende por reglas (sin IA, para que no invente): "¿me alcanza para ir a X (y volver)?" y
 "mañana salgo a las 9 a X" (propone meta de carga y a qué hora empezar; el Moto lo aplica solo si tocas "Aplicar").
-Lo demás va a la IA local con un resumen de tus datos de contexto.
+Lo demás va a la IA local con un resumen de tus datos de contexto (~50 s); si la pregunta empieza con "#", a Claude Haiku
+por la API (~2 s), con la IA local de respaldo.
 """
 import datetime as dt, http.server, json, math, os, re, secrets, subprocess, sys, threading, time, urllib.parse, urllib.request
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -120,7 +121,7 @@ def plan(texto, soc, desde):
                 plan=dict(meta=meta, pausa_min=pausa, inicio=inicio.strftime("%H:%M")))
 
 
-def libre(texto):
+def libre(texto, claude=False):
     """Pregunta libre: la IA con tus datos de los últimos 30 días."""
     corte = time.time() - 30 * 86400
     hs = [h for h in P.todos() if h["_t0"] >= corte]
@@ -141,6 +142,15 @@ def libre(texto):
     sistema = ("Eres el copiloto de un auto eléctrico y respondes preguntas del conductor sobre sus datos. Responde en 1 a 3 frases, "
                "tuteando, cálido y directo. " + C.REGISTRO + "Usa solo los datos entregados con sus números tal cual; si no están, "
                "di que no tienes ese dato. Casi nunca en primera persona.")
+    # "#" al inicio de la pregunta (17-dic, a elección del usuario): Claude Haiku por la API, ~2 s en vez de ~50 s de la IA
+    # local; con el mismo control de cifras, y si falla (sin internet, etc.) sigue con la IA local
+    if claude:
+        try:
+            t = C.chilenizar(C.pedir_nota_claude(f"Datos:\n{ctx}\n\nPregunta: {texto}", sistema=sistema, ejemplos=False))
+            if C.cifras_ok(t, ctx + " " + texto): return dict(respuesta=t)
+            C.log("pregunta con Claude: cifras que no están en los datos, sigo con la IA local")
+        except Exception as e:
+            C.log(f"pregunta con Claude: {e}; sigo con la IA local")
     pr = None
     if not C.ia_viva():
         pr = subprocess.Popen([C.IA_INICIO], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -181,11 +191,12 @@ def video(clave, personaje):
 
 def responder(j):
     texto = (j.get("texto") or "").strip()
+    claude = texto.startswith("#"); texto = texto.lstrip("#").strip()
     soc = float(j.get("soc") or 0); desde = (j["lat"], j["lon"]) if j.get("lat") else casa()
     if not texto: return dict(respuesta="¿Qué quieres saber?")
     C.log(f"pregunta del Moto: {texto[:80]}")
     try:
-        return plan(texto, soc, desde) or (alcanza(texto, soc, desde) if re.search(r"alcanza|llego|me da|llegar", texto, re.I) else None) or libre(texto)
+        return plan(texto, soc, desde) or (alcanza(texto, soc, desde) if re.search(r"alcanza|llego|me da|llegar", texto, re.I) else None) or libre(texto, claude)
     except Exception as e:
         C.log(f"pregunta: {e}"); return dict(respuesta=f"No pude responder: {e}")
 

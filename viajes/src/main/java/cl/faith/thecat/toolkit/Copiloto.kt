@@ -98,6 +98,7 @@ object Copiloto {
             boton.setOnClickListener { enviar() }
             fila.addView(boton)
             addView(fila)
+            addView(TextView(a).apply { textSize = 12f; setTextColor(Color.rgb(110, 118, 129)); text = "Empieza con # para una respuesta rápida (Claude, ~2 s); sin #, la IA del PC (~1 min)" })
             addView(barra, LayoutParams(-1, (10 * d).toInt()).apply { topMargin = (4 * d).toInt() })
             addView(pensando); addView(respuesta); addView(aplicar)
             pintar(false)
@@ -123,7 +124,7 @@ object Copiloto {
                 val s = (System.currentTimeMillis() - Copiloto.desde) / 1000
                 barra.visibility = View.VISIBLE; boton.isEnabled = false
                 pensando.visibility = View.VISIBLE
-                pensando.text = "Pensando «$p»… %d:%02d (si la IA del PC estaba apagada, tarda un par de minutos)".format(s / 60, s % 60)
+                pensando.text = (if (p.startsWith("#")) "Pensando «$p»… %d:%02d" else "Pensando «$p»… %d:%02d (la IA del PC tarda cerca de un minuto)").format(s / 60, s % 60)
                 respuesta.visibility = View.GONE; aplicar.visibility = View.GONE
                 return
             }
