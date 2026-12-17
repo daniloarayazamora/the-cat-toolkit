@@ -73,8 +73,16 @@ def despertar():
     3 s: tras horas apagada la tele a veces no despierta con el primero)."""
     ip = tele.conf().get("ip")
     def viva():
-        try: socket.create_connection((ip, 3001), timeout=1.5).close(); return True
+        # El puerto abierto no basta: recién apagada (o en reposo con red) la tele lo deja abierto con la pantalla
+        # negra. Viva = se enlaza y dice que la pantalla está activa
+        try: socket.create_connection((ip, 3001), timeout=1.5).close()
         except OSError: return False
+        try:
+            ws = tele.conectar(espera_enlace=4)
+            try: estado = tele.pedir(ws, "ssap://com.webos.service.tvpower/power/getPowerState").get("payload", {})
+            finally: ws.close()
+            return estado.get("state", "Active") == "Active" if estado.get("returnValue", True) else True
+        except Exception: return False
     if viva(): return
     tele.prender(); log("tele apagada: la prendo")
     inicio = time.time(); otro = inicio + 3
