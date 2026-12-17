@@ -48,7 +48,10 @@ class MainActivity : Activity() {
         scroll.setOnApplyWindowInsetsListener { v, insets ->
             if (Build.VERSION.SDK_INT >= 30) {
                 val b = insets.getInsets(android.view.WindowInsets.Type.systemBars())
-                v.setPadding(b.left, b.top, b.right, b.bottom)
+                // 17-dic: con el teclado abierto (caja del copiloto) el fondo se sube hasta encima del teclado
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime()).bottom
+                v.setPadding(b.left, b.top, b.right, maxOf(b.bottom, ime))
+                if (ime > 0) currentFocus?.let { f -> v.post { val r = android.graphics.Rect(); f.getDrawingRect(r); (v as ScrollView).offsetDescendantRectToMyCoords(f, r); v.smoothScrollTo(0, r.bottom + (120 * resources.displayMetrics.density).toInt() - v.height + v.paddingBottom) } }
             } else {
                 @Suppress("DEPRECATION") v.setPadding(insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
                     insets.systemWindowInsetRight, insets.systemWindowInsetBottom)

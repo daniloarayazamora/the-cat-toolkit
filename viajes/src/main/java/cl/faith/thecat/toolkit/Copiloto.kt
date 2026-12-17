@@ -76,7 +76,7 @@ object Copiloto {
             orientation = VERTICAL; setPadding(0, (12 * d).toInt(), 0, (8 * d).toInt())
             // que el teclado no salte solo al abrir la pantalla: el foco inicial queda en la caja, no en el texto
             isFocusableInTouchMode = true; descendantFocusability = FOCUS_BEFORE_DESCENDANTS
-            a.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN)
+            a.window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN or android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             addView(TextView(a).apply { text = "🐱 Pregúntale al copiloto (en la casa)"; textSize = 16f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD) })
             val fila = LinearLayout(a).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
             pregunta.apply {
