@@ -39,6 +39,9 @@ import kotlin.math.abs
  * - Armado: cámara abierta a ~2 cuadros/s en 640×480; cada segundo compara una grilla de 32×24 brillos con una
  *   referencia que se adapta lento. Cambio en ≥ [CELDAS] celdas (descontando el cambio general de luz) en 2 cuadros
  *   seguidos = movimiento → 3 fotos de hasta 1600 px, una por segundo, y [PAUSA_MS] sin disparar.
+ * - "Psst" (16-dic, idea del usuario, visto en la tele): al detectar movimiento suena un siseo como de spray; la gente
+ *   se gira instintivamente a mirar de dónde vino, así que justo después van 4 fotos más seguidas (0,5–1,7 s) para
+ *   tener las caras. Se apaga con la orden "psst 0"; "psst" solo lo hace sonar (prueba).
  * - Las fotos van a Imágenes/TheCatCasa (MediaStore); Termux (casa/vigilancia.py) las sube a Drive y avisa al Moto.
  * - Órdenes por un socket local (127.0.0.1:[PUERTO], una línea): "estado", "armar 1", "armar 0", "foto", "giro N",
  *   y del modo robo ([Robo]): "robo 1|0", "clave NNNNNN" (silbidos), "ubic" (saca las ubicaciones nuevas), "eventos".
@@ -142,6 +145,7 @@ class CamService : Service() {
                 Dueno.instalar(this, apk)?.let { return "{\"error\":\"${it.replace("\"", "'")}\"}" }
             }
             "preparar" -> Dueno.preparar(this) { log(it) }
+            "psst" -> when (p.getOrNull(1)) { "1" -> prefs.edit().putBoolean("psst", true).apply(); "0" -> prefs.edit().putBoolean("psst", false).apply(); else -> psst() }
             "soltar_dueno" -> { robo.desactivar("soltar_dueno"); Dueno.soltar(this) }
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"
@@ -253,6 +257,7 @@ class CamService : Service() {
             if (seguidos >= 2 && ahora - ultimoMov > PAUSA_MS) {
                 ultimoMov = ahora; seguidos = 0
                 capturar(3)
+                if (prefs.getBoolean("psst", true)) h.postDelayed({ psst(); capturar(4, cada = 400L, desde = 500L) }, 300)
             }
             // la referencia sigue a la escena lento (y no aprende el movimiento mientras dura)
             if (n < CELDAS) for (i in rf.indices) rf[i] = rf[i] * 0.9f + cur[i] * 0.1f
@@ -293,7 +298,34 @@ class CamService : Service() {
         }
     }
 
-    private fun capturar(n: Int, flash: Boolean = false) {
+    /** Siseo de spray: ruido blanco agudo de 0,6 s (pasa altos), a volumen de alarma máximo y después lo deja como estaba. */
+    private fun psst() = thread(name = "psst") {
+        runCatching {
+            val sr = 44_100; val n = (sr * 0.6).toInt(); val rnd = java.util.Random()
+            val pcm = ShortArray(n); var x1 = 0.0; var y1 = 0.0
+            for (i in 0 until n) {
+                val x = rnd.nextGaussian()
+                val y = 0.85 * (y1 + x - x1); x1 = x; y1 = y          // pasa altos (~3 kHz): suena a "sss", no a "fff"
+                val t = i.toDouble() / sr
+                val env = minOf(1.0, t / 0.02) * minOf(1.0, (0.6 - t) / 0.15)
+                pcm[i] = (y * env * 9000).coerceIn(-32767.0, 32767.0).toInt().toShort()
+            }
+            val am = getSystemService(android.media.AudioManager::class.java)
+            val antes = am.getStreamVolume(android.media.AudioManager.STREAM_ALARM)
+            am.setStreamVolume(android.media.AudioManager.STREAM_ALARM, am.getStreamMaxVolume(android.media.AudioManager.STREAM_ALARM), 0)
+            val at = android.media.AudioTrack.Builder()
+                .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                    .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                .setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(sr).setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(n * 2).build()
+            at.write(pcm, 0, n); at.play(); Thread.sleep(800); at.release()
+            if (!robo.activo) am.setStreamVolume(android.media.AudioManager.STREAM_ALARM, antes, 0)
+            log("psst")
+        }.onFailure { log("psst: $it") }
+    }
+
+    private fun capturar(n: Int, flash: Boolean = false, cada: Long = 1_000L, desde: Long = 0L) {
         val d = cam ?: return; val s = ses ?: return; val j = jpg ?: return
         // La de adelante: la foto sale espejada respecto de la de atrás; se gira según su sensor
         val giro = if (lente == CameraCharacteristics.LENS_FACING_FRONT) sensorGiro else prefs.getInt("giro", -1).takeIf { it >= 0 } ?: sensorGiro
@@ -307,7 +339,7 @@ class CamService : Service() {
                 }
                 s.capture(r.build(), null, h)
             }
-        }, k * 1_000L)
+        }, desde + k * cada)
     }
 
     /** Brillo medio de una foto (miniatura 1/16): la del flash se mide ya con el flash. */
