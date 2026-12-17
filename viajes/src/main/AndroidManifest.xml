@@ -59,6 +59,13 @@
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" android:launchMode="singleTop" />
         <activity android:name=".XiaoActivity" android:exported="false" android:label="Sensores XIAO" android:launchMode="singleTop" />
         <activity android:name=".CasaActivity" android:exported="false" android:label="Casa" />
+        <activity android:name=".TeleCasaActivity" android:exported="true" android:label="Ver en la tele"
+            android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" android:excludeFromRecents="true">
+            <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="video/*" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" /></intent-filter>
+        </activity>
         <activity android:name=".VigilanciaActivity" android:exported="false" android:label="Sidekick" android:launchMode="singleTop" />
         <activity android:name=".AlertActivity" android:exported="false" android:label="Alarma del auto"
             android:showWhenLocked="true" android:turnScreenOn="true" android:launchMode="singleTop" />

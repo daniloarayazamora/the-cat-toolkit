@@ -18,7 +18,7 @@ The Cat Casa: vigilancia de la casa (16-dic, pedido del usuario). Corre siempre 
   firmada ("casa-orden-<orden>.<ms>-<firma>.txt"; robo1, robo0 o claveNNNNNN). Se revisa cada minuto (cada 20 s en modo
   robo), se aplica la más nueva y los archivos se van a la papelera.
 """
-import base64, hashlib, hmac, json, os, re, socket, subprocess, sys, time
+import base64, hashlib, hmac, json, os, re, socket, subprocess, sys, time, urllib.request
 
 HOME = os.path.expanduser("~")
 sys.path.insert(0, os.path.join(HOME, "autoinfo/tools")); sys.path.insert(0, os.path.join(HOME, "casa"))
@@ -66,6 +66,21 @@ def revisar_ordenes(e, log):
     hechas = []
     mejor = None
     for a in _post({"listar": {"carpetaId": e["carpeta_toolkit"]}})["archivos"]:
+        # video o enlace para la tele (Compartir → "Ver en la tele" del Toolkit): lo resuelve casa/tele_casa.py
+        t = re.fullmatch(r"casa-tele-(\d+)-([0-9a-f]{24})\.json", a["nombre"])
+        if t:
+            hechas.append(a["id"])
+            if not firma_ok("tele." + t.group(1), t.group(2)): log(f"tele: firma mala: {a['nombre']}"); continue
+            if int(t.group(1)) <= e.get("tele_ts", 0): continue
+            e["tele_ts"] = int(t.group(1))
+            try:
+                cuerpo = base64.b64decode(_post({"bajar": {"id": a["id"]}})["base64"])
+                ts = str(int(time.time() * 1000))
+                req = urllib.request.Request("http://127.0.0.1:8093/drive", data=cuerpo, method="POST", headers={
+                    "X-Ts": ts, "X-Firma": hmac.new(CLAVE, f"tele.{ts}".encode(), hashlib.sha256).digest()[:12].hex()})
+                log("tele: " + urllib.request.urlopen(req, timeout=15).read().decode()[:120])
+            except Exception as x: log(f"tele: {x}")
+            continue
         m = re.fullmatch(r"casa-orden-([a-z0-9]+\.\d+)-([0-9a-f]{24})\.txt", a["nombre"])
         if not m: continue
         hechas.append(a["id"])

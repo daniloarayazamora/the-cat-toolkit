@@ -603,7 +603,25 @@ object CloudSync {
         }
     }
 
-    private fun upload(token: String, folder: String, name: String, file: File, type: String = "application/zip") {
+    /**
+     * Video o enlace a la tele de la casa, desde cualquier parte (16-dic, pedido del usuario). El video se sube a la
+     * carpeta de la app y al lado una orden firmada "casa-tele-<ts>-<firma>.json" con su id y un permiso de acceso de
+     * esta app (drive.file, dura 1 h) para que el teléfono de la casa lo baje directo, sin límite de tamaño, y lo borre.
+     */
+    fun teleCasa(c: Context, video: File?, tipo: String, url: String?): String? = runCatching {
+        if (!connected(c)) return "no está conectado con Google (☰ → Google)"
+        val token = token(c) ?: return status ?: "sin permiso de Google"
+        val folder = ensureFolder(c, token)
+        val ts = System.currentTimeMillis()
+        val o = JSONObject()
+        if (video != null) o.put("video", upload(token, folder, "casa-video-$ts", video, tipo)).put("tipo", tipo).put("token", token)
+        else o.put("url", url)
+        val f = File(c.cacheDir, "casa-tele.json").apply { writeText(o.toString()) }
+        upload(token, folder, "casa-tele-$ts-${Fcm.sign("tele.$ts")}.json", f, "application/json")
+        f.delete()
+    }.exceptionOrNull()?.let { it.message ?: it.toString() }
+
+    private fun upload(token: String, folder: String, name: String, file: File, type: String = "application/zip"): String {
         val boundary = "gatito" + System.currentTimeMillis()
         val meta = JSONObject().put("name", name).put("parents", JSONArray().put(folder)).toString()
         val conn = URL("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id").openConnection() as HttpURLConnection
@@ -619,7 +637,9 @@ object CloudSync {
         }
         val code = conn.responseCode
         if (code !in 200..299) throw IllegalStateException("subida $code: " + conn.errorStream?.bufferedReader()?.readText()?.take(200))
+        val id = runCatching { JSONObject(conn.inputStream.bufferedReader().readText()).optString("id") }.getOrDefault("")
         conn.disconnect()
+        return id
     }
 
     // ------------------------------------------------------------ HTTP
