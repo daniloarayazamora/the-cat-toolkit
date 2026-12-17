@@ -135,6 +135,13 @@ class CamService : Service() {
             "clave" -> { val k = p.getOrNull(1) ?: ""; if (!Silbido.claveValida(k)) return "{\"error\":\"clave: 6 de 0/1, no todos iguales\"}"; prefs.edit().putString("clave", k).apply() }
             "ubic" -> return "[" + robo.sacarUbicaciones().joinToString(",") + "]"
             // Deja de ser dueña del dispositivo (para deshacer: adb no puede quitarlo en una app que no es de prueba)
+            "actualizar" -> {
+                val apk = runCatching { android.util.Base64.decode(p.getOrNull(1) ?: "", android.util.Base64.DEFAULT) }.getOrNull()
+                    ?: return "{\"error\":\"apk inválido\"}"
+                log("actualizando (${apk.size} bytes)")
+                Dueno.instalar(this, apk)?.let { return "{\"error\":\"${it.replace("\"", "'")}\"}" }
+            }
+            "preparar" -> Dueno.preparar(this) { log(it) }
             "soltar_dueno" -> { robo.desactivar("soltar_dueno"); Dueno.soltar(this) }
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"

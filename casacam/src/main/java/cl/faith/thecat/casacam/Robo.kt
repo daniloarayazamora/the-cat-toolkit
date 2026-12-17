@@ -42,7 +42,7 @@ import kotlin.math.sqrt
 /** Administrador del dispositivo (dueño, se fija una vez por adb: dpm set-device-owner cl.faith.thecat.casacam/.Admin). */
 class Admin : DeviceAdminReceiver()
 
-/** Al prender: el servicio (y la alarma, si estaba en modo robo: reiniciarlo a la fuerza no la apaga). */
+/** Al prender, y después de actualizarse sola: el servicio (y la alarma, si estaba en modo robo: reiniciarlo a la fuerza no la apaga). */
 class Arranque : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
         c.startActivity(Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -69,6 +69,39 @@ object Dueno {
                 d.setPermissionGrantState(a, c.packageName, p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
             d.setLocationEnabled(a, true)
         }.onFailure { log("dueño: $it") }
+        // Termux (vigilancia) lee las fotos: el permiso de archivos se le perdió tras un reinicio (16-dic)
+        runCatching {
+            for (p in listOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE))
+                d.setPermissionGrantState(a, "com.termux", p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
+        }.onFailure { log("permiso de Termux: $it") }
+        adbWifi(c, log)
+    }
+
+    /** Depuración inalámbrica siempre prendida (Android la apaga al reiniciar o al cambiar de red): adb de respaldo sin tocar el teléfono. */
+    fun adbWifi(c: Context, log: (String) -> Unit) {
+        if (!es(c)) return
+        runCatching {
+            if (android.provider.Settings.Global.getInt(c.contentResolver, "adb_wifi_enabled", 0) != 1)
+                dpm(c).setGlobalSetting(admin(c), "adb_wifi_enabled", "1")
+        }.onFailure { log("adb inalámbrico: $it") }
+    }
+
+    /** Se actualiza sola (sin adb): instala el APK recibido; Android solo acepta uno firmado con la misma llave. */
+    fun instalar(c: Context, apk: ByteArray): String? {
+        if (!es(c)) return "no soy dueña del dispositivo"
+        return runCatching {
+            val pi = c.packageManager.packageInstaller
+            val sp = android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL)
+                .apply { setAppPackageName(c.packageName) }
+            val id = pi.createSession(sp)
+            pi.openSession(id).use { s ->
+                s.openWrite("casacam.apk", 0, apk.size.toLong()).use { o -> o.write(apk); s.fsync(o) }
+                val fin = android.app.PendingIntent.getBroadcast(c, id, Intent(c, Arranque::class.java).setAction("instalado"),
+                    android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+                s.commit(fin.intentSender)
+            }
+            null
+        }.getOrElse { it.toString() }
     }
 
     fun soltar(c: Context) {

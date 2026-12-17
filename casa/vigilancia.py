@@ -93,7 +93,7 @@ def main():
     e.setdefault("modo", "apagado"); e.setdefault("subidas", []); e["visto"] = max(e.get("visto", 0), time.time())
     def guardar(): json.dump(e, open(ESTADO, "w"))
     udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); udp.bind(("0.0.0.0", PUERTO)); udp.settimeout(10)
-    ultimo_ping = ultimo_informe = ultimo_reabrir = ultimo_orden = ultimo_ubic = ultimo_robo_aviso = 0; informado = None
+    ultimo_ping = ultimo_informe = ultimo_preparar = ultimo_reabrir = ultimo_orden = ultimo_ubic = ultimo_robo_aviso = 0; informado = None
     robo_subidas = {}
     log("inicio")
     while True:
@@ -169,6 +169,15 @@ def main():
         # 4) fotos nuevas → Drive; aviso al Moto (si estamos vigilando)
         try: nuevas = sorted(f for f in os.listdir(FOTOS) if f.endswith(".jpg") and f not in e["subidas"])
         except FileNotFoundError: nuevas = []
+        except PermissionError:
+            # Termux perdió el permiso de archivos (pasó tras un reinicio): que la app, dueña del dispositivo, se lo devuelva
+            nuevas = []
+            if ahora - ultimo_preparar > 60: ultimo_preparar = ahora; log("sin permiso para leer las fotos: se lo pido a la app"); cam.orden("preparar")
+        # cada 10 min: la app vuelve a fijar sus políticas (depuración inalámbrica prendida, permiso de Termux)
+        if ahora - ultimo_preparar > 600:
+            ultimo_preparar = ahora
+            try: cam.orden("preparar")
+            except Exception as x: log(f"preparar: {x}")
         if robo:
             # con datos móviles: a lo más una de cada cámara por minuto (la más nueva); el resto, después
             elegidas = []
