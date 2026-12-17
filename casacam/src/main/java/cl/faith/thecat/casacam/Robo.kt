@@ -79,7 +79,7 @@ object Dueno {
     }
 
     // PIN de emergencia (17-dic, revisión de seguridad): el teléfono no tiene clave para que la videollamada entre sola; si
-    // se lo llevan (modo robo), la app le pone un PIN al azar y bloquea la pantalla, y Termux se lo manda al Moto. Funciona
+    // se lo llevan (modo robo), la app le pone una clave al azar y bloquea la pantalla, y Termux se lo manda al Moto. Funciona
     // sin Wi-Fi ni adb. Requiere un token de reinicio de clave, que se activa solo mientras el teléfono no tiene clave.
     private fun token(c: Context): ByteArray {
         val p = c.getSharedPreferences("dueno", 0)
@@ -93,17 +93,21 @@ object Dueno {
         if (!d.isResetPasswordTokenActive(a)) { d.setResetPasswordToken(a, token(c)); log("PIN de emergencia: token ${if (d.isResetPasswordTokenActive(a)) "activo" else "pendiente"}") }
     }.onFailure { log("PIN de emergencia: $it") }
 
-    /** Pone un PIN de 6 dígitos al azar y bloquea; lo devuelve (o null si no se pudo). */
+    /** Pone una clave al azar fácil de tipear y bloquea; la devuelve (o null si no se pudo). */
     fun bloquear(c: Context, log: (String) -> Unit): String? {
         if (!es(c)) return null
         val d = dpm(c); val a = admin(c)
-        val pin = (0 until 6).map { java.security.SecureRandom().nextInt(10) }.joinToString("")
+        // fácil de tipear (pedido del usuario): dos palabras simples y dos números, minúsculas sin símbolos, p. ej. "lunagato47"
+        val r = java.security.SecureRandom()
+        val pin = PALABRAS[r.nextInt(PALABRAS.size)] + PALABRAS[r.nextInt(PALABRAS.size)] + (10 + r.nextInt(90))
         return runCatching {
             if (!d.resetPasswordWithToken(a, pin, token(c), 0)) error("token no activo")
             c.getSharedPreferences("dueno", 0).edit().putString("pin", pin).apply()
             d.lockNow(); log("PIN de emergencia puesto y pantalla bloqueada"); pin
         }.onFailure { log("PIN de emergencia: $it") }.getOrNull()
     }
+
+    private val PALABRAS = arrayOf("abrigo", "abril", "agosto", "arbol", "arena", "arroz", "auto", "azul", "ballena", "barco", "bici", "blanco", "bolsa", "boton", "bufanda", "buho", "burro", "cabra", "caja", "cama", "camisa", "campo", "carta", "casa", "cerro", "choclo", "cielo", "cobre", "cometa", "conejo", "cuchara", "cuerda", "dado", "delfin", "dorado", "enero", "este", "estrella", "falda", "flauta", "flor", "foca", "fuego", "gato", "globo", "gorro", "gris", "guante", "hielo", "hierro", "hoja", "humo", "isla", "juego", "jueves", "julio", "junio", "lago", "lana", "lapiz", "leche", "leon", "libro", "limon", "llave", "lluvia", "lobo", "loro", "luna", "lunes", "madera", "manzana", "mar", "martes", "marzo", "mayo", "mesa", "miel", "mono", "monte", "moto", "muro", "naranja", "negro", "nieve", "norte", "nube", "nudo", "oeste", "olla", "oso", "oveja", "palta", "pan", "papa", "papel", "pato", "pelota", "pera", "perro", "pez", "piano", "piedra", "plata", "plato", "playa", "pollo", "puerta", "pulpo", "queso", "radio", "rama", "raton", "rayo", "reloj", "rio", "rojo", "rosa", "rueda", "seda", "silla", "sobre", "sol", "sopa", "sur", "tambor", "taza", "techo", "tierra", "tigre", "tomate", "tortuga", "tren", "trueno", "uva", "vaca", "vaso", "ventana", "verde", "vidrio", "viento", "viernes", "zapato", "zorro")
 
     fun pin(c: Context): String? = c.getSharedPreferences("dueno", 0).getString("pin", null)
 

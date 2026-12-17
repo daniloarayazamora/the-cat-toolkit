@@ -165,7 +165,7 @@ def main():
         # PIN de emergencia: la app lo pone al entrar en modo robo (el teléfono no tiene clave); se lo mando al Moto, sin log
         pin = st.get("pin") if st else None
         if pin and e.get("pin_avisado") != pin:
-            try: moto("casa_robo", {"texto": f"🔒 Bloqueé el teléfono de la casa con PIN {pin} (se quita al desactivar la alarma de robo)."}); e["pin_avisado"] = pin; guardar(); log("PIN de emergencia avisado al Moto")
+            try: moto("casa_robo", {"texto": f"🔒 Bloqueé el teléfono de la casa. Clave: {pin} (se quita al desactivar la alarma de robo)."}); e["pin_avisado"] = pin; guardar(); log("PIN de emergencia avisado al Moto")
             except Exception as x: log(f"no pude avisar el PIN: {x}")
         elif not pin and e.get("pin_avisado"): e.pop("pin_avisado"); guardar()
         # 3b) modo robo: avisos, ubicaciones
