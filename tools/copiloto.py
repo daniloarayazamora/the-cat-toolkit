@@ -1074,10 +1074,10 @@ def tele_al_moto(moto):
     if r.returncode == 0: estado["tele_en_moto"] = True; guardar(); log("el Moto ya sabe abrir la tele")
 
 def avisar_pc(moto):
-    """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto y la llave de escucha.py), si cambió."""
+    """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto, la llave de escucha.py y la huella de su certificado), si cambió."""
     import escucha
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]; s.close()
-    d = dict(ip=ip, puerto=escucha.PUERTO, llave=escucha.llave())
+    d = dict(ip=ip, puerto=escucha.PUERTO, llave=escucha.llave(), huella=escucha.huella())
     if estado.get("pc_en_moto") == d: return
     f = os.path.join(A, "pc.json"); json.dump(d, open(f, "w")); os.chmod(f, 0o600)
     r = subprocess.run([ADB, "-s", moto, "push", f, "/sdcard/Android/data/cl.faith.thecat.toolkit/files/pc.json"], capture_output=True, timeout=60)

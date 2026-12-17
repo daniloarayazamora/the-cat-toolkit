@@ -8,7 +8,7 @@ import java.net.URL
 
 /**
  * Hablarle al PC por el Wi-Fi de la casa (8-dic): abrir un resumen en la tele y preguntarle al copiloto.
- * El copiloto del PC deja files/pc.json (IP, puerto y llave); sin eso, o fuera de la casa, no hay PC.
+ * El copiloto del PC deja files/pc.json (IP, puerto, llave y huella del certificado); sin eso, o fuera de la casa, no hay PC.
  */
 object Pc {
     private fun conf(c: Context): JSONObject? = runCatching {
@@ -17,13 +17,32 @@ object Pc {
 
     fun conocido(c: Context) = conf(c) != null
 
+    /** HTTPS con el certificado propio del PC, fijado por su huella SHA-256 (viene en pc.json por adb): no se confía en
+     *  ninguna autoridad, solo en ese certificado exacto. Sin huella (pc.json viejo) no habla: el copiloto lo renueva. */
+    private fun abrir(k: JSONObject, ruta: String): HttpURLConnection {
+        val huella = k.optString("huella").lowercase().takeIf { it.length == 64 } ?: error("pc.json sin huella")
+        val tm = object : javax.net.ssl.X509TrustManager {
+            override fun checkClientTrusted(ch: Array<java.security.cert.X509Certificate>, a: String) = throw java.security.cert.CertificateException()
+            override fun checkServerTrusted(ch: Array<java.security.cert.X509Certificate>, a: String) {
+                val h = java.security.MessageDigest.getInstance("SHA-256").digest(ch[0].encoded).joinToString("") { "%02x".format(it) }
+                if (h != huella) throw java.security.cert.CertificateException("el certificado no es el del PC")
+            }
+            override fun getAcceptedIssuers() = arrayOf<java.security.cert.X509Certificate>()
+        }
+        val ssl = javax.net.ssl.SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), null) }
+        return (URL("https://${k.getString("ip")}:${k.getInt("puerto")}$ruta").openConnection() as javax.net.ssl.HttpsURLConnection).apply {
+            sslSocketFactory = ssl.socketFactory
+            hostnameVerifier = javax.net.ssl.HostnameVerifier { _, _ -> true }   // la identidad la da la huella, no el nombre
+        }
+    }
+
     /** POST en segundo plano; [listo] recibe la respuesta (o un texto de error) en el hilo principal. */
     fun pedir(c: Context, ruta: String, datos: JSONObject, esperaS: Int = 15, listo: (JSONObject) -> Unit) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         val k = conf(c) ?: return listo(JSONObject().put("respuesta", "El PC todavía no se ha presentado: conecta el Moto al Wi-Fi de la casa con la depuración inalámbrica activada."))
         Thread {
             val r = runCatching {
-                val con = URL("http://${k.getString("ip")}:${k.getInt("puerto")}$ruta").openConnection() as HttpURLConnection
+                val con = abrir(k, ruta)
                 con.connectTimeout = 4000; con.readTimeout = esperaS * 1000; con.requestMethod = "POST"; con.doOutput = true
                 con.setRequestProperty("Content-Type", "application/json")
                 con.outputStream.use { it.write(datos.put("llave", k.getString("llave")).toString().toByteArray()) }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """
-El PC escucha al Moto por el Wi-Fi de la casa (puerto 8344; solo con la llave que el copiloto deja en el Moto):
+El PC escucha al Moto por el Wi-Fi de la casa (puerto 8344, HTTPS con certificado propio fijado en el Moto; solo con la
+llave que el copiloto deja en el Moto):
 
   POST /tele      {"clave": "viaje_…|dia_…|semana_…", "personaje": "visor"}  → abre ese resumen en la tele
   POST /pregunta  {"texto": "...", "soc": 80, "lat": .., "lon": ..}          → respuesta (y a veces un plan de carga)
@@ -237,6 +238,30 @@ class H(http.server.BaseHTTPRequestHandler):
         self._json(404, {"respuesta": "?"})
 
 
+CRT = os.path.expanduser("~/.config/thecat/escucha.crt")
+KEY = os.path.expanduser("~/.config/thecat/escucha.key")
+
+def certificado():
+    """TLS con certificado propio (17-dic): Let's Encrypt no sirve en una IP de la red de la casa, pero tampoco hace
+    falta: el Moto no confía en autoridades sino en la huella exacta de este certificado (la recibe por adb en pc.json).
+    Así nadie en el Wi-Fi ve la llave, las preguntas ni la ubicación, ni puede hacerse pasar por el PC."""
+    if not (os.path.exists(CRT) and os.path.exists(KEY)):
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes",
+                        "-keyout", KEY, "-out", CRT, "-days", "3650", "-subj", "/CN=thecat-pc"], check=True, capture_output=True)
+        os.chmod(KEY, 0o600)
+    return CRT, KEY
+
+def huella():
+    """SHA-256 del certificado (DER), en hex: lo que el Moto fija."""
+    import hashlib, ssl
+    return hashlib.sha256(ssl.PEM_cert_to_DER_cert(open(certificado()[0]).read())).hexdigest()
+
+
 if __name__ == "__main__":
+    import ssl
     llave()
-    http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), H).serve_forever()
+    srv = http.server.ThreadingHTTPServer(("0.0.0.0", PUERTO), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.load_cert_chain(*certificado())
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    srv.serve_forever()
