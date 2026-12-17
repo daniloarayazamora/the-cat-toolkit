@@ -122,27 +122,13 @@ def plan(texto, soc, desde):
 
 
 def libre(texto, claude=False):
-    """Pregunta libre: la IA con tus datos de los últimos 30 días."""
+    """Pregunta libre: la IA con el resumen de 30 días y lo más relevante de todo el historial del auto (conocimiento.py)."""
     corte = time.time() - 30 * 86400
     hs = [h for h in P.todos() if h["_t0"] >= corte]
     m = P.metricas(hs)
-    ult = sorted(hs, key=lambda h: h["_t0"])[-8:]
     datos = [f"- Últimos 30 días: {m['viajes']} viajes, {m['km']} km, {m['minutos']} min; frenadas bruscas: {m['frenadas']}"
              + (f" ({m['frenadas100']} cada 100 km)" if m["frenadas100"] is not None else "")
              + (f"; energía recuperada {m['regen_kwh100']} kWh cada 100 km" if m["regen_kwh100"] is not None else "") + (f"; consumo {m['kwh100']} kWh cada 100 km" if m["kwh100"] else "") + "."]
-    def viaje(h):
-        t = f"- Viaje {h['fecha']}: de {h['desde']} a {h['hasta']}, {h['km']} km, {h['minutos']} min"
-        # velocidad (17-dic: el usuario preguntó por ella y no estaba en los datos)
-        if h.get("vel_media_andando"): t += f", velocidad media andando {h['vel_media_andando']} km/h"
-        if h.get("vel_max"): t += f", máxima {h['vel_max']} km/h"
-        if h.get("segundos_sobre_limite_mas_10"):
-            t += f", {round(h['segundos_sobre_limite_mas_10'] / 60, 1)} min a más de 10 km/h sobre el límite"
-            ex = h.get("_exceso") or {}
-            if h.get("peor_exceso"): t += f" (peor: {h['peor_exceso']} km/h sobre el límite" + (f" en {ex['lugar']}, {ex['hora']}" if ex.get("lugar") else "") + ")"
-        t += f", {h['n_frenadas']} frenadas bruscas"
-        if h.get("n_aceleraciones"): t += f", {h['n_aceleraciones']} aceleraciones bruscas"
-        return t + "."
-    datos += [viaje(h) for h in ult]
     sa = P.salud()
     if sa: datos.append(f"- Capacidad estimada de la batería: {sa[-1][1]} kWh (de unos {P.NOMINAL_KWH} kWh de fábrica).")
     ini = dt.datetime.now(C.TZ).replace(day=1, hour=0, minute=0, second=0)
@@ -150,7 +136,12 @@ def libre(texto, claude=False):
     if cs:
         kwh = round(sum(c["kwh"] for c in cs), 1)
         datos.append(f"- Este mes cargaste {kwh} kWh, unos ${round(kwh * co['tarifa_kwh']):,}".replace(",", ".") + " de luz.")
-    ctx = "\n".join(datos)
+    # 17-dic (pedido del usuario): todo el historial del auto, eligiendo lo relevante para la pregunta (conocimiento.py;
+    # deja fuera bancos, boletas, ganancias, coordenadas y fotos). La IA local tiene poco espacio; Claude, bastante más.
+    import conocimiento
+    hoy = dt.datetime.now(C.TZ)
+    base = f"- Hoy es {['lunes','martes','miércoles','jueves','viernes','sábado','domingo'][hoy.weekday()]} {hoy:%d-%m-%Y}, {hoy:%H:%M}.\n" + "\n".join(datos)
+    ctx = base + "\n" + conocimiento.buscar(texto, limite=20000 if claude else 3200, base=base)
     sistema = ("Eres el copiloto de un auto eléctrico y respondes preguntas del conductor sobre sus datos. Responde en 1 a 3 frases, "
                "tuteando, cálido y directo. " + C.REGISTRO + "Usa solo los datos entregados con sus números tal cual; si no están, "
                "di que no tienes ese dato. Casi nunca en primera persona.")
