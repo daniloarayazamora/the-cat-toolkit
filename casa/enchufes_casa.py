@@ -112,6 +112,11 @@ def ciclo(e):
     car, st = devs.get(CARGADOR), lect.get(CARGADOR)
     if not car or st is None: return
     prendido, cargando = bool(st.get("18")), st.get("3") == "charger_charging"
+    # 17-dic: el auto recién enchufado = alguien llegó a la casa (casa/vigilancia.py lo toma como "estás")
+    enchufado = st.get("3") not in (None, "charger_free", "charger_free_fault")
+    if enchufado and e.get("auto_enchufado") is False:
+        e["auto_llego"] = ahora; log(f"auto enchufado ({st.get('3')}): alguien llegó")
+    e["auto_enchufado"] = enchufado
     antes = e.get("cargador_prendido"); e["cargador_prendido"] = prendido
     ocupados = [k for k in (SECADORA, COCINA) if en_uso(k)]
     if ocupados:

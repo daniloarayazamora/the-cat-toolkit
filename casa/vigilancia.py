@@ -157,6 +157,10 @@ def main():
                 e["visto"] = ahora; guardar()
         # 17-dic (el usuario: "la vigilancia era cuando no estoy"): fuera solo si el Toolkit lo avisó y no hubo latido
         # después. Antes bastaban 15 min sin latido, y el Moto dormido (de noche, en la mañana) armaba la cámara en casa
+        # 17-dic (pedido del usuario): enchufar el auto en la casa cuenta como llegar (casa/enchufes_casa.py anota la hora)
+        try: llego = json.load(open(os.path.join(HOME, "casa/estado.json"))).get("auto_llego", 0)
+        except Exception: llego = 0
+        if llego > e["visto"]: e["visto"] = llego; log("el auto se enchufó: estás en casa"); guardar()
         en_casa = not (e.get("fuera", 0) > e["visto"])
         # Alguien con Mini Cat en casa: latido hace < 15 min, o (dormido) responde al ping; se olvida tras 12 h sin verlo
         for ip, p in list(e.get("presentes", {}).items()):
