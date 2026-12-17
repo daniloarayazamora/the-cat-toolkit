@@ -104,6 +104,8 @@ class Robo(private val s: CamService, private val h: Handler) : SensorEventListe
     val activo get() = prefs.getBoolean("robo", false)
     @Volatile var tomadoAt = 0L; private set
     @Volatile var enchufado = true; private set
+    /** % de batería (-1 si no se sabe). */
+    @Volatile var bateria = -1; private set
     @Volatile var pasos = 0; private set
     @Volatile var lux = 100f; private set
     @Volatile var cerca = false; private set
@@ -118,15 +120,21 @@ class Robo(private val s: CamService, private val h: Handler) : SensorEventListe
     private val sm = s.getSystemService(SensorManager::class.java)
     private val am = s.getSystemService(AudioManager::class.java)
 
+    private fun pct(i: Intent): Int {
+        val l = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1); val e = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        return if (l < 0 || e <= 0) -1 else l * 100 / e
+    }
+
     fun iniciar() {
         Dueno.preparar(s) { s.log(it) }
         listOf(Sensor.TYPE_ACCELEROMETER, Sensor.TYPE_STEP_DETECTOR, Sensor.TYPE_LIGHT, Sensor.TYPE_PROXIMITY).forEach { t ->
             sm.getDefaultSensor(t)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, h) }
         }
         val bat = s.registerReceiver(object : BroadcastReceiver() {
-            override fun onReceive(c: Context, i: Intent) { enchufado = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0; revisar() }
+            override fun onReceive(c: Context, i: Intent) { enchufado = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0; bateria = pct(i); revisar() }
         }, IntentFilter(Intent.ACTION_BATTERY_CHANGED), null, h)
         enchufado = (bat?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 1) != 0
+        bat?.let { bateria = pct(it) }
         if (activo) h.post { arrancar() }
     }
 

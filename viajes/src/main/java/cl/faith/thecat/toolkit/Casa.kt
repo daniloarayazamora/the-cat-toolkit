@@ -167,8 +167,11 @@ class CasaActivity : Activity() {
 
     private fun render() {
         list.removeAllViews()
-        list.addView(TextView(this).apply { textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD); text = "🏠 Casa" })
         val e = Casa.estado(this)
+        // batería del teléfono de la casa (informa al cambiar de tramo de 10 % o al enchufarse/desenchufarse)
+        val bat = e?.optInt("bateria", -1) ?: -1
+        val icono = when { bat < 0 -> ""; e?.optBoolean("enchufado", true) == true -> "   ⚡ $bat %"; bat < 20 -> "   🪫 $bat %"; else -> "   🔋 $bat %" }
+        list.addView(TextView(this).apply { textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD); text = "🏠 Casa$icono" })
         val hora = SimpleDateFormat("dd-MM HH:mm", Locale.getDefault())
         list.addView(TextView(this).apply {
             textSize = 15f; setPadding(0, 16, 0, 16)

@@ -139,7 +139,7 @@ class CamService : Service() {
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"
         }
-        return "{\"robo\":${robo.activo},\"tomado\":${robo.tomadoAt},\"enchufado\":${robo.enchufado},\"pasos\":${robo.pasos}," +
+        return "{\"robo\":${robo.activo},\"tomado\":${robo.tomadoAt},\"enchufado\":${robo.enchufado},\"bateria\":${robo.bateria},\"pasos\":${robo.pasos}," +
             "\"lux\":${robo.lux},\"cerca\":${robo.cerca},\"dueno\":${Dueno.es(this)},\"clave\":${prefs.getString("clave", null) != null}," +
             "\"desactivado_por\":${robo.desactivadoPor?.let { "\"$it\"" } ?: "null"}," +
             "\"armado\":$armado,\"camara\":${cam != null},\"ultimo_mov\":$ultimoMov,\"fotos\":$fotos," +

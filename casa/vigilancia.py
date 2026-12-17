@@ -191,11 +191,14 @@ def main():
                     moto("casa_foto", {"url": r["url"], "hora_txt": hora, "nombre": f})   # para la lista del Toolkit, sin notificación
             except Exception as x: log(f"no pude subir {f} ({x})"); break
         # 5) informe al Toolkit cuando algo cambia (o cada 6 h)
-        resumen = (armar, en_casa, e["modo"], bool(st) and not st.get("error"))
+        bat = (st or {}).get("bateria", -1); enchufado = (st or {}).get("enchufado", True)
+        # la batería informa cuando cambia de tramo de 10 % o se enchufa/desenchufa
+        resumen = (armar, en_casa, e["modo"], bool(st) and not st.get("error"), bat // 10 if bat >= 0 else -1, enchufado)
         if resumen != informado or ahora - ultimo_informe > 6 * 3600:
             try:
                 moto("casa_estado", {"armado": armar, "en_casa": en_casa, "modo": e["modo"], "camara_ok": bool(st) and not st.get("error"),
-                                     "ip": mi_ip(), "carpeta": e.get("carpeta_url") or "", "ultimo_mov": (st or {}).get("ultimo_mov", 0)})
+                                     "ip": mi_ip(), "carpeta": e.get("carpeta_url") or "", "ultimo_mov": (st or {}).get("ultimo_mov", 0),
+                                     "bateria": bat, "enchufado": enchufado})
                 informado, ultimo_informe = resumen, ahora
             except Exception as x: log(f"no pude informar ({x})")
 
