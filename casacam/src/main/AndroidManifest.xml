@@ -27,6 +27,10 @@
             android:screenOrientation="nosensor" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
         <service android:name=".CamService" android:exported="false"
             android:foregroundServiceType="camera|microphone|location" />
+        <!-- Filtro de llamadas (17-dic): solo Moto y Sidekick -->
+        <service android:name=".Portero" android:exported="true" android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter><action android:name="android.telecom.CallScreeningService" /></intent-filter>
+        </service>
         <receiver android:name=".Admin" android:exported="true" android:permission="android.permission.BIND_DEVICE_ADMIN">
             <meta-data android:name="android.app.device_admin" android:resource="@xml/admin" />
             <intent-filter><action android:name="android.app.action.DEVICE_ADMIN_ENABLED" /></intent-filter>

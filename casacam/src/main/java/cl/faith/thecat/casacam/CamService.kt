@@ -134,6 +134,11 @@ class CamService : Service() {
             "foto" -> h.post { fotoAhora() }
             "giro" -> p.getOrNull(1)?.toIntOrNull()?.let { prefs.edit().putInt("giro", ((it % 360) + 360) % 360).apply() }
             "estado" -> {}
+            // Números que pueden llamar (Moto y Sidekick), separados por coma; sin argumento dice cuántos hay
+            "llamadas" -> {
+                p.getOrNull(1)?.let { prefs.edit().putString("llamadas_ok", it).apply() }
+                return "{\"llamadas_ok\":${Portero.lista(this).size}}"
+            }
             "bloquear" -> return Dueno.bloquear(this, ::log)?.let { "{\"pin\":\"$it\"}" } ?: "{\"error\":\"no se pudo\"}"
             "desbloquear" -> { Dueno.desbloquear(this, ::log); return "{\"pin\":${Dueno.pin(this)?.let { "\"$it\"" } ?: "null"}}" }
             "robo" -> if (p.getOrNull(1) == "1") robo.activar("orden") else robo.desactivar("orden")
