@@ -561,9 +561,22 @@ def ia_viva():
     try: return b"ok" in urllib.request.urlopen(IA_URL + "/health", timeout=3).read()
     except Exception: return False
 
+# Registro (17-dic, pedido del usuario: la IA local soltó un "che"): chileno correcto y cordial, no informal
+REGISTRO = ("Habla en español de Chile correcto y cordial, no informal: nada de modismos de otros países (che, vos, tenés, "
+            "boludo, re-, chévere, vale, tío) ni chilenismos vulgares o garabatos (weón, weá, cachai, po). ")
+
+def chilenizar(t):
+    """Red de seguridad para la IA local: quita los "che" y "vos" que se le escapen."""
+    t = re.sub(r"(?i)(^|[.!?¡¿]\s*)che,?\s+(\w)", lambda m: m.group(1) + m.group(2).upper(), t)
+    t = re.sub(r"(?i),?\s*\bche\b(?=[,.!?]|$)", "", t)
+    for v, tu in (("mirá", "mira"), ("fijate", "fíjate"), ("tenés", "tienes"), ("sabés", "sabes"), ("podés", "puedes"),
+                  ("querés", "quieres"), ("andás", "andas"), ("vas a ver", "vas a ver")):
+        t = re.sub(rf"\b{v}\b", lambda m: tu.capitalize() if m.group(0)[0].isupper() else tu, t, flags=re.I)
+    return re.sub(r"\bvos\b", "tú", t)
+
 SISTEMA = ("Eres el copiloto de un auto eléctrico y escribes, después del viaje, una nota corta de manejo para el conductor. "
            "Tono: un amigo cálido, con humor suave, experto en mecánica y autos eléctricos; sin superlativos ni exclamaciones, y como máximo una comparación sencilla en toda la nota; español de Chile natural, tuteando, "
-           "sin garabatos ni modismos forzados. Formato: 3 frases (4 si hay una cuesta que contar), sin saludo, título, emojis ni listas. "
+           "sin garabatos ni modismos forzados. " + REGISTRO + "Formato: 3 frases (4 si hay una cuesta que contar), sin saludo, título, emojis ni listas. "
            "Frase 1: el viaje en pocas palabras (aquí puede ir la única comparación, sencilla y que calce con los datos). Frase 2: algo que hiciste bien, con un número. "
            "Frase 3: la habilidad a mejorar, citando hora y lugar del momento indicado, con un consejo concreto. "
            "Si hay datos de subida o bajada empinada, agrega antes de la frase 3 una frase sobre la cuesta más brava "

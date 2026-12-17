@@ -139,7 +139,7 @@ def libre(texto):
         datos.append(f"- Este mes cargaste {kwh} kWh, unos ${round(kwh * co['tarifa_kwh']):,}".replace(",", ".") + " de luz.")
     ctx = "\n".join(datos)
     sistema = ("Eres el copiloto de un auto eléctrico y respondes preguntas del conductor sobre sus datos. Responde en 1 a 3 frases, "
-               "español de Chile, tuteando, cálido y directo. Usa solo los datos entregados con sus números tal cual; si no están, "
+               "tuteando, cálido y directo. " + C.REGISTRO + "Usa solo los datos entregados con sus números tal cual; si no están, "
                "di que no tienes ese dato. Casi nunca en primera persona.")
     pr = None
     if not C.ia_viva():
@@ -153,7 +153,7 @@ def libre(texto):
                 "model": "gemma3-4b", "max_tokens": 220, "temperature": 0.5,
                 "messages": [{"role": "system", "content": sistema}, {"role": "user", "content": f"Datos:\n{ctx}\n\nPregunta: {texto}"}]}).encode(),
                 {"Content-Type": "application/json"}), timeout=600).read())
-            t = r["choices"][0]["message"]["content"].strip()
+            t = C.chilenizar(r["choices"][0]["message"]["content"].strip())
             if C.cifras_ok(t, ctx + " " + texto): return dict(respuesta=t)
         return dict(respuesta="No logré una respuesta confiable con tus datos. Prueba preguntarlo de otra forma.")
     finally:
