@@ -208,6 +208,14 @@ class CasaActivity : Activity() {
                 runOnUiThread { Toast.makeText(this, err?.let { "No se pudo: $it" } ?: ok, Toast.LENGTH_LONG).show() }
             }
         }
+        // Videollamada con la casa (17-dic): Jitsi en una sala fija de nombre secreto; la casa entra sola y lo pone en la tele
+        list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD); text = "📞 Videollamada" })
+        list.addView(Button(this).apply { text = "📞 Llamar a la casa"; isAllCaps = false
+            setOnClickListener {
+                enviar("llamar", "Llamando: la casa entra en ~1 min y te ve en la tele")
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://meet.jit.si/thecat-" + Fcm.sign("sala").take(16))))
+            } })
+        list.addView(Button(this).apply { text = "Colgar en la casa"; isAllCaps = false; setOnClickListener { enviar("colgar", "Orden enviada: colgar") } })
         list.addView(Button(this).apply { text = "Activar alarma"; isAllCaps = false
             setOnClickListener { AlertDialog.Builder(context).setMessage("¿Hacer sonar la alarma de robo en el teléfono de la casa?")
                 .setPositiveButton("Activar") { _, _ -> enviar("robo1", "Orden enviada: alarma") }.setNegativeButton("No", null).show() } })

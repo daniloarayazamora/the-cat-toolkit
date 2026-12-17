@@ -91,6 +91,135 @@ def abrir_enlace(url):
     en_tele("ssap://system.launcher/open", {"target": url}); return "Abierto en la tele."
 
 
+# ---------------------------------------------------------------- videollamada (17-dic, pedido del usuario)
+# Jitsi Meet (app org.jitsi.meet): sala fija con nombre secreto (derivado de shareKey, igual que en el Toolkit). El teléfono
+# entra como "Casa" sin pantalla previa, prende micrófono y cámara de atrás y transmite su pantalla a la tele (Chromecast
+# integrado). Los toques los hace por adb a sí mismo (depuración inalámbrica; la app casacam la mantiene prendida).
+SALA = "thecat-" + hmac.new(CLAVE, b"sala", hashlib.sha256).hexdigest()[:16]
+LLAMADA = os.path.join(HOME, "casa/llamada")          # mientras existe, la vigilancia no usa la cámara
+PUERTO_ADB = os.path.join(HOME, "casa/adb_puerto")
+MAX_LLAMADA_S = 2 * 3600
+llamada = {"hilo": None, "fin": 0}
+
+def _adb(*a, timeout=20):
+    import subprocess
+    dev = open(PUERTO_ADB).read().strip() if os.path.exists(PUERTO_ADB) else ""
+    return subprocess.run(["adb", "-s", dev, *a], capture_output=True, text=True, timeout=timeout).stdout
+
+def _adb_ok(p):
+    import subprocess
+    try: return subprocess.run(["adb", "-s", f"127.0.0.1:{p}", "shell", "echo", "ok"], capture_output=True, text=True, timeout=8).stdout.strip() == "ok"
+    except Exception: return False
+
+def adb_listo():
+    """adb a sí mismo: prueba el puerto guardado; si no, busca el de la depuración inalámbrica entre 30000 y 50000."""
+    import subprocess
+    if os.path.exists(PUERTO_ADB):
+        try:
+            if _adb("shell", "echo", "ok", timeout=8).strip() == "ok": return True
+        except Exception: pass
+    for p in range(30000, 50000):
+        s = socket.socket(); s.settimeout(0.02)
+        abierto = s.connect_ex(("127.0.0.1", p)) == 0; s.close()
+        if not abierto: continue
+        try: r = subprocess.run(["adb", "connect", f"127.0.0.1:{p}"], capture_output=True, text=True, timeout=6).stdout
+        except Exception: continue
+        if "connected to" not in r or _adb_ok(p) is False:
+            subprocess.run(["adb", "disconnect", f"127.0.0.1:{p}"], capture_output=True, timeout=6); continue
+        open(PUERTO_ADB, "w").write(f"127.0.0.1:{p}"); return True
+    return False
+
+def _pantalla():
+    """Elementos visibles: [(texto o descripción, (x, y))]."""
+    _adb("shell", "uiautomator", "dump", "/sdcard/ui_casa.xml", timeout=30)
+    x = _adb("shell", "cat", "/sdcard/ui_casa.xml")
+    out = []
+    for m in re.finditer(r'<node [^>]*?(?:text="([^"]*)")[^>]*?content-desc="([^"]*)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x):
+        t = m.group(1) or m.group(2)
+        if t: out.append((t, ((int(m.group(3)) + int(m.group(5))) // 2, (int(m.group(4)) + int(m.group(6))) // 2)))
+    return out
+
+def _tocar(etiqueta, intentos=6, espera=2.0):
+    for _ in range(intentos):
+        for t, (x, y) in _pantalla():
+            if re.search(etiqueta, t, re.I): _adb("shell", "input", "tap", str(x), str(y)); return True
+        time.sleep(espera)
+    return False
+
+def transmitir_a_tele():
+    _adb("shell", "am", "start", "-f", "0x10008000", "-a", "android.settings.CAST_SETTINGS")
+    if not _tocar(r"^\[LG\]", intentos=10): raise RuntimeError("el teléfono no encontró la tele para transmitir")
+    _tocar(r"^Comenzar ahora$", intentos=5)
+    time.sleep(4)
+    _adb("shell", "monkey", "-p", "org.jitsi.meet", "-c", "android.intent.category.LAUNCHER", "1")
+
+def llamar():
+    if llamada["hilo"] and llamada["hilo"].is_alive(): return "ya hay una llamada"
+    def hilo():
+        try:
+            open(LLAMADA, "w").write(str(time.time()))
+            try:
+                import cam; cam.orden("armar 0")
+            except Exception: pass
+            despertar()
+            if not adb_listo(): raise RuntimeError("sin adb a mí mismo (¿depuración inalámbrica apagada?)")
+            _adb("shell", "input", "keyevent", "KEYCODE_WAKEUP"); _adb("shell", "wm", "dismiss-keyguard")
+            url = (f"https://meet.jit.si/{SALA}#config.prejoinConfig.enabled=false&config.prejoinPageEnabled=false"
+                   "&config.startWithAudioMuted=false&config.startWithVideoMuted=false&userInfo.displayName=%22Casa%22")
+            _adb("shell", "am", "start", "-a", "android.intent.action.VIEW", "-d", f"'{url}'", "org.jitsi.meet")
+            # espera a estar dentro: la sala de espera dice "Lobby" / "Pidiendo entrar"; dentro ya no (lecturas vacías no cuentan)
+            dentro = False
+            for _ in range(60):
+                time.sleep(5)
+                p = [t for t, _ in _pantalla()]
+                if any(t == "No volver a mostrar" for t in p): _tocar("^No volver a mostrar$", 1)
+                if p and not any(t == "Lobby" or t.startswith("Pidiendo entrar") for t in p): dentro = True; break
+            if not dentro: raise RuntimeError("nadie me dejó entrar a la sala en 5 min")
+            # La barra de Jitsi no se deja leer: posiciones fijas (pantalla horizontal 2300×1080). Desde la sala de espera
+            # se entra con micrófono y cámara apagados: un toque a cada uno, y la cámara de atrás (mira al living)
+            time.sleep(3)
+            for x, y, pausa in ((1150, 400, 1.5), (490, 1000, 1.5), (678, 1000, 4), (1953, 80, 2)):
+                _adb("shell", "input", "tap", str(x), str(y)); time.sleep(pausa)
+            _adb("shell", "media", "volume", "--stream", "3", "--set", "15")
+            transmitir_a_tele()
+            log("videollamada: dentro y en la tele"); avisar_moto("📞 La casa está en la llamada (y en la tele).")
+            fin = time.time() + MAX_LLAMADA_S
+            # termina sola cuando Jitsi suelta la cámara (reunión terminada para todos, o sacaron a "Casa") o tras 2 h
+            sin_camara = solo = 0
+            while os.path.exists(LLAMADA) and time.time() < fin:
+                time.sleep(10)
+                try:
+                    d = _adb("shell", "dumpsys", "media.camera")
+                    usa = "org.jitsi.meet" in d.split("Active Camera Clients:", 1)[-1].split("]", 1)[0]
+                except Exception: usa = True
+                sin_camara = 0 if usa else sin_camara + 1
+                if sin_camara >= 2: log("videollamada: Jitsi soltó la cámara, la reunión terminó"); break
+                # "Abrir el panel de participantes. N participantes": si "Casa" queda sola 1 min, cuelga
+                try: n = next((int(m.group(1)) for t, _ in _pantalla() for m in [re.search(r"(\d+) participantes", t)] if m), None)
+                except Exception: n = None
+                if n == 1: solo += 1
+                elif n: solo = 0
+                if n == 1 and solo >= 6: log("videollamada: quedé sola, cuelgo"); break
+        except Exception as x:
+            log(f"videollamada: {x}"); avisar_moto(f"📞 No pude entrar a la llamada: {x}")
+        finally:
+            colgar(aviso=True)
+    llamada["hilo"] = threading.Thread(target=hilo, daemon=True); llamada["hilo"].start()
+    return "llamando"
+
+def colgar(aviso=True):
+    try: os.remove(LLAMADA)
+    except FileNotFoundError: pass
+    try: _adb("shell", "am", "force-stop", "org.jitsi.meet")
+    except Exception: pass
+    try:
+        ws = tele.conectar(espera_enlace=10); tele.pedir(ws, "ssap://system/turnOff"); ws.close()
+    except Exception: pass
+    log("videollamada: colgada")
+    if aviso: avisar_moto("📞 Colgué en la casa.")
+    return "colgada"
+
+
 def avisar_moto(texto):
     try:
         import orden_sidekick as o
@@ -153,6 +282,8 @@ class H(http.server.BaseHTTPRequestHandler):
                 d = json.loads(self.rfile.read(n))
                 threading.Thread(target=desde_drive, args=(d,), daemon=True).start()
                 msg = "recibido"
+            elif self.path.startswith("/llamar"): msg = llamar()
+            elif self.path.startswith("/colgar"): msg = colgar()
             elif self.path.startswith("/enlace"):
                 url = self.rfile.read(n).decode().strip(); log(f"enlace: {url[:80]}")
                 msg = abrir_enlace(url)

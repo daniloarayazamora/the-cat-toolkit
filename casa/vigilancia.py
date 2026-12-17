@@ -91,6 +91,17 @@ def revisar_ordenes(e, log):
     if mejor:
         orden, ts = mejor
         e["orden_ts"] = ts
+        if orden in ("llamar", "colgar"):
+            ts2 = str(int(time.time() * 1000))
+            req = urllib.request.Request("http://127.0.0.1:8093/" + orden, data=b"", method="POST", headers={
+                "X-Ts": ts2, "X-Firma": hmac.new(CLAVE, f"tele.{ts2}".encode(), hashlib.sha256).digest()[:12].hex()})
+            try: r = urllib.request.urlopen(req, timeout=15).read().decode()
+            except Exception as x: r = str(x)
+            log(f"orden del Toolkit: {orden} → {r[:80]}")
+            for i in hechas:
+                try: _post({"papelera": {"id": i}})
+                except Exception: pass
+            return
         if orden in ("robo1", "robo0"): r = cam.orden("robo " + orden[-1])
         elif orden.startswith("clave"): r = cam.orden("clave " + orden[5:])
         else: r = "desconocida"
@@ -132,6 +143,9 @@ def main():
                 e["visto"] = ahora; guardar()
         en_casa = ahora - e["visto"] < AUSENTE_S
         armar = e["modo"] == "siempre" or (e["modo"] == "auto" and not en_casa)
+        # durante una videollamada la cámara es de Jitsi (casa/tele_casa.py deja ~/casa/llamada; a lo más 3 h)
+        llam = os.path.join(HOME, "casa/llamada")
+        if os.path.exists(llam) and ahora - os.path.getmtime(llam) < 3 * 3600: armar = False
         # 3) la cámara: que esté viva y en el estado correcto
         try:
             st = json.loads(cam.orden("estado"))
@@ -177,7 +191,7 @@ def main():
                 moto("casa", {"texto": f"Alarma de robo desactivada ({(st or {}).get('desactivado_por') or 'sin dato'})."})
         except Exception as x: log(f"robo: {x}")
         # 3c) órdenes del Toolkit (Drive)
-        if ahora - ultimo_orden > (20 if robo else 60):
+        if ahora - ultimo_orden > (20 if robo else 30):
             ultimo_orden = ahora
             try: revisar_ordenes(e, log); guardar()
             except Exception as x: log(f"órdenes: {x}")
