@@ -134,6 +134,8 @@ class CamService : Service() {
             "foto" -> h.post { fotoAhora() }
             "giro" -> p.getOrNull(1)?.toIntOrNull()?.let { prefs.edit().putInt("giro", ((it % 360) + 360) % 360).apply() }
             "estado" -> {}
+            "bloquear" -> return Dueno.bloquear(this, ::log)?.let { "{\"pin\":\"$it\"}" } ?: "{\"error\":\"no se pudo\"}"
+            "desbloquear" -> { Dueno.desbloquear(this, ::log); return "{\"pin\":${Dueno.pin(this)?.let { "\"$it\"" } ?: "null"}}" }
             "robo" -> if (p.getOrNull(1) == "1") robo.activar("orden") else robo.desactivar("orden")
             "clave" -> { val k = p.getOrNull(1) ?: ""; if (!Silbido.claveValida(k)) return "{\"error\":\"clave: 6 de 0/1, no todos iguales\"}"; prefs.edit().putString("clave", k).apply() }
             "ubic" -> return "[" + robo.sacarUbicaciones().joinToString(",") + "]"
@@ -151,7 +153,7 @@ class CamService : Service() {
             "eventos" -> return synchronized(eventos) { org.json.JSONArray(eventos.toList()).toString().also { eventos.clear() } }
             else -> return "{\"error\":\"orden desconocida\"}"
         }
-        return "{\"robo\":${robo.activo},\"tomado\":${robo.tomadoAt},\"enchufado\":${robo.enchufado},\"bateria\":${robo.bateria},\"pasos\":${robo.pasos}," +
+        return "{\"pin\":${Dueno.pin(this)?.let { "\"$it\"" } ?: "null"},\"robo\":${robo.activo},\"tomado\":${robo.tomadoAt},\"enchufado\":${robo.enchufado},\"bateria\":${robo.bateria},\"pasos\":${robo.pasos}," +
             "\"lux\":${robo.lux},\"cerca\":${robo.cerca},\"dueno\":${Dueno.es(this)},\"clave\":${prefs.getString("clave", null) != null}," +
             "\"desactivado_por\":${robo.desactivadoPor?.let { "\"$it\"" } ?: "null"}," +
             "\"armado\":$armado,\"camara\":${cam != null},\"ultimo_mov\":$ultimoMov,\"fotos\":$fotos," +

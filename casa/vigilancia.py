@@ -162,6 +162,12 @@ def main():
             log(f"la cámara no responde ({x}): la abro")
             subprocess.run(["am", "start", "-n", "cl.faith.thecat.casacam/.MainActivity"], capture_output=True); time.sleep(5)
         robo = bool(st and st.get("robo"))
+        # PIN de emergencia: la app lo pone al entrar en modo robo (el teléfono no tiene clave); se lo mando al Moto, sin log
+        pin = st.get("pin") if st else None
+        if pin and e.get("pin_avisado") != pin:
+            try: moto("casa_robo", {"texto": f"🔒 Bloqueé el teléfono de la casa con PIN {pin} (se quita al desactivar la alarma de robo)."}); e["pin_avisado"] = pin; guardar(); log("PIN de emergencia avisado al Moto")
+            except Exception as x: log(f"no pude avisar el PIN: {x}")
+        elif not pin and e.get("pin_avisado"): e.pop("pin_avisado"); guardar()
         # 3b) modo robo: avisos, ubicaciones
         try:
             if st and st.get("tomado", 0) > e.get("tomado_avisado", 0) and not robo:

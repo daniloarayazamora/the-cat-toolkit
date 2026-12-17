@@ -11,8 +11,8 @@ android {
         applicationId = "cl.faith.thecat.casacam"
         minSdk = 30
         targetSdk = 30          // el teléfono tiene Android 11; sin las restricciones de servicios de Android 12+
-        versionCode = 5
-        versionName = "2.3"
+        versionCode = 6
+        versionName = "2.4"
     }
 
     compileOptions {

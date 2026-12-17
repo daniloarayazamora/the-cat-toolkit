@@ -49,10 +49,17 @@ def props():
 CLAVE = base64.b64decode(props()["minicat.shareKey"])
 
 
+usadas = {}   # firmas ya aceptadas (ts → hora): cada orden vale una sola vez, así no sirve repetir una copiada de la red
+
 def firma_ok(ts, s):
     try: viejo = abs(time.time() * 1000 - int(ts)) > 5 * 60_000
     except Exception: return False
-    return not viejo and hmac.compare_digest(hmac.new(CLAVE, f"tele.{ts}".encode(), hashlib.sha256).digest()[:12].hex(), s or "")
+    if viejo or ts in usadas or not hmac.compare_digest(hmac.new(CLAVE, f"tele.{ts}".encode(), hashlib.sha256).digest()[:12].hex(), s or ""):
+        return False
+    ahora = time.time()
+    for k in [k for k, t in usadas.items() if ahora - t > 600]: del usadas[k]
+    usadas[ts] = ahora
+    return True
 
 
 def mi_ip():

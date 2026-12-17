@@ -75,6 +75,45 @@ object Dueno {
                 d.setPermissionGrantState(a, "com.termux", p, DevicePolicyManager.PERMISSION_GRANT_STATE_GRANTED)
         }.onFailure { log("permiso de Termux: $it") }
         adbWifi(c, log)
+        prepararPin(c, log)
+    }
+
+    // PIN de emergencia (17-dic, revisión de seguridad): el teléfono no tiene clave para que la videollamada entre sola; si
+    // se lo llevan (modo robo), la app le pone un PIN al azar y bloquea la pantalla, y Termux se lo manda al Moto. Funciona
+    // sin Wi-Fi ni adb. Requiere un token de reinicio de clave, que se activa solo mientras el teléfono no tiene clave.
+    private fun token(c: Context): ByteArray {
+        val p = c.getSharedPreferences("dueno", 0)
+        p.getString("rpt", null)?.let { return android.util.Base64.decode(it, 0) }
+        val t = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        p.edit().putString("rpt", android.util.Base64.encodeToString(t, android.util.Base64.NO_WRAP)).apply()
+        return t
+    }
+    private fun prepararPin(c: Context, log: (String) -> Unit) = runCatching {
+        val d = dpm(c); val a = admin(c)
+        if (!d.isResetPasswordTokenActive(a)) { d.setResetPasswordToken(a, token(c)); log("PIN de emergencia: token ${if (d.isResetPasswordTokenActive(a)) "activo" else "pendiente"}") }
+    }.onFailure { log("PIN de emergencia: $it") }
+
+    /** Pone un PIN de 6 dígitos al azar y bloquea; lo devuelve (o null si no se pudo). */
+    fun bloquear(c: Context, log: (String) -> Unit): String? {
+        if (!es(c)) return null
+        val d = dpm(c); val a = admin(c)
+        val pin = (0 until 6).map { java.security.SecureRandom().nextInt(10) }.joinToString("")
+        return runCatching {
+            if (!d.resetPasswordWithToken(a, pin, token(c), 0)) error("token no activo")
+            c.getSharedPreferences("dueno", 0).edit().putString("pin", pin).apply()
+            d.lockNow(); log("PIN de emergencia puesto y pantalla bloqueada"); pin
+        }.onFailure { log("PIN de emergencia: $it") }.getOrNull()
+    }
+
+    fun pin(c: Context): String? = c.getSharedPreferences("dueno", 0).getString("pin", null)
+
+    /** Quita el PIN (vuelve a sin clave, para que la videollamada entre sola). */
+    fun desbloquear(c: Context, log: (String) -> Unit) {
+        if (!es(c) || pin(c) == null) return
+        runCatching {
+            if (!dpm(c).resetPasswordWithToken(admin(c), null, token(c), 0)) error("token no activo")
+            c.getSharedPreferences("dueno", 0).edit().remove("pin").apply(); log("PIN de emergencia quitado")
+        }.onFailure { log("PIN de emergencia: $it") }
     }
 
     /** Depuración inalámbrica siempre prendida (Android la apaga al reiniciar o al cambiar de red): adb de respaldo sin tocar el teléfono. */
@@ -233,7 +272,7 @@ class Robo(private val s: CamService, private val h: Handler) : SensorEventListe
         prefs.edit().putBoolean("robo", true).putLong("robo_desde", System.currentTimeMillis()).apply()
         desactivadoPor = null
         s.log("robo: ALARMA ($por)")
-        h.post { arrancar() }
+        h.post { arrancar(); Dueno.bloquear(s, s::log) }
     }
 
     fun desactivar(por: String) {
@@ -241,7 +280,7 @@ class Robo(private val s: CamService, private val h: Handler) : SensorEventListe
         prefs.edit().putBoolean("robo", false).apply()
         desactivadoPor = por; tomadoAt = 0; base = null
         s.log("robo: desactivada ($por)")
-        h.post { detener() }
+        h.post { detener(); Dueno.desbloquear(s, s::log) }
     }
 
     // ---------- alarma ----------
