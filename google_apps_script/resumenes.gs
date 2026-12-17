@@ -142,8 +142,8 @@ function detallePorMes(viajes, cargas, anio, hasta) {
     if (v.n === 0 && c.n === 0) continue;   // sin datos ese mes
     const bg = k++ % 2 ? '#fafbfc' : '#ffffff';
     filasHtml += `<tr style="background:${bg}"><td style="${TD}">${MESES[m].charAt(0).toUpperCase() + MESES[m].slice(1)}</td>` +
-      `<td style="${TD}text-align:right">${n1(v.km)} km</td><td style="${TD}text-align:right">${n1(v.kwh)} kWh</td>` +
-      `<td style="${TD}text-align:right">${n1(c.kwh)} kWh</td></tr>`;
+      `<td style="${TD}text-align:right;white-space:nowrap">${n1(v.km)} km</td><td style="${TD}text-align:right;white-space:nowrap">${n1(v.kwh)} kWh</td>` +
+      `<td style="${TD}text-align:right;white-space:nowrap">${n1(c.kwh)} kWh</td></tr>`;
   }
   return seccion('📅 Por mes') + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${TABLA}">` +
     `<tr style="background:${GRIS_FONDO}"><th style="${TH}text-align:left">Mes</th><th style="${TH}">Recorrido</th>` +
@@ -154,8 +154,8 @@ function detallePorMes(viajes, cargas, anio, hasta) {
 
 const AZUL = '#1a73e8', VERDE = '#1e8e3e', ROJO = '#d93025', TINTA = '#202124', GRIS = '#80868b', GRIS_FONDO = '#f1f3f4', BORDE = '#e3e6ea';
 const TABLA = `border-collapse:collapse;font-size:12px;border:1px solid ${BORDE};border-radius:8px;overflow:hidden`;
-const TH = `padding:6px 8px;font-size:11px;white-space:nowrap;font-weight:600;color:${GRIS};text-align:right;border-bottom:1px solid ${BORDE}`;
-const TD = `padding:5px 8px;white-space:nowrap;border-bottom:1px solid ${BORDE};color:${TINTA};`;
+const TH = `padding:6px 6px;font-size:11px;white-space:nowrap;font-weight:600;color:${GRIS};text-align:right;border-bottom:1px solid ${BORDE}`;
+const TD = `padding:5px 6px;border-bottom:1px solid ${BORDE};color:${TINTA};`;
 
 /** Fondo gris, tarjeta blanca de 600 px y encabezado oscuro con 3 cifras destacadas [título, valor, detalle, color]. */
 function cabecera(nombre, prueba, kpis) {
@@ -163,13 +163,13 @@ function cabecera(nombre, prueba, kpis) {
     `<div style="font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:#aab4c8">${k[0]}</div>` +
     `<div style="font-size:18px;font-weight:700;color:${k[3] ? (k[3] === VERDE ? '#81c995' : '#f28b82') : '#ffffff'};margin:4px 0 2px">${k[1]}</div>` +
     `<div style="font-size:12px;color:#aab4c8">${k[2]}</div></td>`).join('<td width="8"></td>');
-  return `<div style="background:#eef0f3;padding:12px 0;overflow-x:auto;font-family:Arial,Helvetica,sans-serif;color:${TINTA}">` +
-    `<table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="width:600px;min-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid ${BORDE}">` +
-    `<tr><td style="background:#1f2a44;padding:16px 18px">` +
+  return `<div style="background:#eef0f3;padding:8px 0;font-family:Arial,Helvetica,sans-serif;color:${TINTA}">` +
+    `<table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid ${BORDE}">` +
+    `<tr><td style="background:#1f2a44;padding:14px 12px">` +
     `<div style="font-size:13px;color:#aab4c8">🐱 The Cat${prueba ? ' · <span style="color:#fdd663">correo de prueba, datos hasta hoy</span>' : ''}</div>` +
     `<div style="font-size:18px;font-weight:700;color:#ffffff;margin:2px 0 12px">${nombre.charAt(0).toUpperCase() + nombre.slice(1)}</div>` +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${celdas}</tr></table></td></tr>` +
-    `<tr><td style="padding:2px 18px 18px">`;
+    `<tr><td style="padding:2px 10px 14px">`;
 }
 
 function pie(texto) {
@@ -193,8 +193,8 @@ function tabla(titulo, columnas, filasHtml) {
  */
 function fila(nombre, actual, anterior, a, b, bueno, destacada) {
   return `<tr style="background:${destacada ? '#f8f9fa' : '#ffffff'}"><td style="${TD}">${nombre}</td>` +
-    `<td style="${TD}text-align:right;font-weight:700">${actual}</td>` +
-    `<td style="${TD}text-align:right;color:${GRIS}">${anterior}</td>` +
+    `<td style="${TD}text-align:right;font-weight:700;white-space:nowrap">${actual}</td>` +
+    `<td style="${TD}text-align:right;color:${GRIS};white-space:nowrap">${anterior}</td>` +
     `<td style="${TD}text-align:right;white-space:nowrap">${cambio(a, b, bueno)}</td></tr>`;
 }
 
@@ -212,7 +212,7 @@ function cambio(a, b, bueno) {
 /** Totales desde el comienzo: tabla de dos columnas y una nota. */
 function totales(pares, nota) {
   const filasHtml = pares.filter(Boolean).map((p, k) => `<tr style="background:${k % 2 ? '#fafbfc' : '#ffffff'}">` +
-    `<td style="${TD}">${p[0]}</td><td style="${TD}text-align:right;font-weight:700">${p[1]}</td></tr>`).join('');
+    `<td style="${TD}">${p[0]}</td><td style="${TD}text-align:right;font-weight:700;white-space:nowrap">${p[1]}</td></tr>`).join('');
   return seccion('📈 Desde el comienzo') + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${TABLA}">${filasHtml}</table>` +
     `<p style="font-size:12px;color:${GRIS};margin:6px 0 0">${nota}</p>`;
 }
