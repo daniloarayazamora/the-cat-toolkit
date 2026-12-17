@@ -54,6 +54,9 @@ object Resaltos {
     }
 
     private const val WHEELBASE_M = 2.39
+    const val ENTRE_EJES_M = WHEELBASE_M
+    /** El alto estimado de los medidos a mano se muestra y fija el nivel solo cuando se haya validado. */
+    const val CM_VALIDADO = false
     private const val TRIG = 1.6            // m/s² verticales para el primer golpe
     private const val CALM = 0.9            // calle tranquila antes (promedio de |vertical|)
     private const val MERGE_M = 18.0
@@ -69,10 +72,15 @@ object Resaltos {
         val id: String, var lat: Double, var lon: Double,
         var hits: Int = 0, var misses: Int = 0,
         val idx: MutableList<Double> = mutableListOf(), var last: Long = 0L, var osm: String? = null,
+        /** 17-dic (pedido del usuario): medido a mano (doble toque, pasando despacio) = dato oficial; [cm]: alto estimado. */
+        var oficial: Boolean = false, var cm: Double? = null,
     ) {
         val learned get() = hits > 0 || misses > 0
         val mediana get() = if (idx.isEmpty()) null else idx.sorted()[idx.size / 2]
         fun nivel(): Nivel {
+            // 17-dic: el alto medido (cm) aún no fija el nivel: a 16-25 km/h daba 13-18 cm (la suspensión lo infla);
+            // se valida primero con las pasadas lentas y la cinta de medir
+            if (oficial && CM_VALIDADO) cm?.let { return if (it >= 7.0) Nivel.ALTO else if (it >= 4.0) Nivel.MEDIO else Nivel.BAJO }
             val m = mediana; val ref = refMedian()
             // Medido y con referencia (10 o más del mapa medidos): bajo, medio o alto comparado con el típico
             if (m != null && ref != null) return if (m >= ref * 1.6) Nivel.ALTO else if (m >= ref * 0.6) Nivel.MEDIO else Nivel.BAJO
@@ -86,6 +94,7 @@ object Resaltos {
          * sin ella: sentido 2 o más veces), y no descartado por pasadas sin golpe.
          */
         val activo get(): Boolean {
+            if (oficial) return true
             if (misses >= 3 && misses > hits * 2) return false
             if (osm != null) return true
             if (hits == 0) return false
@@ -186,7 +195,8 @@ object Resaltos {
                 val o = a.getJSONObject(i)
                 val ix = o.optJSONArray("idx")
                 learned += R(o.getString("id"), o.getDouble("lat"), o.getDouble("lon"), o.optInt("hits"), o.optInt("misses"),
-                    MutableList(ix?.length() ?: 0) { ix!!.getDouble(it) }, o.optLong("last"), o.optString("osm").ifEmpty { null })
+                    MutableList(ix?.length() ?: 0) { ix!!.getDouble(it) }, o.optLong("last"), o.optString("osm").ifEmpty { null },
+                    o.optBoolean("oficial"), if (o.has("cm")) o.getDouble("cm") else null)
             }
         }
         runCatching {
@@ -210,9 +220,30 @@ object Resaltos {
         saveLater = false
         val a = JSONArray()
         for (r in learned) a.put(JSONObject().put("id", r.id).put("lat", r.lat).put("lon", r.lon).put("hits", r.hits)
-            .put("misses", r.misses).put("idx", JSONArray(r.idx.takeLast(9))).put("last", r.last).apply { r.osm?.let { put("osm", it) } })
+            .put("misses", r.misses).put("idx", JSONArray(r.idx.takeLast(9))).put("last", r.last).apply { r.osm?.let { put("osm", it) }; if (r.oficial) put("oficial", true); r.cm?.let { put("cm", it) } })
         runCatching { file(c).writeText(a.toString()) }
     }
+
+    /**
+     * Resalto medido a mano (17-dic): queda como oficial donde estaba la rueda delantera al subirlo. Si ya había uno a menos
+     * de 15 m (aprendido o del mapa) se convierte en oficial; si no, se agrega. [cm] null = no se pudo estimar el alto.
+     */
+    fun medido(c: Context, lat: Double, lon: Double, cm: Double?) {
+        load(c)
+        synchronized(lock) {
+            val r = learned.filter { meters(lat, lon, it.lat, it.lon) < 15 }.minByOrNull { meters(lat, lon, it.lat, it.lon) }
+                ?: osmTiles.values.flatten().filter { meters(lat, lon, it.lat, it.lon) < 15 }.minByOrNull { meters(lat, lon, it.lat, it.lon) }
+                    ?.let { o -> R(o.id, o.lat, o.lon, osm = o.osm).also { learned += it } }
+                ?: R("med_${System.currentTimeMillis()}", lat, lon).also { learned += it }
+            r.oficial = true; r.hits += 1; r.misses = 0; r.last = System.currentTimeMillis()
+            if (cm != null) r.cm = r.cm?.let { (it + cm) / 2 } ?: cm
+            if (r.osm == null) { r.lat = lat; r.lon = lon }
+        }
+        save(c)
+    }
+
+    /** Los medidos a mano (para la pantalla y el copiloto). */
+    fun oficiales(c: Context): List<R> { load(c); return synchronized(lock) { learned.filter { it.oficial } } }
 
     fun count(c: Context): Pair<Int, Int> { load(c); return synchronized(lock) { learned.count { it.hits > 0 } to osmTiles.values.sumOf { it.size } } }
 
@@ -385,6 +416,7 @@ object Resaltos {
 
     fun tick(c: Context, path: List<Triple<Double, Double, Double>>, loc: Location?, speedMs: Double?, voiceOn: Boolean, say: (String) -> Unit) {
         ultimaUbic = loc ?: ultimaUbic; ultimaVel = speedMs ?: 0.0
+        if (loc != null) ResaltoSenal.ubic(SystemClock.elapsedRealtime(), loc.latitude, loc.longitude)
         load(c)
         val now = SystemClock.elapsedRealtime()
         val dt = if (lastTick == 0L) 0.0 else ((now - lastTick) / 1000.0).coerceIn(0.0, 3.0)
@@ -421,6 +453,7 @@ object Resaltos {
         if (barTramoFin >= 0 && odo > barTramoFin + 20) barTramoFin = -1.0
         val rango = if (barTramoFin > odo) max(BAR_M, barTramoFin - odo + 30) else BAR_M
         val enBarra = ahead.filter { it.second <= rango }.map { it.second to it.first.nivel() }
+        val cms = ahead.filter { it.second <= rango }.map { if (it.first.oficial) (if (CM_VALIDADO) it.first.cm else null) ?: -1.0 else null }
         if (voiceOn) {
             if (stretchEnd < 0 && window.size >= VOICE_MIN) {
                 say("Tienes ${window.size} resaltos en el próximo kilómetro.")
@@ -455,7 +488,7 @@ object Resaltos {
             d <= far -> 1
             else -> 0
         }
-        barra = Barra(rango, enBarra, estado, odo, cr)
+        barra = Barra(rango, enBarra, estado, odo, cr, cms)
         val vis = next?.takeIf { it.first.id == r.id }
         show(c, if (vis != null && d <= max(far, 40.0) && d <= 400) n else null, d)
         if (r.id != beepId) { beepId = r.id; farDone = false; nearDone = false }
@@ -591,7 +624,9 @@ object Resaltos {
      * perpendiculares que vienen (15-dic, pedido del usuario: rayas que hagan sentir que avanzas, ajustadas a las calles).
      */
     class Barra(val rangoM: Double, val marcas: List<Pair<Double, Nivel>>, val estado: Int,
-                val odoM: Double = 0.0, val cruces: List<Double> = emptyList())
+                val odoM: Double = 0.0, val cruces: List<Double> = emptyList(),
+                /** 17-dic: por cada marca, el alto medido a mano (cm; −1 medido sin alto) o null si no es oficial. */
+                val cms: List<Double?> = emptyList())
     /** Cruces con calles perpendiculares del camino que viene (lat, lon), los pone Drive junto con el camino. */
     @Volatile var cruces: List<Pair<Double, Double>> = emptyList()
 

@@ -36,6 +36,7 @@ class ResaltosBar(c: Context) : View(c) {
     })
     @android.annotation.SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: android.view.MotionEvent) = gestos.onTouchEvent(e)
+    private val oficial = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 11 * d; textAlign = Paint.Align.CENTER; isFakeBoldText = true }
     private val rojo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(239, 83, 80); textSize = 11 * d; textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (H_DP * d).toInt())
@@ -99,6 +100,12 @@ class ResaltosBar(c: Context) : View(c) {
             val x = px(m); marker.color = n.color; marker.strokeWidth = 2 * d
             cv.drawLine(x, 2 * d, x, axis - alto(n) * 1.25f, marker)
             marker.color = Color.WHITE; marker.strokeWidth = 1.5f * d
+        }
+        // 17-dic: los medidos a mano (oficiales) llevan su alto encima ("✓" si no se pudo estimar)
+        b?.cms?.forEachIndexed { i, cm ->
+            if (cm == null || i >= marcas.size) return@forEachIndexed
+            val (m, n) = marcas[i]
+            cv.drawText(if (cm < 0) "✓" else "${Math.round(cm)} cm", px(m), axis - alto(n) * (if (i == 0) 1.25f else 1f) - 3 * d, oficial)
         }
         // Tú
         cv.drawLine(x0, 4 * d, x0, axis, marker)

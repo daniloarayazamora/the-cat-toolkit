@@ -4,6 +4,11 @@ import android.content.Context
 import java.io.File
 import java.util.Locale
 import java.util.zip.GZIPOutputStream
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Señal cruda de cada pasada por un resalto conocido (15-dic, pedido del usuario): para reconstruir su forma en el PC.
@@ -28,6 +33,47 @@ object ResaltoSenal {
                           val up: Vec?, val fwd: Vec?, val after: Long, val before: Long)
     private val pending = mutableListOf<Pending>()
     @Volatile private var lastT = 0L
+
+    /** Posiciones de los últimos 70 s (reloj desde el encendido), para ubicar el resalto medido a mano. */
+    private val ubics = ArrayDeque<DoubleArray>()
+    fun ubic(t: Long, lat: Double, lon: Double) = synchronized(ubics) {
+        ubics.addLast(doubleArrayOf(t.toDouble(), lat, lon))
+        while (ubics.isNotEmpty() && t - ubics.first()[0] > KEEP_MS) ubics.removeFirst()
+    }
+    private fun ubicEn(t: Long): Pair<Double, Double>? = synchronized(ubics) {
+        val l = ubics.toList()
+        if (l.isEmpty()) return null
+        val k = l.indexOfFirst { it[0] >= t }
+        if (k <= 0) return (if (k == 0) l[0] else l.last()).let { it[1] to it[2] }
+        val a = l[k - 1]; val b = l[k]; val f = (t - a[0]) / max(1.0, b[0] - a[0])
+        a[1] + (b[1] - a[1]) * f to a[2] + (b[2] - a[2]) * f
+    }
+
+    /**
+     * Medición manual → resalto oficial (17-dic, pedido del usuario). Con la orientación del teléfono: el cabeceo del auto
+     * (giroscopio en el eje lateral) integrado da el ángulo; con la rueda delantera arriba y la trasera abajo, alto ≈
+     * entre ejes · sen(ángulo). El momento: cuando empieza el cabeceo (sube la rueda delantera). Sin orientación: el momento
+     * por la magnitud del giroscopio y sin alto. Devuelve (t, cm o null) o null si no hubo resalto claro.
+     */
+    private fun analizar(rows: List<S>, up: Vec?, fwd: Vec?): Pair<Long, Double?>? {
+        val gs = rows.filter { it.g }
+        if (gs.size < 200) return null
+        val lat = if (up != null && fwd != null) vec(up[1] * fwd[2] - up[2] * fwd[1], up[2] * fwd[0] - up[0] * fwd[2], up[0] * fwd[1] - up[1] * fwd[0]).let { if (it.norm() > 0.5) it.unit() else null } else null
+        val w = gs.map { s -> if (lat != null) vec(s.x.toDouble(), s.y.toDouble(), s.z.toDouble()) dot lat else sqrt((s.x * s.x + s.y * s.y + s.z * s.z).toDouble()) }
+        // alisado 0,3 s
+        val n = 15; val ws = DoubleArray(w.size) { i -> var a = 0.0; var k = 0; for (j in max(0, i - n)..min(w.size - 1, i + n)) { a += w[j]; k++ }; a / k }
+        val pk = ws.indices.maxByOrNull { abs(ws[it]) } ?: return null
+        if (abs(ws[pk]) < 0.04) return null                    // < ~2°/s: no hubo cabeceo de resalto
+        var ini = pk; while (ini > 0 && abs(ws[ini]) > abs(ws[pk]) * 0.25) ini--
+        val t = gs[ini].t
+        if (lat == null) return t to null
+        // ángulo de cabeceo en ±5 s del inicio, sin la deriva (recta entre los extremos de la ventana)
+        val a0 = gs.indexOfFirst { it.t >= t - 2_000 }.coerceAtLeast(0); val a1 = gs.indexOfLast { it.t <= t + 6_000 }
+        if (a1 - a0 < 100) return t to null
+        val th = DoubleArray(a1 - a0 + 1); for (i in 1 until th.size) th[i] = th[i - 1] + w[a0 + i] * (gs[a0 + i].t - gs[a0 + i - 1].t) / 1000.0
+        val m = th.indices.maxOf { i -> abs(th[i] - th.last() * i / (th.size - 1)) }
+        return t to (Resaltos.ENTRE_EJES_M * sin(m) * 100).takeIf { it in 1.0..30.0 }
+    }
 
     fun dir(c: Context) = File(c.filesDir, "resaltos_senal").apply { mkdirs() }
 
@@ -97,7 +143,15 @@ object ResaltoSenal {
             w.write("t_ms,tipo,x,y,z\n")
             for (s in rows) w.write(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f\n", s.t - p.tMs, if (s.g) "g" else "a", s.x, s.y, s.z))
         }
-        if (p.id == "manual") runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 500) }
+        if (p.id == "manual") {
+            val r = runCatching { analizar(rows, p.up, p.fwd) }.getOrNull()
+            val pos = r?.let { ubicEn(it.first) }
+            if (r != null && pos != null) {
+                Resaltos.medido(c, pos.first, pos.second, r.second)
+                Events.init(c); Events.add(String.format(Locale.US, "resalto medido a mano: oficial en %.5f,%.5f%s", pos.first, pos.second, r.second?.let { String.format(Locale.US, ", %.0f cm", it) } ?: ", sin alto"))
+            } else { Events.init(c); Events.add("medición manual: no encontré un resalto claro (la señal queda para el PC)") }
+            runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).startTone(if (pos != null) android.media.ToneGenerator.TONE_PROP_BEEP2 else android.media.ToneGenerator.TONE_PROP_NACK, 500) }
+        }
         Events.init(c); Events.add(String.format(Locale.US, "señal de resalto guardada (%s, %.0f km/h%s)", p.id, p.v * 3.6, if (p.v < SLOW_MS) ", pasada lenta" else ""))
     }
 }
