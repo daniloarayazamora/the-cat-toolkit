@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
@@ -59,6 +60,7 @@
         <activity android:name=".EventsActivity" android:exported="false" android:label="Registro" android:launchMode="singleTop" />
         <activity android:name=".XiaoActivity" android:exported="false" android:label="Sensores XIAO" android:launchMode="singleTop" />
         <activity android:name=".CasaActivity" android:exported="false" android:label="Casa" />
+        <activity android:name=".TelefonosActivity" android:exported="false" android:label="Teléfonos" />
         <activity android:name=".TeleCasaActivity" android:exported="true" android:label="Ver en la tele"
             android:theme="@android:style/Theme.DeviceDefault.Dialog.NoActionBar" android:excludeFromRecents="true">
             <intent-filter><action android:name="android.intent.action.SEND" /><category android:name="android.intent.category.DEFAULT" />
