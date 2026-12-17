@@ -104,6 +104,67 @@ class CasaActivity : Activity() {
 
     override fun onResume() { super.onResume(); render() }
 
+    // ---- práctica de la clave de silbidos (16-dic, pedido del usuario): el mismo detector que la casa, sin alarma.
+    // La clave se escribe cada vez y no se guarda en el Moto.
+    @Volatile private var escuchando = false
+    private var tts: android.speech.tts.TextToSpeech? = null
+
+    override fun onPause() { super.onPause(); escuchando = false }
+    override fun onDestroy() { super.onDestroy(); tts?.shutdown(); tts = null }
+
+    private fun probarClave() {
+        if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 7); return
+        }
+        val ed = EditText(this).apply { inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            hint = "Tu clave (no se guarda)" }
+        AlertDialog.Builder(this).setTitle("Probar clave").setView(ed)
+            .setMessage("Escribe tu clave y silba los 6 tonos separados. Si coincide, dice OK.")
+            .setPositiveButton("Escuchar") { _, _ ->
+                val k = ed.text.toString()
+                if (k.length == 6 && k.all { it == '0' || it == '1' } && k.toSet().size == 2) escuchar(k)
+                else Toast.makeText(this, "Tienen que ser 6 de 0 y 1, con los dos", Toast.LENGTH_LONG).show()
+            }.setNegativeButton("Cancelar", null).show()
+    }
+
+    private fun escuchar(clave: String) {
+        if (tts == null) tts = android.speech.tts.TextToSpeech(this) { if (it == 0) tts?.language = Locale("es", "CL") }
+        val tv = TextView(this).apply { textSize = 22f; setPadding(48, 48, 48, 48); text = "Silba…" }
+        val dlg = AlertDialog.Builder(this).setTitle("Escuchando").setView(tv).setNegativeButton("Parar", null)
+            .setOnDismissListener { escuchando = false }.show()
+        escuchando = true
+        kotlin.concurrent.thread(name = "silbidos") {
+            val min = android.media.AudioRecord.getMinBufferSize(Silbido.SR, android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT)
+            val rec = runCatching { android.media.AudioRecord(android.media.MediaRecorder.AudioSource.MIC, Silbido.SR,
+                android.media.AudioFormat.CHANNEL_IN_MONO, android.media.AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 8192)) }.getOrNull()
+            if (rec == null || rec.state != android.media.AudioRecord.STATE_INITIALIZED) { runOnUiThread { tv.text = "No pude abrir el micrófono" }; return@thread }
+            val sil = Silbido(); val pcm = ShortArray(2048)
+            val fin = System.currentTimeMillis() + 120_000
+            var n = -1
+            rec.startRecording()
+            try {
+                while (escuchando && System.currentTimeMillis() < fin) {
+                    val r = rec.read(pcm, 0, pcm.size); if (r <= 0) continue
+                    sil.agregar(pcm, r)
+                    if (sil.codigo() == clave) {
+                        runOnUiThread { tv.text = "OK ✅"; tts?.speak("OK", android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, "ok") }
+                        return@thread
+                    }
+                    // una pausa de ~1,5 s después de 6 tonos o más: intento fallido, empieza de nuevo
+                    if (sil.notas.size >= 6 && sil.silencio > 45) {
+                        val oi = sil.codigo()
+                        runOnUiThread { tv.text = if (oi == null) "No distinguí alto de bajo. Silba de nuevo." else "No coincide (oí $oi). Silba de nuevo." }
+                        sil.reiniciar(); n = 0
+                    } else if (sil.notas.size != n && sil.notas.isNotEmpty()) {
+                        n = sil.notas.size; runOnUiThread { tv.text = "Tonos: $n de 6" }
+                    }
+                }
+                if (escuchando) runOnUiThread { tv.text = "Se acabó el tiempo" }
+            } finally { runCatching { rec.stop() }; rec.release() }
+        }
+        dlg.setCanceledOnTouchOutside(false)
+    }
+
     private fun render() {
         list.removeAllViews()
         list.addView(TextView(this).apply { textSize = 20f; setTypeface(typeface, android.graphics.Typeface.BOLD); text = "🏠 Casa" })
@@ -159,6 +220,7 @@ class CasaActivity : Activity() {
                         else Toast.makeText(context, "Tienen que ser 6 de 0 y 1, con los dos", Toast.LENGTH_LONG).show()
                     }.setNegativeButton("Cancelar", null).show()
             } })
+        list.addView(Button(this).apply { text = "Probar clave aquí (solo dice OK)…"; isAllCaps = false; setOnClickListener { probarClave() } })
         val f = Casa.fotos(this)
         list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD)
             text = if (f.length() == 0) "Sin fotos todavía" else "Últimas fotos" })
