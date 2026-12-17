@@ -26,7 +26,8 @@ class ResaltosFlotante(private val c: Context) {
     private val params = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT, height,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+        // 17-dic: tocable (doble toque = medir); los toques fuera de la barra siguen pasando a la app de abajo
+        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
         PixelFormat.TRANSLUCENT,
     ).apply { gravity = Gravity.TOP or Gravity.START; x = 0 }
     var shown = false; private set

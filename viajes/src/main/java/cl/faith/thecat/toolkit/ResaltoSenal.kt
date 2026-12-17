@@ -19,7 +19,7 @@ import java.util.zip.GZIPOutputStream
  * El copiloto las baja al PC (tools/resaltos_perfil.py) y las borra del teléfono.
  */
 object ResaltoSenal {
-    private const val KEEP_MS = 40_000L
+    private const val KEEP_MS = 70_000L
     const val SLOW_MS = 2.5                 // m/s (9 km/h)
 
     private class S(val t: Long, val g: Boolean, val x: Float, val y: Float, val z: Float)
@@ -48,6 +48,29 @@ object ResaltoSenal {
         }
     }
 
+    /** Medición manual (17-dic, pedido del usuario): doble toque en la barra de resaltos = "vamos a medir"; el usuario pasa
+     *  muy despacio por un resalto y se guarda la señal desde 5 s antes del toque hasta 60 s después (id "manual"). */
+    const val MANUAL_ANTES = 5_000L
+    const val MANUAL_DESPUES = 60_000L
+    @Volatile var midiendoHasta = 0L; private set
+
+    fun marcar(c: Context) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now < midiendoHasta) return
+        if (lastT == 0L || now - lastT > 5_000) {
+            android.widget.Toast.makeText(c, "Para medir tiene que estar activo el viaje (Manejo)", android.widget.Toast.LENGTH_LONG).show(); return
+        }
+        val l = Resaltos.ultimaUbic
+        val (up, fwd) = orient?.invoke() ?: (null to null)
+        synchronized(pending) {
+            pending += Pending("manual", null, l?.latitude ?: 0.0, l?.longitude ?: 0.0, Resaltos.ultimaVel, now, up, fwd, MANUAL_DESPUES, MANUAL_ANTES)
+        }
+        midiendoHasta = now + MANUAL_DESPUES
+        runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).startTone(android.media.ToneGenerator.TONE_PROP_ACK, 400) }
+        android.widget.Toast.makeText(c, "Midiendo 1 minuto: pasa muy despacio por el resalto, sin frenar encima", android.widget.Toast.LENGTH_LONG).show()
+        Events.init(c); Events.add("medición manual de resalto: empieza (1 min)")
+    }
+
     /** Cada segundo durante el viaje (en un hilo de fondo): escribe las pasadas que ya tienen sus segundos de después. */
     fun tick(c: Context) {
         val ready = synchronized(pending) { pending.filter { lastT >= it.tMs + it.after }.also { pending.removeAll(it) } }
@@ -74,6 +97,7 @@ object ResaltoSenal {
             w.write("t_ms,tipo,x,y,z\n")
             for (s in rows) w.write(String.format(Locale.US, "%d,%s,%.4f,%.4f,%.4f\n", s.t - p.tMs, if (s.g) "g" else "a", s.x, s.y, s.z))
         }
+        if (p.id == "manual") runCatching { android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 90).startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 500) }
         Events.init(c); Events.add(String.format(Locale.US, "señal de resalto guardada (%s, %.0f km/h%s)", p.id, p.v * 3.6, if (p.v < SLOW_MS) ", pasada lenta" else ""))
     }
 }

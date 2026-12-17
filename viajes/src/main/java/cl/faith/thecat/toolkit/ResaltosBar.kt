@@ -29,6 +29,15 @@ class ResaltosBar(c: Context) : View(c) {
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 2f * d }
     private val txt = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.GRAY; textSize = 10 * d; textAlign = Paint.Align.CENTER }
 
+    // Doble toque = "vamos a medir" (17-dic): ver ResaltoSenal.marcar
+    private val gestos = android.view.GestureDetector(c, object : android.view.GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: android.view.MotionEvent) = true
+        override fun onDoubleTap(e: android.view.MotionEvent): Boolean { ResaltoSenal.marcar(context); invalidate(); return true }
+    })
+    @android.annotation.SuppressLint("ClickableViewAccessibility")
+    override fun onTouchEvent(e: android.view.MotionEvent) = gestos.onTouchEvent(e)
+    private val rojo = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(239, 83, 80); textSize = 11 * d; textAlign = Paint.Align.RIGHT; isFakeBoldText = true }
+
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), (H_DP * d).toInt())
 
     private fun alto(n: Resaltos.Nivel) = when (n) { Resaltos.Nivel.ALTO -> 20f; Resaltos.Nivel.MEDIO -> 15f; Resaltos.Nivel.BAJO -> 10f } * d
@@ -59,13 +68,13 @@ class ResaltosBar(c: Context) : View(c) {
         // omite la de los 100 m que quede a menos de 35 m
         val cruces = b?.cruces.orEmpty()
         val odo = b?.odoM ?: 0.0
-        grid.color = Color.rgb(70, 74, 80)
+        grid.color = Color.rgb(140, 146, 154); grid.strokeWidth = 2.5f * d      // 17-dic: más visibles (casi no se veían)
         var g = Math.ceil(odo / 100.0) * 100.0 - odo
         while (g <= rango) {
             if (g > 0 && cruces.none { abs(it - g) < 35 }) cv.drawLine(px(g), axis - 14 * d, px(g), axis + 10 * d, grid)
             g += 100.0
         }
-        grid.color = Color.rgb(120, 126, 134)
+        grid.color = Color.rgb(215, 220, 228); grid.strokeWidth = 3f * d
         for (m in cruces) if (m in 0.0..rango) cv.drawLine(px(m), 4 * d, px(m), axis + 14 * d, grid)
         // Relleno de cada montañita con el color de su nivel
         marcas.forEachIndexed { i, (m, n) ->
@@ -94,6 +103,9 @@ class ResaltosBar(c: Context) : View(c) {
         // Tú
         cv.drawLine(x0, 4 * d, x0, axis, marker)
         cv.drawCircle(x0, axis, 4.5f * d, marker)
+        // Midiendo (doble toque): punto rojo y segundos que quedan
+        val quedan = ResaltoSenal.midiendoHasta - android.os.SystemClock.elapsedRealtime()
+        if (quedan > 0) { cv.drawText("● midiendo ${quedan / 1000} s", width - 2 * d, 12 * d, rojo); postInvalidateDelayed(1000) }
         // Metros
         val paso = if (rango <= 450) 100 else if (rango <= 1000) 200 else 500
         var m = paso

@@ -379,7 +379,12 @@ object Resaltos {
     private val passed = HashMap<String, Triple<Long, Double, Long>>()   // id → (hora, velocidad m/s, reloj desde el encendido) al pasarlo
 
     /** Cada segundo durante el viaje. [say] habla (si la voz está activa). */
+    /** Última posición y velocidad del viaje (para la medición manual con doble toque, [ResaltoSenal.marcar]). */
+    @Volatile var ultimaUbic: Location? = null
+    @Volatile var ultimaVel = 0.0
+
     fun tick(c: Context, path: List<Triple<Double, Double, Double>>, loc: Location?, speedMs: Double?, voiceOn: Boolean, say: (String) -> Unit) {
+        ultimaUbic = loc ?: ultimaUbic; ultimaVel = speedMs ?: 0.0
         load(c)
         val now = SystemClock.elapsedRealtime()
         val dt = if (lastTick == 0L) 0.0 else ((now - lastTick) / 1000.0).coerceIn(0.0, 3.0)
