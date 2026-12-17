@@ -77,46 +77,54 @@ function enviar(tipo, desde, hasta, prueba) {
     : 'año ' + desde.getFullYear();
   const columnas = { semana: ['esta semana', 'semana anterior'], mes: ['este mes', 'mes anterior'], 'año': ['este año', 'año anterior'] }[tipo];
 
-  let html = `<div style="font-family:Arial,sans-serif;max-width:560px">` +
-    `<h2 style="margin:0">🐱 The Cat – ${nombre}</h2>` +
-    (prueba ? `<p style="color:#b26a00;margin:4px 0">Correo de prueba (datos hasta hoy)</p>` : '');
-  html += tabla('🚗 Viajes', columnas,
-    fila('Viajes', v.n, vAnt.n) +
-    fila('Kilómetros', n1(v.km), n1(vAnt.km)) +
-    fila('Tiempo manejando', horas(v.min), horas(vAnt.min)) +
-    fila('Energía usada', n1(v.kwh) + ' kWh', n1(vAnt.kwh) + ' kWh') +
-    fila('Consumo', whkm(v), whkm(vAnt)) +
-    fila('Viaje más largo', v.largo ? n1(v.largo) + ' km' : '—', vAnt.largo ? n1(vAnt.largo) + ' km' : '—'));
-  html += tabla('🔌 Cargas', columnas,
-    fila('Cargas', c.n, cAnt.n) +
-    fila('Energía cargada', n1(c.kwh) + ' kWh', n1(cAnt.kwh) + ' kWh') +
-    fila('En casa', n1(c.casa) + ' kWh', n1(cAnt.casa) + ' kWh') +
-    fila('Fuera', n1(c.fuera) + ' kWh', n1(cAnt.fuera) + ' kWh') +
-    fila('Tiempo cargando', horas(c.horas * 60), horas(cAnt.horas * 60)));
-  // Balance: lo que ganó el auto (Uber, DiDi) y lo que costó su energía, del período y desde el comienzo
   const b = balance(ingresos, cargas, desde, hasta, bencina, estac, movs), bAnt = balance(ingresos, cargas, ant[0], ant[1], bencina, estac, movs);
   const bTot = balance(ingresos, cargas, new Date(2000, 0, 1), hasta, bencina, estac, movs);
+  const nb = neto(b);
+
+  let html = cabecera(nombre, prueba, [
+    ['Recorrido', n1(v.km) + ' km', `${v.n} viaje${v.n === 1 ? '' : 's'}`],
+    ['Energía', n1(v.kwh) + ' kWh', whkm(v)],
+    ['Neto', pesos(nb), nb >= 0 ? 'a favor' : 'en contra', nb >= 0 ? VERDE : ROJO],
+  ]);
+  html += tabla('🚗 Viajes', columnas,
+    fila('Viajes', v.n, vAnt.n, v.n, vAnt.n) +
+    fila('Kilómetros', n1(v.km), n1(vAnt.km), v.km, vAnt.km) +
+    fila('Tiempo manejando', horas(v.min), horas(vAnt.min), v.min, vAnt.min) +
+    fila('Energía usada', n1(v.kwh) + ' kWh', n1(vAnt.kwh) + ' kWh', v.kwh, vAnt.kwh) +
+    fila('Consumo', whkm(v), whkm(vAnt), v.km ? v.kwh / v.km : 0, vAnt.km ? vAnt.kwh / vAnt.km : 0, -1) +
+    fila('Viaje más largo', v.largo ? n1(v.largo) + ' km' : '—', vAnt.largo ? n1(vAnt.largo) + ' km' : '—', v.largo, vAnt.largo));
+  html += tabla('🔌 Cargas', columnas,
+    fila('Cargas', c.n, cAnt.n, c.n, cAnt.n) +
+    fila('Energía cargada', n1(c.kwh) + ' kWh', n1(cAnt.kwh) + ' kWh', c.kwh, cAnt.kwh) +
+    fila('En casa', n1(c.casa) + ' kWh', n1(cAnt.casa) + ' kWh', c.casa, cAnt.casa) +
+    fila('Fuera', n1(c.fuera) + ' kWh', n1(cAnt.fuera) + ' kWh', c.fuera, cAnt.fuera) +
+    fila('Tiempo cargando', horas(c.horas * 60), horas(cAnt.horas * 60), c.horas, cAnt.horas));
+  // Balance: lo que ganó el auto (Uber, DiDi) y lo que costó su energía, del período y desde el comienzo
   html += tabla('💰 Balance', columnas,
-    fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing)) +
-    fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas)) +
-    (b.est || bAnt.est ? fila('Estacionamientos', pesos(b.est), pesos(bAnt.est)) : '') +
-    (b.cre || bAnt.cre ? fila('Crédito del auto', pesos(b.cre), pesos(bAnt.cre)) : '') +
-    (b.otr || bAnt.otr ? fila('Seguro, mantención y otros', pesos(b.otr), pesos(bAnt.otr)) : '') +
-    fila('<b>Neto</b>', signo(neto(b)), signo(neto(bAnt))) +
+    fila('Ganancias (Uber, DiDi)', pesos(b.ing), pesos(bAnt.ing), b.ing, bAnt.ing, 1) +
+    fila('Gasto en energía', pesos(b.gas), pesos(bAnt.gas), b.gas, bAnt.gas, -1) +
+    (b.est || bAnt.est ? fila('Estacionamientos', pesos(b.est), pesos(bAnt.est), b.est, bAnt.est, -1) : '') +
+    (b.cre || bAnt.cre ? fila('Crédito del auto', pesos(b.cre), pesos(bAnt.cre), b.cre, bAnt.cre, -1) : '') +
+    (b.otr || bAnt.otr ? fila('Seguro, mantención y otros', pesos(b.otr), pesos(bAnt.otr), b.otr, bAnt.otr, -1) : '') +
+    fila('<b>Neto</b>', signo(nb), signo(neto(bAnt)), nb, neto(bAnt), 1, true) +
     fila('Bencina que habría gastado un Kia Morning', pesos(b.ben), pesos(bAnt.ben)) +
-    fila('<b>Ahorro vs bencina</b>', signo(b.ben - b.gas), signo(bAnt.ben - bAnt.gas)));
-  html += `<p style="font-size:14px;margin:8px 0 0">Total desde el comienzo: ganancias <b>${pesos(bTot.ing)}</b> · ` +
-    `gasto en energía <b>${pesos(bTot.gas)}</b>` + (bTot.est ? ` · estacionamientos <b>${pesos(bTot.est)}</b>` : '') +
-    (bTot.cre ? ` · crédito <b>${pesos(bTot.cre)}</b>` : '') + (bTot.otr ? ` · seguro y otros <b>${pesos(bTot.otr)}</b>` : '') +
-    ` · neto ${signo(neto(bTot))} · ` +
-    `ahorro vs bencina ${signo(bTot.ben - bTot.gas)} (un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real: ficha + 20 %)</p>`;
+    fila('<b>Ahorro vs bencina</b>', signo(b.ben - b.gas), signo(bAnt.ben - bAnt.gas), b.ben - b.gas, bAnt.ben - bAnt.gas, 1, true));
+  html += totales([
+    ['Ganancias', pesos(bTot.ing)],
+    ['Gasto en energía', pesos(bTot.gas)],
+    bTot.est ? ['Estacionamientos', pesos(bTot.est)] : null,
+    bTot.cre ? ['Crédito del auto', pesos(bTot.cre)] : null,
+    bTot.otr ? ['Seguro, mantención y otros', pesos(bTot.otr)] : null,
+    ['<b>Neto</b>', signo(neto(bTot))],
+    ['<b>Ahorro vs bencina</b>', signo(bTot.ben - bTot.gas)],
+  ], `Un Kia Morning 1.0 habría gastado ${pesos(bTot.ben)} en bencina 93, en uso real (ficha + 20 %).`);
   if (tips) html += tips.html;
   if (tipo === 'año') html += detallePorMes(viajes, cargas, desde.getFullYear(), hasta);
-  html += `<p style="color:#888;font-size:12px;margin-top:18px">Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
-    `<a href="${libro.getUrl()}">Abrir la planilla</a></p></div>`;
+  html += pie(`Los kWh de viajes sin % de salida y llegada son estimados (km × Wh/km). ` +
+    `<a href="${libro.getUrl()}" style="color:${AZUL}">Abrir la planilla</a>`);
 
   const para = Session.getEffectiveUser().getEmail();
-  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(neto(b))}` +
+  const asunto = `🐱 The Cat ${prueba ? '(prueba) ' : ''}– ${nombre}: ${v.n} viajes, ${n1(v.km)} km, neto ${pesos(nb)}` +
     (tips && tips.nota !== null ? ` · nota ${tips.nota > 0 ? '+' : ''}${tips.nota}` : '');
   MailApp.sendEmail({ to: para, subject: asunto, htmlBody: html });
   console.log('Enviado a %s: %s (viajes %s, cargas %s). Cuota restante hoy: %s',
@@ -125,30 +133,88 @@ function enviar(tipo, desde, hasta, prueba) {
 
 /** Anual: una fila por mes con km, kWh usados y kWh cargados. */
 function detallePorMes(viajes, cargas, anio, hasta) {
-  let filasHtml = '';
+  let filasHtml = '', k = 0;
   for (let m = 0; m < 12; m++) {
     const a = new Date(anio, m, 1), b = new Date(anio, m + 1, 1);
     if (a >= hasta) break;
     const v = resumenViajes(viajes.filter(f => entre(f['Inicio'], a, b)));
     const c = resumenCargas(cargas.filter(f => entre(f['Inicio'], a, b)));
     if (v.n === 0 && c.n === 0) continue;   // sin datos ese mes
-    filasHtml += `<tr><td style="padding:3px 12px 3px 0">${MESES[m]}</td><td style="padding:3px 12px;text-align:right">${n1(v.km)} km</td>` +
-      `<td style="padding:3px 12px;text-align:right">${n1(v.kwh)} kWh</td><td style="padding:3px 0;text-align:right">${n1(c.kwh)} kWh</td></tr>`;
+    const bg = k++ % 2 ? '#fafbfc' : '#ffffff';
+    filasHtml += `<tr style="background:${bg}"><td style="${TD}">${MESES[m].charAt(0).toUpperCase() + MESES[m].slice(1)}</td>` +
+      `<td style="${TD}text-align:right">${n1(v.km)} km</td><td style="${TD}text-align:right">${n1(v.kwh)} kWh</td>` +
+      `<td style="${TD}text-align:right">${n1(c.kwh)} kWh</td></tr>`;
   }
-  return `<h3 style="margin:18px 0 6px">📅 Por mes</h3><table style="border-collapse:collapse;font-size:14px">` +
-    `<tr style="color:#888;font-size:12px"><td></td><td style="padding:0 12px;text-align:right">recorrido</td>` +
-    `<td style="padding:0 12px;text-align:right">usado</td><td style="text-align:right">cargado</td></tr>${filasHtml}</table>`;
+  return seccion('📅 Por mes') + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${TABLA}">` +
+    `<tr style="background:${GRIS_FONDO}"><th style="${TH}text-align:left">Mes</th><th style="${TH}">Recorrido</th>` +
+    `<th style="${TH}">Usado</th><th style="${TH}">Cargado</th></tr>${filasHtml}</table>`;
+}
+
+// ------------------------------------------------------------ diseño del correo (estilos en línea: Gmail ignora <style>)
+
+const AZUL = '#1a73e8', VERDE = '#1e8e3e', ROJO = '#d93025', TINTA = '#202124', GRIS = '#80868b', GRIS_FONDO = '#f1f3f4', BORDE = '#e3e6ea';
+const TABLA = `border-collapse:collapse;font-size:14px;border:1px solid ${BORDE};border-radius:8px;overflow:hidden`;
+const TH = `padding:8px 12px;font-size:12px;font-weight:600;color:${GRIS};text-align:right;border-bottom:1px solid ${BORDE}`;
+const TD = `padding:8px 12px;border-bottom:1px solid ${BORDE};color:${TINTA};`;
+
+/** Fondo gris, tarjeta blanca de 600 px y encabezado oscuro con 3 cifras destacadas [título, valor, detalle, color]. */
+function cabecera(nombre, prueba, kpis) {
+  const celdas = kpis.map(k => `<td width="33%" style="padding:12px 10px;background:rgba(255,255,255,0.08);border-radius:8px;text-align:center">` +
+    `<div style="font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:#aab4c8">${k[0]}</div>` +
+    `<div style="font-size:22px;font-weight:700;color:${k[3] ? (k[3] === VERDE ? '#81c995' : '#f28b82') : '#ffffff'};margin:4px 0 2px">${k[1]}</div>` +
+    `<div style="font-size:12px;color:#aab4c8">${k[2]}</div></td>`).join('<td width="8"></td>');
+  return `<div style="background:#eef0f3;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:${TINTA}">` +
+    `<table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid ${BORDE}">` +
+    `<tr><td style="background:#1f2a44;padding:22px 24px">` +
+    `<div style="font-size:13px;color:#aab4c8">🐱 The Cat${prueba ? ' · <span style="color:#fdd663">correo de prueba, datos hasta hoy</span>' : ''}</div>` +
+    `<div style="font-size:22px;font-weight:700;color:#ffffff;margin:4px 0 16px">${nombre.charAt(0).toUpperCase() + nombre.slice(1)}</div>` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${celdas}</tr></table></td></tr>` +
+    `<tr><td style="padding:4px 24px 24px">`;
+}
+
+function pie(texto) {
+  return `<p style="color:${GRIS};font-size:12px;line-height:1.5;margin:22px 0 0;padding-top:12px;border-top:1px solid ${BORDE}">${texto}</p>` +
+    `</td></tr></table></div>`;
+}
+
+function seccion(titulo) {
+  return `<div style="font-size:16px;font-weight:700;margin:24px 0 8px;padding-left:10px;border-left:4px solid ${AZUL}">${titulo}</div>`;
 }
 
 function tabla(titulo, columnas, filasHtml) {
-  return `<h3 style="margin:18px 0 6px">${titulo}</h3><table style="border-collapse:collapse;font-size:14px">` +
-    `<tr style="color:#888;font-size:12px"><td></td><td style="padding:0 12px;text-align:right">${columnas[0]}</td>` +
-    `<td style="text-align:right">${columnas[1]}</td></tr>${filasHtml}</table>`;
+  return seccion(titulo) + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${TABLA}">` +
+    `<tr style="background:${GRIS_FONDO}"><th style="${TH}text-align:left"></th><th style="${TH}">${columnas[0]}</th>` +
+    `<th style="${TH}">${columnas[1]}</th><th style="${TH}">cambio</th></tr>${filasHtml}</table>`;
 }
 
-function fila(nombre, actual, anterior) {
-  return `<tr><td style="padding:4px 12px 4px 0">${nombre}</td><td style="padding:4px 12px;text-align:right"><b>${actual}</b></td>` +
-    `<td style="padding:4px 0;text-align:right;color:#888">${anterior}</td></tr>`;
+/**
+ * Una fila: nombre, valor actual y anterior (texto). Con a y b (números) agrega la columna de cambio:
+ * bueno = 1 si subir es bueno (verde), −1 si bajar es bueno, 0 (o nada) neutro. destacada: fondo gris claro.
+ */
+function fila(nombre, actual, anterior, a, b, bueno, destacada) {
+  return `<tr style="background:${destacada ? '#f8f9fa' : '#ffffff'}"><td style="${TD}">${nombre}</td>` +
+    `<td style="${TD}text-align:right;font-weight:700">${actual}</td>` +
+    `<td style="${TD}text-align:right;color:${GRIS}">${anterior}</td>` +
+    `<td style="${TD}text-align:right;white-space:nowrap">${cambio(a, b, bueno)}</td></tr>`;
+}
+
+/** "▲ 12 %" coloreado según si es bueno; "—" si no hay con qué comparar. */
+function cambio(a, b, bueno) {
+  if (a === undefined || b === undefined) return '';
+  if (!b || Math.abs(a - b) < 1e-9) return `<span style="color:#bdc1c6">—</span>`;
+  const pct = Math.round((a - b) / Math.abs(b) * 100);
+  if (pct === 0) return `<span style="color:#bdc1c6">≈</span>`;
+  const color = !bueno ? GRIS : (pct > 0) === (bueno > 0) ? VERDE : ROJO;
+  const txt = Math.abs(pct) > 999 ? '>999' : Math.abs(pct).toLocaleString('es-CL');
+  return `<span style="color:${color};font-size:13px">${pct > 0 ? '▲' : '▼'} ${txt} %</span>`;
+}
+
+/** Totales desde el comienzo: tabla de dos columnas y una nota. */
+function totales(pares, nota) {
+  const filasHtml = pares.filter(Boolean).map((p, k) => `<tr style="background:${k % 2 ? '#fafbfc' : '#ffffff'}">` +
+    `<td style="${TD}">${p[0]}</td><td style="${TD}text-align:right;font-weight:700">${p[1]}</td></tr>`).join('');
+  return seccion('📈 Desde el comienzo') + `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="${TABLA}">${filasHtml}</table>` +
+    `<p style="font-size:12px;color:${GRIS};margin:6px 0 0">${nota}</p>`;
 }
 
 // ------------------------------------------------------------ cálculos
@@ -227,14 +293,14 @@ function seccionTips(tips, cargas, desde, hasta, tz) {
     .sort((a, b) => fechaDe(a['Inicio']) - fechaDe(b['Inicio']));
   const ahorro = fs.filter(f => num(f['Wh']) > 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
   const extra = -fs.filter(f => num(f['Wh']) < 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
-  let html = `<h3 style="margin:18px 0 6px">💡 Tips de manejo</h3>`;
+  let html = seccion('💡 Tips de manejo');
   if (ahorro + extra < 0.05) return { html: html + `<p style="font-size:14px;margin:0">Esta semana no hubo tramos largos de ruta para comentar.</p>`, nota: null };
   const nota = Math.round(10 * (ahorro - extra) / (ahorro + extra));
   const [, icono, titulo] = NOTAS.find(n => nota >= n[0]) || NOTAS[NOTAS.length - 1];
   const precio = precioKwh(cargas, hasta);
   const color = nota > 0 ? '#1e8e3e' : nota < 0 ? '#d93025' : '#555';
-  html += `<table style="border-collapse:collapse;margin:0 0 8px"><tr><td style="font-size:52px;padding-right:12px">${icono}</td>` +
-    `<td style="font-size:14px"><div style="font-size:20px;color:${color}"><b>Nota ${nota > 0 ? '+' : ''}${nota} / 10</b> · ${titulo}</div>` +
+  html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${GRIS_FONDO};border-radius:8px;margin:0 0 8px"><tr><td style="font-size:48px;padding:12px 14px;width:60px">${icono}</td>` +
+    `<td style="font-size:14px;padding:12px 14px 12px 0"><div style="font-size:20px;color:${color}"><b>Nota ${nota > 0 ? '+' : ''}${nota} / 10</b> · ${titulo}</div>` +
     `Por la velocidad que elegiste: ahorraste <b style="color:#1e8e3e">${n2(ahorro)} kWh</b> y gastaste de más ` +
     `<b style="color:#d93025">${n2(extra)} kWh</b>` + (precio ? ` (neto ${signo((ahorro - extra) * precio)})` : '') + `.</td></tr></table>`;
 
