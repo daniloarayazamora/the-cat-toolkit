@@ -227,6 +227,10 @@ class CasaActivity : Activity() {
         val f = Casa.fotos(this)
         list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD)
             text = if (f.length() == 0) "Sin fotos todavía" else "Últimas fotos" })
+        if (f.length() > 0) list.addView(Button(this).apply { text = "🗑 Borrar la lista de fotos"; isAllCaps = false
+            setOnClickListener { AlertDialog.Builder(context).setMessage("¿Borrar la lista de fotos de este teléfono? (las de Drive se borran en Drive)")
+                .setPositiveButton("Borrar") { _, _ -> getSharedPreferences("casa", 0).edit().remove("fotos").apply(); render() }
+                .setNegativeButton("No", null).show() } })
         val dia = SimpleDateFormat("EEE dd-MM", Locale("es"))
         for (i in f.length() - 1 downTo maxOf(0, f.length() - 30)) {
             val o = f.getJSONObject(i)
