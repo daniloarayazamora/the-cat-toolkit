@@ -97,9 +97,12 @@ object Dueno {
     fun bloquear(c: Context, log: (String) -> Unit): String? {
         if (!es(c)) return null
         val d = dpm(c); val a = admin(c)
-        // fácil de tipear (pedido del usuario): dos palabras simples y dos números, minúsculas sin símbolos, p. ej. "lunagato47"
+        // fácil de tipear, al estilo del usuario: dos palabras simples (cada una con o sin mayúscula inicial) y dos números,
+        // con un mismo separador al azar entre las partes: nada, ".", "-" o "_"; p. ej. "Luna-gato-47" (~30 millones)
         val r = java.security.SecureRandom()
-        val pin = PALABRAS[r.nextInt(PALABRAS.size)] + PALABRAS[r.nextInt(PALABRAS.size)] + (10 + r.nextInt(90))
+        fun palabra() = PALABRAS[r.nextInt(PALABRAS.size)].let { if (r.nextBoolean()) it.replaceFirstChar(Char::uppercase) else it }
+        val sep = arrayOf("", ".", "-", "_")[r.nextInt(4)]
+        val pin = listOf(palabra(), palabra(), (10 + r.nextInt(90)).toString()).joinToString(sep)
         return runCatching {
             if (!d.resetPasswordWithToken(a, pin, token(c), 0)) error("token no activo")
             c.getSharedPreferences("dueno", 0).edit().putString("pin", pin).apply()
