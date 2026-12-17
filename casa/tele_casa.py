@@ -69,16 +69,19 @@ def mi_ip():
 
 
 def despertar():
-    """Si la tele no contesta, Wake-on-LAN y espera a que su protocolo responda (hasta 30 s)."""
+    """Si la tele no contesta, Wake-on-LAN y espera a que su protocolo responda (hasta 60 s, repitiendo el paquete cada
+    3 s: tras horas apagada la tele a veces no despierta con el primero)."""
     ip = tele.conf().get("ip")
     def viva():
         try: socket.create_connection((ip, 3001), timeout=1.5).close(); return True
         except OSError: return False
     if viva(): return
     tele.prender(); log("tele apagada: la prendo")
-    fin = time.time() + 30
-    while time.time() < fin:
-        if viva(): time.sleep(4); return
+    inicio = time.time(); otro = inicio + 3
+    while time.time() < inicio + 60:
+        if viva():
+            log(f"tele despierta en {time.time() - inicio:.0f} s"); time.sleep(4); return
+        if time.time() >= otro: tele.prender(); otro = time.time() + 3
         time.sleep(1)
     raise RuntimeError("mandé el encendido pero la tele no despertó")
 

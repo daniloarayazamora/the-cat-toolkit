@@ -65,9 +65,16 @@ def prender():
     import socket
     mac = json.load(open(CONF)).get("mac") or sys.exit("Falta la MAC de la tele en tele.json")
     pkt = b"\xff" * 6 + bytes.fromhex(mac.replace(":", "")) * 16
+    ip = conf().get("ip")
+    # Broadcast general y de la subred, y directo a la IP de la tele; puertos 9 y 7 (en reposo profundo una sola
+    # ráfaga a veces no la despierta)
+    destinos = ["255.255.255.255"] + ([ip.rsplit(".", 1)[0] + ".255", ip] if ip else [])
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
     for _ in range(3):
-        s.sendto(pkt, ("255.255.255.255", 9))
+        for d in destinos:
+            for puerto in (9, 7):
+                try: s.sendto(pkt, (d, puerto))
+                except OSError: pass
     s.close()
 
 
