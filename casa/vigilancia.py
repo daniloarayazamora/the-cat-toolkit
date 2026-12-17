@@ -112,9 +112,15 @@ def revisar_ordenes(e, log):
             return
         if orden in ("robo1", "robo0"): r = cam.orden("robo " + orden[-1])
         elif orden.startswith("clave"): r = cam.orden("clave " + orden[5:])
+        # 17-dic: quién puede llamar a la casa; "permitidos" + los últimos 8 dígitos de cada número, seguidos (sin log)
+        elif orden.startswith("permitidos") and len(orden) > 10 and (len(orden) - 10) % 8 == 0 and orden[10:].isdigit():
+            d = orden[10:]; r = cam.orden("llamadas " + ",".join(d[i:i + 8] for i in range(0, len(d), 8)))
         else: r = "desconocida"
-        log(f"orden del Toolkit: {orden if not orden.startswith('clave') else 'clave nueva'} → {r[:80]}")
-        try: moto("casa", {"texto": "Orden recibida: " + {"robo1": "alarma de robo activada", "robo0": "alarma de robo desactivada"}.get(orden, "clave de silbidos guardada")})
+        privada = orden.startswith(("clave", "permitidos"))
+        log(f"orden del Toolkit: {orden if not privada else orden[:10].rstrip('0123456789') + ' (sin detalle)'} → {r[:80]}")
+        texto = {"robo1": "alarma de robo activada", "robo0": "alarma de robo desactivada"}.get(orden) or (
+            "pueden llamar a la casa " + str(len(orden[10:]) // 8) + " números" if orden.startswith("permitidos") else "clave de silbidos guardada")
+        try: moto("casa", {"texto": "Orden recibida: " + texto})
         except Exception: pass
     for i in hechas:
         try: _post({"papelera": {"id": i}})

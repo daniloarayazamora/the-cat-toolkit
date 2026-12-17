@@ -516,6 +516,12 @@ class Guard(
                 prefs.edit().putString("tel_dueno", j.optString("arg").filter { it.isDigit() || it == '+' }).apply()
                 notifyMoto("info", JSONObject().put("texto", "Número para avisos sin internet: " + (SinRed.owner(ctx) ?: "ninguno") + "."))
             }
+            // Quién más puede llamar al Sidekick (17-dic): lista separada por coma; se cambia sin recompilar
+            "permitidos" -> {
+                val l = j.optString("arg").split(",").map { n -> n.filter { it.isDigit() || it == '+' } }.filter { it.count(Char::isDigit) >= 8 }
+                prefs.edit().putString("tel_permitidos", l.joinToString(",")).apply()
+                notifyMoto("info", JSONObject().put("texto", "Pueden llamar al Sidekick: el Moto y ${l.size} número${if (l.size == 1) "" else "s"} más."))
+            }
             "robo" -> if (j.optBoolean("on")) startRobbery() else stopRobbery()
             "fotos" -> evidence("Fotos pedidas", withAudio = false)
             "ubicacion" -> location()?.let { notifyMoto("info", locFields(it).put("texto", "Ubicación del auto")) }

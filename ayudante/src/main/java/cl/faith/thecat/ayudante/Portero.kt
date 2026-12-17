@@ -12,7 +12,7 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Llamadas que entran al Sidekick (4-dic, pedido del usuario): solo las del Moto (el número del dueño, "tel_dueno",
+ * Llamadas que entran al Sidekick (4-dic, pedido del usuario): solo las del Moto (17-dic: y las de "tel_permitidos") (el número del dueño, "tel_dueno",
  * el mismo al que llama en una alarma). Las demás se rechazan sin sonar ni avisar, y quedan en el registro.
  * Si aún no hay número configurado no se bloquea nada (para no dejar fuera al Moto).
  * Necesita el rol de filtro de llamadas, dado por adb una vez:
@@ -29,11 +29,16 @@ class Portero : CallScreeningService() {
     }
 
     companion object {
-        /** Mismo número si coinciden los últimos 8 dígitos (con o sin +56 9). */
+        /**
+         * Mismo número si coinciden los últimos 8 dígitos (con o sin +56 9). Además del Moto, la familia y el teléfono
+         * de la casa (17-dic, pedido del usuario): "tel_permitidos" en las preferencias, separados por coma (nunca en
+         * el código); se cambian con la orden "permitidos" del Moto (Guard).
+         */
         fun allowed(c: Context, num: String): Boolean {
             val owner = SinRed.owner(c) ?: return true
             fun tail(s: String) = s.filter { it.isDigit() }.takeLast(8)
-            return tail(num).length == 8 && tail(num) == tail(owner)
+            val extra = c.getSharedPreferences("vigilancia", 0).getString("tel_permitidos", "").orEmpty().split(",").map { tail(it) }
+            return tail(num).length == 8 && (tail(num) == tail(owner) || tail(num) in extra)
         }
 
         /** Timbre en solo vibración (la sirena usa el canal de alarma y la voz el de medios: no les afecta). */

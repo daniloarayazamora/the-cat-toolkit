@@ -133,10 +133,15 @@ class VigilanciaActivity : Activity() {
         val carEdit = android.widget.EditText(this).apply {
             hint = "Número del auto: +569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(AvisoSinRed.carNumber(this@VigilanciaActivity) ?: "")
         }
+        // 17-dic (pedido del usuario): el resto de las llamadas al Sidekick y al teléfono de la casa se rechazan solas
+        val okEdit = android.widget.EditText(this).apply {
+            hint = "+569…, +569…"; inputType = android.text.InputType.TYPE_CLASS_PHONE; setText(prefs.getString("tel_permitidos", ""))
+        }
         val box = android.widget.LinearLayout(this).apply {
             orientation = android.widget.LinearLayout.VERTICAL; setPadding(48, 8, 48, 0)
             addView(android.widget.TextView(context).apply { text = "Tu número (a donde avisa):" }); addView(edit)
             addView(android.widget.TextView(context).apply { text = "Número del chip del auto:" }); addView(carEdit)
+            addView(android.widget.TextView(context).apply { text = "También pueden llamar al auto y a la casa (separados por coma):" }); addView(okEdit)
         }
         android.app.AlertDialog.Builder(this).setTitle("Aviso sin internet")
             .setMessage("Si suena la alarma y el teléfono del auto no tiene internet, manda un SMS a tu número y luego llama " +
@@ -147,6 +152,15 @@ class VigilanciaActivity : Activity() {
                 val carN = carEdit.text.toString().filter { it.isDigit() || it == '+' }
                 prefs.edit().putString("tel_mio", n).apply { if (carN.length >= 8) putString("tel_auto", carN) }.apply()
                 send("telefono", JSONObject().put("arg", n), "Enviado. Llega la confirmación como aviso.")
+                val ok = okEdit.text.toString().split(",").map { x -> x.filter { it.isDigit() || it == '+' } }.filter { it.count(Char::isDigit) >= 8 }
+                if (ok.joinToString(",") != prefs.getString("tel_permitidos", "")) {
+                    prefs.edit().putString("tel_permitidos", ok.joinToString(",")).apply()
+                    send("permitidos", JSONObject().put("arg", ok.joinToString(",")), "Lista enviada al auto y a la casa.")
+                    // La casa: el Moto, el auto y la lista (últimos 8 dígitos de cada uno, seguidos)
+                    val casa = (listOf(n, carN) + ok).map { x -> x.filter(Char::isDigit).takeLast(8) }.filter { it.length == 8 }.distinct()
+                    val app = applicationContext
+                    kotlin.concurrent.thread { Casa.orden(app, "permitidos" + casa.joinToString(""))?.let { e -> Events.init(app); Events.add("casa: lista de llamadas no enviada ($e)") } }
+                }
             }
             .setNeutralButton("Probar SMS y llamada") { _, _ -> send("prueba", JSONObject().put("arg", "sms"), "Pedido: en ~1 min llega el SMS y luego la llamada.") }
             .setNegativeButton("Cerrar", null).show()
