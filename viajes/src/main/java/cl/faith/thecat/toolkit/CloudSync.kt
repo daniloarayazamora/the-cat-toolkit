@@ -156,9 +156,22 @@ object CloudSync {
         return id
     }
 
-    private fun exists(token: String, id: String): Boolean = runCatching {
-        !http("GET", "https://www.googleapis.com/drive/v3/files/$id?fields=id,trashed", token).optBoolean("trashed")
-    }.getOrDefault(false)
+    /**
+     * false solo si Google dice que no está (404) o está en la papelera. Cualquier otro error (red, 5xx, token) se
+     * propaga: antes contaba como "no existe" y el 10-dic un error pasajero creó otra carpeta y otra planilla, y la
+     * app siguió escribiendo ahí mientras el script, la casa y el PC leían la original.
+     */
+    private fun exists(token: String, id: String): Boolean {
+        val conn = URL("https://www.googleapis.com/drive/v3/files/$id?fields=id,trashed").openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000; conn.readTimeout = 30_000
+        conn.setRequestProperty("Authorization", "Bearer $token")
+        try {
+            val code = conn.responseCode
+            if (code == 404) return false
+            if (code !in 200..299) throw IllegalStateException("Drive $code al revisar $id")
+            return !JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optBoolean("trashed")
+        } finally { conn.disconnect() }
+    }
 
     // ------------------------------------------------------------ planilla
 
