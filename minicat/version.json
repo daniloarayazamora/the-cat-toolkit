@@ -1,6 +1,6 @@
 {
-  "versionCode": 29,
-  "versionName": "1.29",
-  "novedades": "La carga se pausa con la secadora o la cocina en uso desde 5 W (antes 60 y 25 W)",
-  "apk": "{\"v\": 2, \"iv\": \"C0BiVGRD4MVzOdmv\", \"datos\": \"aA8caFQiSxznwxWJCdcexCVIcmMU2u2PD1ZD6RigxpjTg1d2LLMU+zSq4+p9OVW8yQ==\"}"
+  "versionCode": 30,
+  "versionName": "1.30",
+  "novedades": "Avisa al teléfono de la casa que estás en casa, para que no vigile con la cámara mientras haya alguien",
+  "apk": "{\"v\": 2, \"iv\": \"daT8wX9gSCDwcxV9\", \"datos\": \"vEDgl3uDt8Luxr3ZJIXCqVXIMAJlmDSFLL+oX4CO42UHnnxODDvB1zbJ8PJQA3AptA==\"}"
 }

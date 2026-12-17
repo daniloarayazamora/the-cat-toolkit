@@ -182,8 +182,30 @@ object Mini {
         runCatching { checkPause(c) }.onFailure { Log.w(TAG, "pausa", it) }
         runCatching { plugs(c) }.onFailure { Log.w(TAG, "enchufes", it) }
         runCatching { Update.check(c) }.onFailure { Log.w(TAG, "versión", it) }
+        runCatching { presencia(c) }.onFailure { Log.w(TAG, "presencia", it) }
         saveEstimator(c)
         listener?.invoke(); serviceListener?.invoke()
+    }
+
+    /**
+     * Presencia para la vigilancia de la casa (17-dic, pedido del usuario: que no vigile si hay alguien con Mini Cat en
+     * casa). Cada 2 min, en el wifi, un latido firmado al puerto 8090 de toda la red ("presente" + nombre); el teléfono de
+     * la casa (casa/vigilancia.py) lo recibe y además le hace ping a esa IP si los latidos se cortan (teléfono dormido).
+     */
+    @Volatile private var ultimaPresencia = 0L
+    private fun presencia(c: Context) {
+        val now = System.currentTimeMillis()
+        if (now - ultimaPresencia < 115_000 || !onWifi(c)) return
+        ultimaPresencia = now
+        val m = org.json.JSONObject().put("t", "presente").put("ts", now).put("quien", Trips.driver(c) ?: "").toString()
+        val body = org.json.JSONObject().put("m", m).put("s", ShareCrypto.sign(m)).toString().toByteArray()
+        val base = localAddress(c) ?: return
+        DatagramSocket().use { s ->
+            for (i in 1..254) {
+                val ip = InetAddress.getByAddress(byteArrayOf(base[0], base[1], base[2], i.toByte()))
+                runCatching { s.send(DatagramPacket(body, body.size, ip, 8090)) }
+            }
+        }
     }
 
     fun onWifi(c: Context): Boolean {

@@ -75,13 +75,63 @@ object Casa {
         return CloudSync.uploadNow(c.applicationContext, "casa-orden-$m-${Fcm.sign(m)}.txt", f, "text/plain")
     }
 
-    /** Hilo del servicio: latido cada 2 min. */
+    /** Hilo del servicio: latido cada 2 min, y el aviso de salida. */
     fun start(c: Context) {
         val app = c.applicationContext
         kotlin.concurrent.thread(isDaemon = true, name = "casa") {
             while (true) { latido(app); Thread.sleep(120_000) }
         }
+        runCatching { vigilarSalida(app) }.onFailure { Events.init(app); Events.add("casa: sin aviso de salida (${it.message})") }
     }
+
+    /**
+     * Aviso de salida (17-dic, el usuario: "la vigilancia era cuando no estoy"). Antes la casa se armaba tras 15 min sin
+     * latido, pero el Moto dormido (de noche, en la mañana) deja de mandarlos y la cámara se armaba contigo en casa. Ahora:
+     * si se pierde el wifi de la casa (el de la red del teléfono de la casa) y a los 3 min sigue sin volver y la última
+     * ubicación está a más de 200 m de donde estaba conectado, se manda la orden "fuera" por Drive. Al volver al wifi de la
+     * casa, latido al tiro (eso la desarma).
+     */
+    private val h = android.os.Handler(android.os.Looper.getMainLooper())
+    @Volatile private var redCasa: android.net.Network? = null
+    private fun vigilarSalida(app: Context) {
+        val cm = app.getSystemService(android.net.ConnectivityManager::class.java)
+        val req = android.net.NetworkRequest.Builder().addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI).build()
+        val revisar = object : Runnable {
+            override fun run() {
+                if (redCasa != null) return
+                val l = ultimaUbic(app); val pr = p(app)
+                val lat = pr.getFloat("casa_lat", 0f).toDouble(); val lon = pr.getFloat("casa_lon", 0f).toDouble()
+                val lejos = l == null || lat == 0.0 || run { val r = FloatArray(1); android.location.Location.distanceBetween(lat, lon, l.latitude, l.longitude, r); r[0] > 200 }
+                if (!lejos) { h.postDelayed(this, 180_000); return }      // cerca (se cortó el wifi en casa): se vuelve a mirar
+                kotlin.concurrent.thread {
+                    val err = orden(app, "fuera")
+                    Events.init(app); Events.add("casa: aviso de salida ${err?.let { "falló ($it)" } ?: "enviado"}")
+                    if (err != null) h.postDelayed(this, 120_000)
+                }
+            }
+        }
+        cm.registerNetworkCallback(req, object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onLinkPropertiesChanged(n: android.net.Network, lp: android.net.LinkProperties) {
+                val ip = estado(app)?.optString("ip")?.substringBeforeLast('.') ?: return
+                if (lp.linkAddresses.any { it.address.hostAddress?.substringBeforeLast('.') == ip }) {
+                    val nueva = redCasa != n
+                    redCasa = n; h.removeCallbacks(revisar)
+                    ultimaUbic(app)?.let { p(app).edit().putFloat("casa_lat", it.latitude.toFloat()).putFloat("casa_lon", it.longitude.toFloat()).apply() }
+                    if (nueva) kotlin.concurrent.thread { latido(app) }
+                }
+            }
+            override fun onLost(n: android.net.Network) {
+                if (n != redCasa) return
+                redCasa = null; h.removeCallbacks(revisar); h.postDelayed(revisar, 180_000)
+            }
+        })
+    }
+
+    @android.annotation.SuppressLint("MissingPermission")
+    private fun ultimaUbic(c: Context): android.location.Location? = runCatching {
+        val lm = c.getSystemService(android.location.LocationManager::class.java)
+        listOf("fused", "gps", "network", "passive").mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+    }.getOrNull()
 }
 
 /** ☰ → Casa: modo de vigilancia, estado del teléfono de la casa y las últimas fotos. */

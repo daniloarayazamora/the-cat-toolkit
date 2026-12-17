@@ -91,6 +91,14 @@ def revisar_ordenes(e, log):
     if mejor:
         orden, ts = mejor
         e["orden_ts"] = ts
+        if orden == "fuera":
+            # 17-dic: el Toolkit avisa que salió (dejó el wifi de la casa y está lejos); un latido posterior lo anula
+            if ts / 1000 > e["visto"]: e["fuera"] = ts / 1000
+            log(f"orden del Toolkit: fuera ({'vale' if e.get('fuera') == ts / 1000 else 'ya volvió'})")
+            for i in hechas:
+                try: _post({"papelera": {"id": i}})
+                except Exception: pass
+            return
         if orden in ("llamar", "colgar"):
             ts2 = str(int(time.time() * 1000))
             req = urllib.request.Request("http://127.0.0.1:8093/" + orden, data=b"", method="POST", headers={
@@ -133,6 +141,12 @@ def main():
                 if m.get("modo") in ("auto", "siempre", "apagado") and m["modo"] != e["modo"]:
                     log(f"modo {e['modo']} → {m['modo']}"); e["modo"] = m["modo"]
                 guardar()
+            # 17-dic: teléfonos con Mini Cat (la familia) avisan que están en el wifi de la casa
+            elif m and m.get("t") == "presente" and abs(time.time() * 1000 - m.get("ts", 0)) < 15 * 60_000:
+                p = e.setdefault("presentes", {}).setdefault(ip, {})
+                if not p.get("quien") and m.get("quien"): log(f"Mini Cat en casa: {m['quien']} ({ip})")
+                p.update(visto=time.time(), quien=m.get("quien") or p.get("quien") or "")
+                guardar()
         except socket.timeout: pass
         except Exception as x: log(f"latido malo: {x}")
         ahora = time.time()
@@ -141,7 +155,17 @@ def main():
             ultimo_ping = ahora
             if subprocess.run(["ping", "-c", "1", "-W", "2", e["moto_ip"]], capture_output=True).returncode == 0:
                 e["visto"] = ahora; guardar()
-        en_casa = ahora - e["visto"] < AUSENTE_S
+        # 17-dic (el usuario: "la vigilancia era cuando no estoy"): fuera solo si el Toolkit lo avisó y no hubo latido
+        # después. Antes bastaban 15 min sin latido, y el Moto dormido (de noche, en la mañana) armaba la cámara en casa
+        en_casa = not (e.get("fuera", 0) > e["visto"])
+        # Alguien con Mini Cat en casa: latido hace < 15 min, o (dormido) responde al ping; se olvida tras 12 h sin verlo
+        for ip, p in list(e.get("presentes", {}).items()):
+            if ahora - p["visto"] > 12 * 3600: del e["presentes"][ip]; continue
+            if ahora - p["visto"] > 10 * 60 and ahora - p.get("ping", 0) > 60:
+                p["ping"] = ahora
+                if subprocess.run(["ping", "-c", "2", "-W", "3", ip], capture_output=True).returncode == 0: p["visto"] = ahora
+        otros = [p.get("quien") or ip for ip, p in e.get("presentes", {}).items() if ahora - p["visto"] < AUSENTE_S]
+        if otros: en_casa = True
         armar = e["modo"] == "siempre" or (e["modo"] == "auto" and not en_casa)
         # durante una videollamada la cámara es de Jitsi (casa/tele_casa.py deja ~/casa/llamada; a lo más 3 h)
         llam = os.path.join(HOME, "casa/llamada")
