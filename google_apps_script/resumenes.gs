@@ -153,23 +153,23 @@ function detallePorMes(viajes, cargas, anio, hasta) {
 // ------------------------------------------------------------ diseño del correo (estilos en línea: Gmail ignora <style>)
 
 const AZUL = '#1a73e8', VERDE = '#1e8e3e', ROJO = '#d93025', TINTA = '#202124', GRIS = '#80868b', GRIS_FONDO = '#f1f3f4', BORDE = '#e3e6ea';
-const TABLA = `border-collapse:collapse;font-size:14px;border:1px solid ${BORDE};border-radius:8px;overflow:hidden`;
-const TH = `padding:8px 12px;font-size:12px;font-weight:600;color:${GRIS};text-align:right;border-bottom:1px solid ${BORDE}`;
-const TD = `padding:8px 12px;border-bottom:1px solid ${BORDE};color:${TINTA};`;
+const TABLA = `border-collapse:collapse;font-size:12px;border:1px solid ${BORDE};border-radius:8px;overflow:hidden`;
+const TH = `padding:6px 8px;font-size:11px;white-space:nowrap;font-weight:600;color:${GRIS};text-align:right;border-bottom:1px solid ${BORDE}`;
+const TD = `padding:5px 8px;white-space:nowrap;border-bottom:1px solid ${BORDE};color:${TINTA};`;
 
 /** Fondo gris, tarjeta blanca de 600 px y encabezado oscuro con 3 cifras destacadas [título, valor, detalle, color]. */
 function cabecera(nombre, prueba, kpis) {
-  const celdas = kpis.map(k => `<td width="33%" style="padding:12px 10px;background:rgba(255,255,255,0.08);border-radius:8px;text-align:center">` +
+  const celdas = kpis.map(k => `<td width="33%" style="padding:8px 6px;background:rgba(255,255,255,0.08);border-radius:8px;text-align:center">` +
     `<div style="font-size:11px;letter-spacing:.5px;text-transform:uppercase;color:#aab4c8">${k[0]}</div>` +
-    `<div style="font-size:22px;font-weight:700;color:${k[3] ? (k[3] === VERDE ? '#81c995' : '#f28b82') : '#ffffff'};margin:4px 0 2px">${k[1]}</div>` +
+    `<div style="font-size:18px;font-weight:700;color:${k[3] ? (k[3] === VERDE ? '#81c995' : '#f28b82') : '#ffffff'};margin:4px 0 2px">${k[1]}</div>` +
     `<div style="font-size:12px;color:#aab4c8">${k[2]}</div></td>`).join('<td width="8"></td>');
-  return `<div style="background:#eef0f3;padding:20px 0;font-family:Arial,Helvetica,sans-serif;color:${TINTA}">` +
-    `<table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid ${BORDE}">` +
-    `<tr><td style="background:#1f2a44;padding:22px 24px">` +
+  return `<div style="background:#eef0f3;padding:12px 0;overflow-x:auto;font-family:Arial,Helvetica,sans-serif;color:${TINTA}">` +
+    `<table role="presentation" align="center" width="600" cellpadding="0" cellspacing="0" style="width:600px;min-width:600px;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid ${BORDE}">` +
+    `<tr><td style="background:#1f2a44;padding:16px 18px">` +
     `<div style="font-size:13px;color:#aab4c8">🐱 The Cat${prueba ? ' · <span style="color:#fdd663">correo de prueba, datos hasta hoy</span>' : ''}</div>` +
-    `<div style="font-size:22px;font-weight:700;color:#ffffff;margin:4px 0 16px">${nombre.charAt(0).toUpperCase() + nombre.slice(1)}</div>` +
+    `<div style="font-size:18px;font-weight:700;color:#ffffff;margin:2px 0 12px">${nombre.charAt(0).toUpperCase() + nombre.slice(1)}</div>` +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${celdas}</tr></table></td></tr>` +
-    `<tr><td style="padding:4px 24px 24px">`;
+    `<tr><td style="padding:2px 18px 18px">`;
 }
 
 function pie(texto) {
@@ -178,7 +178,7 @@ function pie(texto) {
 }
 
 function seccion(titulo) {
-  return `<div style="font-size:16px;font-weight:700;margin:24px 0 8px;padding-left:10px;border-left:4px solid ${AZUL}">${titulo}</div>`;
+  return `<div style="font-size:14px;font-weight:700;margin:18px 0 6px;padding-left:8px;border-left:4px solid ${AZUL}">${titulo}</div>`;
 }
 
 function tabla(titulo, columnas, filasHtml) {
@@ -206,7 +206,7 @@ function cambio(a, b, bueno) {
   if (pct === 0) return `<span style="color:#bdc1c6">≈</span>`;
   const color = !bueno ? GRIS : (pct > 0) === (bueno > 0) ? VERDE : ROJO;
   const txt = Math.abs(pct) > 999 ? '>999' : Math.abs(pct).toLocaleString('es-CL');
-  return `<span style="color:${color};font-size:13px">${pct > 0 ? '▲' : '▼'} ${txt} %</span>`;
+  return `<span style="color:${color};font-size:12px">${pct > 0 ? '▲' : '▼'} ${txt} %</span>`;
 }
 
 /** Totales desde el comienzo: tabla de dos columnas y una nota. */
@@ -294,13 +294,13 @@ function seccionTips(tips, cargas, desde, hasta, tz) {
   const ahorro = fs.filter(f => num(f['Wh']) > 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
   const extra = -fs.filter(f => num(f['Wh']) < 0).reduce((s, f) => s + num(f['Wh']), 0) / 1000;
   let html = seccion('💡 Tips de manejo');
-  if (ahorro + extra < 0.05) return { html: html + `<p style="font-size:14px;margin:0">Esta semana no hubo tramos largos de ruta para comentar.</p>`, nota: null };
+  if (ahorro + extra < 0.05) return { html: html + `<p style="font-size:12px;margin:0">Esta semana no hubo tramos largos de ruta para comentar.</p>`, nota: null };
   const nota = Math.round(10 * (ahorro - extra) / (ahorro + extra));
   const [, icono, titulo] = NOTAS.find(n => nota >= n[0]) || NOTAS[NOTAS.length - 1];
   const precio = precioKwh(cargas, hasta);
   const color = nota > 0 ? '#1e8e3e' : nota < 0 ? '#d93025' : '#555';
-  html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${GRIS_FONDO};border-radius:8px;margin:0 0 8px"><tr><td style="font-size:48px;padding:12px 14px;width:60px">${icono}</td>` +
-    `<td style="font-size:14px;padding:12px 14px 12px 0"><div style="font-size:20px;color:${color}"><b>Nota ${nota > 0 ? '+' : ''}${nota} / 10</b> · ${titulo}</div>` +
+  html += `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:${GRIS_FONDO};border-radius:8px;margin:0 0 8px"><tr><td style="font-size:36px;padding:12px 14px;width:60px">${icono}</td>` +
+    `<td style="font-size:12px;padding:12px 14px 12px 0"><div style="font-size:16px;color:${color}"><b>Nota ${nota > 0 ? '+' : ''}${nota} / 10</b> · ${titulo}</div>` +
     `Por la velocidad que elegiste: ahorraste <b style="color:#1e8e3e">${n2(ahorro)} kWh</b> y gastaste de más ` +
     `<b style="color:#d93025">${n2(extra)} kWh</b>` + (precio ? ` (neto ${signo((ahorro - extra) * precio)})` : '') + `.</td></tr></table>`;
 
@@ -311,9 +311,9 @@ function seccionTips(tips, cargas, desde, hasta, tz) {
     const todos = dias[k], top = todos.slice().sort((a, b) => Math.abs(num(b['Wh'])) - Math.abs(num(a['Wh']))).slice(0, TIPS_POR_DIA)
       .sort((a, b) => fechaDe(a['Inicio']) - fechaDe(b['Inicio']));
     const neto = todos.reduce((s, f) => s + num(f['Wh']), 0) / 1000;
-    html += `<p style="margin:12px 0 4px;font-size:14px"><b>${diaTexto(fechaDe(todos[0]['Inicio']), tz)}</b> ` +
+    html += `<p style="margin:12px 0 4px;font-size:12px"><b>${diaTexto(fechaDe(todos[0]['Inicio']), tz)}</b> ` +
       `<span style="color:${neto >= 0 ? '#1e8e3e' : '#d93025'}">(${neto > 0 ? '+' : neto < 0 ? '−' : ''}${n2(Math.abs(neto))} kWh)</span></p>` +
-      `<ul style="margin:0;padding-left:20px;font-size:14px">` + top.map(f => `<li style="margin:3px 0">${fraseTip(f, tz)}</li>`).join('') + `</ul>`;
+      `<ul style="margin:0;padding-left:20px;font-size:12px">` + top.map(f => `<li style="margin:3px 0">${fraseTip(f, tz)}</li>`).join('') + `</ul>`;
     if (todos.length > top.length) html += `<p style="margin:2px 0 0 20px;font-size:12px;color:#888">y ${todos.length - top.length} tramos más con diferencias chicas</p>`;
   }
   html += `<p style="color:#888;font-size:12px;margin-top:8px">Estimación con la física del auto (peso, aire, rodadura, pendiente del terreno y ` +
