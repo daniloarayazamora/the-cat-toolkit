@@ -43,17 +43,9 @@ def _f(ms):
     return dt.datetime.fromtimestamp(ms / 1000, C.TZ)
 
 
-CUESTAS_OK = dt.datetime(2026, 12, 17, tzinfo=C.TZ)   # desde aquí las cuestas salen del terreno (antes, del sensor: infladas)
-
-def _sin_errores(t, cuando=None):
-    """Quita de notas y resúmenes las frases con pendientes erradas: todas las de antes del 17-dic (el sensor del Moto
-    confundía acelerar y frenar con inclinación: 17-20° en calles planas) y cualquiera de más de 30°."""
-    viejo = cuando is None or cuando < CUESTAS_OK
-    fr = re.split(r"(?<=[.!?])\s+", t)
-    def mala(f):
-        gs = [float(g.replace(",", ".")) for g in re.findall(r"(\d+(?:[.,]\d+)?)\s*(?:°|grados)", f)]
-        return bool(gs) and (viejo or any(g > 30 for g in gs))
-    return " ".join(f for f in fr if not mala(f))
+def _sin_errores(t):
+    """Antes quitaba las frases con pendientes de más de 30°. 17-dic: ya no descarta nada."""
+    return t   # 17-dic (decisión del usuario): las notas van intactas; no se descartan pendientes que parezcan absurdas
 
 
 def fichas():
@@ -75,7 +67,8 @@ def fichas():
         for k, nombre in (("subida", "subida"), ("bajada", "bajada")):
             c = h.get(k)
             # más de 30° es error de medición (hubo un 53°)
-            if c and c.get("grados") and c["grados"] <= 30: x += f", {nombre} más empinada {c['grados']}° por {c.get('largo_m', '?')} m en {c.get('lugar', '?')} a las {c.get('hora', '?')}"
+            if c and c.get("grados"):          # 17-dic: sin descartar nada; va también lo que da el mapa, para comparar
+                x += f", {nombre} más empinada {c['grados']}° según el sensor" + (f" ({c['grados_mapa']}° según el mapa)" if c.get("grados_mapa") is not None else "") + f" por {c.get('largo_m', '?')} m en {c.get('lugar', '?')} a las {c.get('hora', '?')}"
         x += ". " + " ".join(e for e in (h.get("_extra") or []) if isinstance(e, str))
         out.append(dict(t=t, tipo="viaje", texto=x.strip()))
     # notas de manejo
@@ -84,7 +77,7 @@ def fichas():
             cab, _, cuerpo = bloque.partition("===")
             m = re.search(r"(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2})", cab)
             t = dt.datetime(int(m[3]), int(m[2]), int(m[1]), int(m[4]), int(m[5]), tzinfo=C.TZ) if m else None
-            out.append(dict(t=t, tipo="nota", texto=f"Nota de manejo ({cab.strip()}): {_sin_errores(' '.join(cuerpo.split()), t)}"))
+            out.append(dict(t=t, tipo="nota", texto=f"Nota de manejo ({cab.strip()}): {_sin_errores(' '.join(cuerpo.split()))}"))
     except OSError: pass
     # guiones de los resúmenes (día, semana, mes; los de viaje repiten la nota)
     for f in sorted(glob.glob(os.path.join(C.A, "resumenes", "*.json"))):
@@ -94,7 +87,7 @@ def fichas():
         texto = " ".join(e.get("texto", "") for e in g.get("escenas") or [] if isinstance(e, dict))
         if not texto: continue
         t = _f(g["inicio_ms"]) if g.get("inicio_ms") else None
-        out.append(dict(t=t, tipo="resumen", texto=f"Resumen {g.get('titulo') or g.get('clave')} ({g.get('resumen', '')}): {_sin_errores(texto, t)}"))
+        out.append(dict(t=t, tipo="resumen", texto=f"Resumen {g.get('titulo') or g.get('clave')} ({g.get('resumen', '')}): {_sin_errores(texto)}"))
     # cargas
     co = P.costos()
     for f in glob.glob(os.path.join(P.PRIV, "cargas", "*.json")):

@@ -165,31 +165,33 @@ def lugar_cerca(lat, lon):
     c = ad.get("city") or ad.get("town") or ad.get("village")
     return f"{ad['road']}, {c}" if ad.get("road") and c else lugar(lat, lon)
 
+def grados_mapa(mapa, dist, i, j):
+    """Pendiente del mismo tramo según el terreno (Copernicus GLO-30, celdas de 30 m). 17-dic: se guarda al lado de la del
+    sensor, sin reemplazarla ni descartar nada (decisión del usuario): en calles planas el sensor exageraba (17-20° donde el
+    mapa da 0-1°), pero en rampas cortas y empinadas el mapa se queda corto. None sin terreno."""
+    a = next((k for k in range(i, j + 1) if mapa[k] is not None), None)
+    b = next((k for k in range(j, i - 1, -1) if mapa[k] is not None), None)
+    if a is None or b is None or dist[b] - dist[a] < 50: return None
+    return round(abs(math.degrees(math.atan((mapa[b] - mapa[a]) / (dist[b] - dist[a])))), 1)
+
 def cuestas_de(filas, vel, tramo=150):
     """La subida más empinada y la bajada más brava (promedio en ≥ 150 m andando), y el perfil de altura del viaje.
-    17-dic: la altura sale del terreno (Copernicus GLO-30) en cada punto GPS. Antes se integraba la pendiente del Moto,
-    pero el acelerómetro confunde acelerar y frenar con inclinación: daba 17-20° en calles planas (Avenida España,
-    Costanera, 5 Norte) y hasta 53°. Sin terreno (fuera de los bloques bajados) se usa lo de antes."""
+    La altura sale de integrar la pendiente del Moto por la distancia GPS (la altura del GPS salta mucho)."""
     dist, elev, d, e, prev = [], [], 0.0, 0.0, None
     for i, f in enumerate(filas):
         if f["lat"] is not None and prev is not None:
             dd = 6371000 * math.dist((math.radians(prev[0]), math.radians(prev[1]) * math.cos(math.radians(prev[0]))),
                                      (math.radians(f["lat"]), math.radians(f["lon"]) * math.cos(math.radians(f["lat"]))))
             if dd < 80:                                # saltos del GPS fuera
-                d += dd
-                z = altura_dem(f["lat"], f["lon"])
-                if z is not None: e = z                # 17-dic: altura del terreno (Copernicus 30 m); ver abajo
-                else:
-                    e += (f["pend"] or 0) / 100 * dd
-                    if f.get("alt") is not None:       # la pendiente da la forma; la altura GPS corrige la deriva (cada ~400 m)
-                        e += (f["alt"] - e) * min(1.0, dd / 400)
-        elif f["lat"] is not None and prev is None:
-            z = altura_dem(f["lat"], f["lon"])
-            if z is not None: e = z
-            elif f.get("alt") is not None: e = f["alt"]
+                d += dd; e += (f["pend"] or 0) / 100 * dd
+                if f.get("alt") is not None:           # la pendiente da la forma; la altura GPS corrige la deriva (cada ~400 m)
+                    e += (f["alt"] - e) * min(1.0, dd / 400)
+        elif f["lat"] is not None and prev is None and f.get("alt") is not None:
+            e = f["alt"]
         if f["lat"] is not None: prev = (f["lat"], f["lon"])
         dist.append(d); elev.append(e)
     if d < 1000: return {}
+    mapa = [altura_dem(f["lat"], f["lon"]) if f["lat"] is not None else None for f in filas]   # 17-dic: terreno, para comparar
     mejor = {"subida": (0, None), "bajada": (0, None)}
     j = 0
     for i in range(len(filas)):
@@ -197,7 +199,6 @@ def cuestas_de(filas, vel, tramo=150):
         if j >= len(filas): break
         if dist[j] - dist[i] > tramo * 2.5 or not (vel[i] or 0) > 5: continue
         g = (elev[j] - elev[i]) / (dist[j] - dist[i])
-        if abs(g) > 0.58: continue                     # > 30°: túnel o puente (el terreno pasa por encima o por debajo del camino)
         if g > mejor["subida"][0]: mejor["subida"] = (g, (i, j))
         if g < mejor["bajada"][0]: mejor["bajada"] = (g, (i, j))
     out = {}
@@ -213,6 +214,7 @@ def cuestas_de(filas, vel, tramo=150):
         out[k] = dict(hora=dt.datetime.fromtimestamp(filas[i]["t"], TZ).strftime("%H:%M"),
                       lugar=lugar_cerca(f["lat"], f["lon"]) if f["lat"] is not None else "?",
                       grados=round(abs(math.degrees(math.atan(gi))), 1), largo_m=round(dist[j] - dist[i]), desnivel_m=round(abs(elev[j] - elev[i])),
+                      grados_mapa=grados_mapa(mapa, dist, i, j),
                       vel=round(sum(vs) / len(vs)) if vs else None, potencia_pct=round(sum(pot) / len(pot)) if len(pot) >= 5 else None,
                       _km0=round(dist[i] / 1000, 3), _km1=round(dist[j] / 1000, 3), _lat=f["lat"], _lon=f["lon"])
         pad = max(400, (dist[j] - dist[i]) * 1.5); zoom, ult = [], -1e9      # perfil fino (cada ~15 m) alrededor de la cuesta
@@ -560,7 +562,7 @@ def hechos_texto(h):
     L.append(f"- Frenadas bruscas: {h['n_frenadas']}. Aceleraciones bruscas: {h['n_aceleraciones']}. Segundos a más de 10 km/h sobre el límite: {h['segundos_sobre_limite_mas_10']}.")
     for k, nom in (("subida", "Subida más empinada"), ("bajada", "Bajada más empinada")):
         c = h.get(k)
-        if c: L.append(f"- {nom}: a las {c['hora']} en {c['lugar']}, {c['grados']}° durante {c['largo_m']} m ({c['desnivel_m']} m de desnivel)"
+        if c: L.append(f"- {nom}: a las {c['hora']} en {c['lugar']}, {c['grados']}° según el sensor" + (f" ({c['grados_mapa']}° según el mapa)" if c.get('grados_mapa') is not None else "") + f" durante {c['largo_m']} m ({c['desnivel_m']} m de desnivel)"
                        + (f", a {c['vel']} km/h" if c.get("vel") else "") + ".")
     hab = habilidad(h)
     L.append(f"- Habilidad a mejorar: {hab[0]}. Momento: {hab[1]}.")
