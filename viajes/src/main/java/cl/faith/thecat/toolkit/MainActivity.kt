@@ -211,7 +211,18 @@ class MainActivity : Activity() {
         // Barra del Sidekick (la misma que va bajo la ventanita de Manejo): antena, pilas, velocidad, verboso y viaje
         val d = resources.displayMetrics.density
         list.addView(sidekickBar.embedded(), LinearLayout.LayoutParams(-1, sidekickBar.heightPx).apply { topMargin = (4 * d).toInt(); bottomMargin = (8 * d).toInt() })
+        // 17-dic (pedido del usuario): preguntas al copiloto del PC en la pantalla principal; la caja es una sola (no se
+        // pierde lo escrito ni la barra de "pensando" cuando la pantalla se redibuja)
+        if (Pc.conocido(this)) { (copiloto.parent as? android.view.ViewGroup)?.removeView(copiloto); list.addView(copiloto, LinearLayout.LayoutParams(-1, -2)) }
         balanceCard()
+    }
+
+    private val copiloto by lazy { Copiloto.Caja(this) }
+
+    @Deprecated("API de Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        copiloto.resultado(requestCode, resultCode, data)
     }
 
     /** Ganancias (Uber, DiDi) y gasto en energía: total y últimos 6 meses (solo si hay datos; los trae CloudSync). */

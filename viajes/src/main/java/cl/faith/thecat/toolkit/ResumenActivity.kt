@@ -266,75 +266,15 @@ class ResumenActivity : Activity(), TextToSpeech.OnInitListener {
 
     // ------------------------------------------------------------ pregúntale al copiloto (PC, por el Wi-Fi de la casa)
 
-    private lateinit var pregunta: android.widget.EditText
-    private lateinit var respuesta: TextView
-    private lateinit var aplicar: Button
+    // Preguntas al copiloto: la misma caja de la pantalla principal (Copiloto.kt); aquí además lee la respuesta en voz alta
+    private val caja by lazy { Copiloto.Caja(this) { txt -> if (reproduciendo) pausar(); tts?.speak(paraVoz(txt), TextToSpeech.QUEUE_FLUSH, null, "respuesta") } }
 
-    private fun preguntas(): View {
-        val d = resources.displayMetrics.density
-        val caja = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, (16 * d).toInt(), 0, 0) }
-        caja.addView(TextView(this).apply { text = "Pregúntale al copiloto (en la casa)"; textSize = 15f; setTextColor(Color.WHITE); setTypeface(typeface, Typeface.BOLD) })
-        val fila = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        pregunta = android.widget.EditText(this).apply {
-            hint = "¿Me alcanza para ir a Santiago y volver?"; setTextColor(Color.WHITE); setHintTextColor(Color.rgb(110, 118, 129)); textSize = 15f
-            imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEND; isSingleLine = true
-            setOnEditorActionListener { _, _, _ -> preguntar(); true }
-        }
-        fila.addView(pregunta, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        fila.addView(Button(this).apply {
-            text = "🎤"
-            setOnClickListener {
-                runCatching {
-                    startActivityForResult(android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "es-CL")
-                        .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "¿Qué le pregunto al copiloto?"), 41)
-                }
-            }
-        })
-        fila.addView(Button(this).apply { text = "Preguntar"; setOnClickListener { preguntar() } })
-        caja.addView(fila)
-        caja.addView(TextView(this).apply {
-            textSize = 12f; setTextColor(Color.rgb(110, 118, 129))
-            text = "Ejemplos: «mañana salgo a las 9 a Santiago» · «¿cuánto gasté en luz este mes?» · «¿cómo voy frenando?»"
-        })
-        respuesta = TextView(this).apply { textSize = 16f; setTextColor(Color.WHITE); setPadding(0, (8 * d).toInt(), 0, 0) }
-        caja.addView(respuesta)
-        aplicar = Button(this).apply { visibility = View.GONE; isAllCaps = false }
-        caja.addView(aplicar)
-        return caja
-    }
+    private fun preguntas(): View = caja
 
     @Deprecated("API de Activity")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 41 && resultCode == RESULT_OK) {
-            data?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { pregunta.setText(it); preguntar() }
-        }
-    }
-
-    private fun preguntar() {
-        val t = pregunta.text.toString().trim(); if (t.isEmpty()) return
-        if (reproduciendo) pausar()
-        respuesta.text = "Pensando… (la IA del PC se demora hasta un par de minutos)"; aplicar.visibility = View.GONE
-        val datos = JSONObject().put("texto", t)
-        Bateria.pct(this)?.let { datos.put("soc", it) }
-        Pc.pedir(this, "/pregunta", datos, esperaS = 300) { r ->
-            val txt = r.optString("respuesta")
-            respuesta.text = txt
-            tts?.speak(paraVoz(txt), TextToSpeech.QUEUE_FLUSH, null, "respuesta")
-            r.optJSONObject("plan")?.let { pl ->
-                val meta = pl.optInt("meta"); val pausa = pl.optInt("pausa_min"); val ini = pl.optString("inicio")
-                aplicar.text = "Aplicar: cargar hasta $meta % desde las $ini"
-                aplicar.visibility = View.VISIBLE
-                aplicar.setOnClickListener {
-                    Charger.setTarget(this, meta)
-                    if (pausa > 0) ChargePause.start(this, pausa) { err -> runOnUiThread { respuesta.text = err ?: "Listo: el cargador parte a las $ini y se detiene en $meta %." } }
-                    else respuesta.text = "Listo: carga hasta $meta % desde ahora."
-                    Events.init(this); Events.add("plan del copiloto: meta $meta %, empieza $ini")
-                    aplicar.visibility = View.GONE
-                }
-            }
-        }
+        caja.resultado(requestCode, resultCode, data)
     }
 
     // ------------------------------------------------------------ opciones (en esta pantalla, no en el menú)
