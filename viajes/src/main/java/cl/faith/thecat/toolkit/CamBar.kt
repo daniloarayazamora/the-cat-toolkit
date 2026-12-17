@@ -130,12 +130,15 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
         tripBtn.text = if (Drive.active) "⏹" else "▶"
         if (note != null && System.currentTimeMillis() < noteUntil) { dash.text = note; dash.setTextColor(Color.LTGRAY); return }
         note = null
-        dash.text = st.dash
         dash.setTextColor(if (st.reading) Color.WHITE else Color.GRAY)
+        // El % de la batería en gris si no es una lectura reciente, aunque el resto esté en blanco
+        val i = st.dash.indexOf("🔋"); val j = st.dash.indexOf('%', i)
+        dash.text = if (st.reading && !st.socOk && i >= 0 && j > i) android.text.SpannableString(st.dash).apply {
+            setSpan(android.text.style.ForegroundColorSpan(Color.GRAY), i, j + 1, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE) } else st.dash
     }
 
     companion object {
-        class Status(val color: Int, val dash: String, val reading: Boolean, val lee: Boolean = false)
+        class Status(val color: Int, val dash: String, val reading: Boolean, val lee: Boolean = false, val socOk: Boolean = true)
         val BT_BLUE = Color.rgb(41, 121, 255)
 
         /** Ícono de Bluetooth del color del estado, para poner junto a un texto. */
@@ -168,7 +171,10 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
             // 7-dic (pedido del usuario): en vez de la velocidad, la última potencia del anillo que se mandó a ABRP
             val kw = Drive.abrpPowerKw?.takeIf { System.currentTimeMillis() - Drive.abrpPowerAt < 120_000 }
                 ?.let { Math.round(it).toInt().let { k -> if (k < 0) "−${-k}" else "$k" } } ?: "--"
-            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--", reading)
+            // 17-dic (pedido del usuario): verde solo si lo que muestra la barrita es una lectura de verdad: manejando, la
+            // batería tiene que ser una lectura aceptada de hace < 2 min y sin otra en duda; si no, luz roja y % en gris
+            val socOk = if (Drive.active) Drive.lecturaReciente && !Drive.dudando else reading
+            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--", reading && socOk, socOk)
         }
     }
 

@@ -197,7 +197,9 @@ object Drive {
     val lecturaReciente get() = readSoc != null && System.currentTimeMillis() - readSocAt < 120_000
     /** Última lectura real del tablero en este viaje, o la de salida si vino del Sidekick; bajo 10 % ("--"), -1. */
     fun lecturaViaje(): Double? = if (below10) -1.0 else readSoc?.toDouble() ?: startSoc?.takeIf { sidekickStart }
-    private var doubtSoc: Int? = null
+    @Volatile private var doubtSoc: Int? = null
+    /** Hay una lectura del tablero en duda (no cuadra con la anterior): la barrita la muestra en rojo hasta confirmarla. */
+    val dudando get() = doubtSoc != null
     private var doubtAt = 0L
     private var dashKm = 0.0
     @Volatile var below10 = false; private set
@@ -207,16 +209,23 @@ object Drive {
     fun onDashBattery(soc: Int?, low: Boolean) = main.post {
         if (!active) return@post
         val km = engine?.trip?.km() ?: 0.0
-        // 7-dic: segunda revisión (la primera es la del Sidekick): un % muy distinto de lo estimado queda en duda hasta que
-        // otra lectura parecida lo confirme (5 min)
-        val est = liveSoc()
-        if (soc != null && soc in 10..100 && est != null && !below10 && kotlin.math.abs(soc - est) > 8) {
-            val now = System.currentTimeMillis()
-            val d = doubtSoc
-            if (d == null || kotlin.math.abs(soc - d) > 2 || now - doubtAt > 5 * 60_000L) {
-                doubtSoc = soc; doubtAt = now
-                Events.add("tablero $soc %% dudoso (estimo %.0f %%): espero otra lectura".format(est))
-                return@post
+        // 7-dic: segunda revisión (la primera es la del Sidekick). 17-dic (pedido del usuario: la barrita quedó en 100 con el
+        // tablero en 84; la batería bajaba normal pero el Sidekick no la vio un rato): se compara con la última lectura
+        // aceptada y los km hechos desde ella, no con una estimación de consumo. Es posible si no subió más de 3 puntos
+        // y no bajó más de lo que gastaría el auto a 300 Wh/km (muy holgado) + 3. Lo que no cuadra queda en duda hasta que
+        // otra lectura parecida (±2) lo confirme, sin plazo
+        val ref = readSoc?.toDouble() ?: startSoc
+        if (soc != null && soc in 10..100 && ref != null && !below10) {
+            val desde = km - (if (readSoc != null) dashKm else 0.0)
+            val maxBaja = desde.coerceAtLeast(0.0) * 300.0 / (Charger.BATTERY_KWH * 10) + 3
+            if (soc > ref + 3 || soc < ref - maxBaja) {
+                val d = doubtSoc
+                if (d == null || kotlin.math.abs(soc - d) > 2) {
+                    doubtSoc = soc; doubtAt = System.currentTimeMillis()
+                    Events.add("tablero $soc %% dudoso (última lectura %.0f %% hace %.1f km): espero otra lectura".format(ref, desde))
+                    return@post
+                }
+                Events.add("tablero $soc %% confirmado por una segunda lectura")
             }
         }
         doubtSoc = null
