@@ -83,12 +83,12 @@ def despertar():
             finally: ws.close()
             return estado.get("state", "Active") == "Active" if estado.get("returnValue", True) else True
         except Exception: return False
-    if viva(): return
+    if viva(): return False
     tele.prender(); log("tele apagada: la prendo")
     inicio = time.time(); otro = inicio + 3
     while time.time() < inicio + 60:
         if viva():
-            log(f"tele despierta en {time.time() - inicio:.0f} s"); time.sleep(4); return
+            log(f"tele despierta en {time.time() - inicio:.0f} s"); time.sleep(4); return True
         if time.time() >= otro: tele.prender(); otro = time.time() + 3
         time.sleep(1)
     raise RuntimeError("mandé el encendido pero la tele no despertó")
@@ -179,7 +179,7 @@ def llamar():
             try:
                 import cam; cam.orden("armar 0")
             except Exception: pass
-            despertar()
+            llamada["prendi"] = despertar(); llamada["app"] = None
             if not adb_listo(): raise RuntimeError("sin adb a mí mismo (¿depuración inalámbrica apagada?)")
             _adb("shell", "input", "keyevent", "KEYCODE_WAKEUP"); _adb("shell", "wm", "dismiss-keyguard")
             url = (f"https://meet.jit.si/{SALA}#config.prejoinConfig.enabled=false&config.prejoinPageEnabled=false"
@@ -200,6 +200,7 @@ def llamar():
                 _adb("shell", "input", "tap", str(x), str(y)); time.sleep(pausa)
             _adb("shell", "media", "volume", "--stream", "3", "--set", "15")
             transmitir_a_tele()
+            llamada["app"] = app_tele()
             log("videollamada: dentro y en la tele"); avisar_moto("📞 La casa está en la llamada (y en la tele).")
             fin = time.time() + MAX_LLAMADA_S
             # termina sola cuando Jitsi suelta la cámara (reunión terminada para todos, o sacaron a "Casa") o tras 2 h
@@ -225,14 +226,29 @@ def llamar():
     llamada["hilo"] = threading.Thread(target=hilo, daemon=True); llamada["hilo"].start()
     return "llamando"
 
+def app_tele():
+    """Aplicación al frente en la tele (p. ej. "netflix"), o None si no contesta."""
+    try:
+        ws = tele.conectar(espera_enlace=5)
+        try: return tele.pedir(ws, "ssap://com.webos.applicationManager/getForegroundAppInfo").get("payload", {}).get("appId") or None
+        finally: ws.close()
+    except Exception: return None
+
+
 def colgar(aviso=True):
     try: os.remove(LLAMADA)
     except FileNotFoundError: pass
     try: _adb("shell", "am", "force-stop", "org.jitsi.meet")
     except Exception: pass
-    try:
-        ws = tele.conectar(espera_enlace=10); tele.pedir(ws, "ssap://system/turnOff"); ws.close()
-    except Exception: pass
+    # 17-dic (pedido del usuario: se cambió a Netflix y se la apagaron): la tele se apaga solo si la prendió la llamada
+    # y sigue mostrando la llamada; si ya estaba prendida o alguien cambió de aplicación, queda como está
+    app = app_tele()
+    if llamada.get("prendi") and (llamada.get("app") is None or app == llamada.get("app")):
+        try:
+            ws = tele.conectar(espera_enlace=10); tele.pedir(ws, "ssap://system/turnOff"); ws.close()
+        except Exception: pass
+    elif app: log(f"videollamada: la tele queda prendida ({app})")
+    llamada["prendi"] = False
     log("videollamada: colgada")
     if aviso: avisar_moto("📞 Colgué en la casa.")
     return "colgada"
