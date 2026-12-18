@@ -45,7 +45,7 @@ class AlertActivity : Activity() {
                 textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(0, pad, 0, pad)
             })
             j.optString("url").takeIf { it.isNotEmpty() }?.let { url ->
-                addView(Button(context).apply { text = "Ver fotos y audio"; setOnClickListener { stop(); startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } })
+                addView(Button(context).apply { text = "Ver fotos y audio"; setOnClickListener { stop(); AbrirDrive.abrir(this@AlertActivity, url) } })
             }
             addView(Button(context).apply { text = "🚨 Sirena en el auto (1 min)"; setOnClickListener {
                 stop(); kotlin.concurrent.thread { runCatching { Vigilancia.order(context, "sirena", org.json.JSONObject().put("arg", "60")) } }
