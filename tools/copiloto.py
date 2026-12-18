@@ -142,7 +142,21 @@ def _direccion(lat, lon, fino=False):
         json.dump(_geo, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
     return _geo[k]
 
+CORRECCIONES = os.path.join(A, "lugares_correcciones.json")
+
+def _corregir(nombre):
+    """Correcciones del usuario a nombres de OSM ({"Barrio, Cerro mal": "Barrio, Cerro bien"}), en un archivo fuera del repo.
+    Él conoce el terreno: lo suyo manda sobre el mapa (17-dic)."""
+    try: c = json.load(open(CORRECCIONES))
+    except Exception: return nombre
+    for mal, bien in c.items():
+        if nombre == mal or nombre.startswith(mal + ","): return bien + nombre[len(mal):]
+    return nombre
+
 def lugar(lat, lon):
+    return _corregir(_lugar(lat, lon))
+
+def _lugar(lat, lon):
     """Dónde partió o terminó un viaje, para que cualquiera se ubique (10-dic, pedido del usuario):
     - Santiago: "barrio, comuna" (Plaza Italia, Providencia) o solo la comuna.
     - Resto (Valparaíso, Viña…): "barrio, cerro o sector" (La Puntilla, Cerro Barón) o "cerro o sector, ciudad".
@@ -161,6 +175,9 @@ def lugar(lat, lon):
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
 
 def lugar_fino(lat, lon):
+    return _corregir(_lugar_fino(lat, lon))
+
+def _lugar_fino(lat, lon):
     """Más específico que lugar(): villa, población o caserío aunque sean genéricos, o la calle
     ("Villa X, Comuna", "Caserío Y, Comuna"). Para cuando origen y destino salen con el mismo nombre (17-dic, pedido del usuario)."""
     try: ad = _direccion(lat, lon, fino=True)
