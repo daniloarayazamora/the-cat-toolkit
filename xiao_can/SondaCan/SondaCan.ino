@@ -7,6 +7,8 @@
  *   - un destello corto cada 2 s ............ buscando, sin tramas (par equivocado o auto apagado)
  *   - N parpadeos y pausa, repetido ......... ¡bus encontrado! N = 1:500k, 2:250k, 3:125k, 4:1M
  * El resultado (velocidad, tramas, IDs distintos) queda guardado: al conectarla al PC lo imprime por USB.
+ * Autoprueba del cableado (SOLO a pedido, escribiendo "autoprueba" por USB; nunca en el auto, porque transmite): manda
+ * 10 tramas a 500k en modo sin confirmación con autorrecepción; si vuelven por CRX, XIAO↔SN65HVD230 está bien cableado.
  */
 #include <driver/twai.h>
 #include <Preferences.h>
@@ -64,7 +66,29 @@ void setup() {
   imprimirGuardado();
 }
 
+static void autoprueba() {
+  Serial.println("Autoprueba: mandando 10 tramas por el SN65HVD230 (sin conectar al auto)...");
+  if (encontrada >= 0) { parar(); encontrada = -1; }
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX, CAN_RX, TWAI_MODE_NO_ACK);
+  twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
+  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { Serial.println("Autoprueba: el controlador no inicia"); return; }
+  int env = 0, rec = 0;
+  for (int k = 0; k < 10; k++) {
+    twai_message_t m = {}; m.identifier = 0x7A0 + k; m.data_length_code = 2; m.data[0] = 0xCA; m.data[1] = k; m.self = 1;
+    if (twai_transmit(&m, pdMS_TO_TICKS(100)) == ESP_OK) env++;
+    twai_message_t r; if (twai_receive(&r, pdMS_TO_TICKS(100)) == ESP_OK && r.identifier == m.identifier) rec++;
+  }
+  twai_status_info_t st; twai_get_status_info(&st);
+  Serial.printf("Autoprueba: enviadas %d, recibidas de vuelta %d, errores tx %u rx %u, estado %d\n", env, rec, st.tx_error_counter, st.rx_error_counter, (int)st.state);
+  if (rec >= 9) Serial.println("Autoprueba: OK, el cableado XIAO <-> SN65HVD230 está bien.");
+  else if (env == 0 || st.tx_error_counter > 100) Serial.println("Autoprueba: FALLA al transmitir: revisa D6->CTX, 3V3 y GND del SN65HVD230.");
+  else Serial.println("Autoprueba: FALLA al recibir: revisa D7->CRX (¿CTX y CRX invertidos?).");
+  parar();
+}
+
 void loop() {
+  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); }
   if (encontrada < 0) {
     for (int i = 0; i < 4 && encontrada < 0; i++) {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);
