@@ -42,6 +42,7 @@ class MiniService : Service() {
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
             nm.notify(ID_EVENT + (System.currentTimeMillis() % 1000).toInt(), b.build())
         }
+        escucharCasa(nm)
         Mini.serviceListener = {
             val now = System.currentTimeMillis()
             if (now - lastUpdate > 5_000) { lastUpdate = now; nm.notify(ID_STATE, stateNotification()) }
@@ -89,6 +90,31 @@ class MiniService : Service() {
 
     private fun openApp() = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    /**
+     * Avisos del teléfono de la casa por el Wi-Fi (18-dic, pedido del usuario): UDP 8092, {"m": {"t":"aviso","titulo",
+     * "texto","ts"}, "s": firma}. Por ahora: "pon la secadora en pausa" / "volví a encender la cocina".
+     */
+    private fun escucharCasa(nm: NotificationManager) = kotlin.concurrent.thread(isDaemon = true, name = "casa-avisos") {
+        runCatching {
+            java.net.DatagramSocket(8092).use { s ->
+                val buf = ByteArray(4096)
+                while (true) {
+                    val pk = java.net.DatagramPacket(buf, buf.size); s.receive(pk)
+                    runCatching {
+                        val j = org.json.JSONObject(String(pk.data, 0, pk.length))
+                        val m = j.getString("m")
+                        if (ShareCrypto.sign(m) != j.optString("s")) return@runCatching
+                        val a = org.json.JSONObject(m)
+                        if (a.optString("t") != "aviso" || kotlin.math.abs(System.currentTimeMillis() - a.optLong("ts")) > 10 * 60_000) return@runCatching
+                        nm.notify(ID_EVENT + 500, Notification.Builder(this, CH_EVENTS).setSmallIcon(R.drawable.ic_stat_cat)
+                            .setContentTitle(a.optString("titulo")).setContentText(a.optString("texto"))
+                            .setStyle(Notification.BigTextStyle().bigText(a.optString("texto"))).setAutoCancel(true).build())
+                    }
+                }
+            }
+        }
+    }
 
     private fun stateNotification(): Notification {
         val st = Mini.last?.takeIf { it.fresh() }

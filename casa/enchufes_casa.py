@@ -6,7 +6,9 @@ enchufes del Toolkit (Enchufes.kt), sin depender de que el Moto esté en el Wi-F
 - La secadora o la cocina en uso (≥ 5 W) y el cargador cargando → se apaga el cargador (DP 18) y se anota la pausa.
 - Si el cargador pasó de prendido a apagado con un enchufe en uso (la automatización de Tuya), también cuenta como pausa.
 - Con todos libres 3 min seguidos → se vuelve a prender el cargador, solo si la pausa la anotamos nosotros.
-- La secadora NUNCA se apaga (18-dic, pedido del usuario). Antes se cortaba con la cocina en uso.
+- La secadora tiene prioridad y NUNCA se apaga (18-dic, pedido del usuario). Si está andando (≥ 60 W) y enchufan la
+  cocina (≥ 25 W), se apaga la cocina y se avisa al Toolkit y a los Mini Cat de la casa; con la secadora terminada o en
+  pausa, la cocina vuelve sola.
 
 Todo por la red local (Tuya 3.5); las llaves e IPs se sacan de la nube de Tuya una vez al día (~/.config/thecat/
 tuya_nube.json y tools/tuya_nube.py, los mismos del PC) y se buscan por la red si cambian. Avisos con ~/bin/avisar (vibración + tono suave).
@@ -20,6 +22,9 @@ CONF = os.path.join(HOME, ".config/thecat/tuya_nube.json")
 STATE = os.path.join(HOME, "casa/estado.json")
 LOG = os.path.join(HOME, "casa/enchufes.log")
 UMBRAL_W, LIBRE_S, CADA_S = 5.0, 180, 30
+# Secadora andando ≥ 60 W (en 7 días nunca bajó de 80 W andando; en pausa o apagada marca ~0 W con el enchufe prendido)
+SECADORA_W, COCINA_W = 60, 5
+MINICAT_PUERTO = 8092              # Mini Cat escucha avisos firmados de la casa en la red local
 CARGADOR, SECADORA, COCINA = "cargador", "secadora", "cocina"
 
 def log(m):
@@ -27,6 +32,28 @@ def log(m):
 
 def avisar(t, x, i="enchufes"):
     subprocess.run([os.path.join(HOME, "bin/avisar"), t, x, i], timeout=20)
+
+def avisar_todos(titulo, texto):
+    """Aviso en la casa, en el Toolkit (Firebase, tipo "casa") y en los Mini Cat que estén en el Wi-Fi (UDP firmado)."""
+    try: avisar(titulo, texto)
+    except Exception: pass
+    try:
+        sys.path.insert(0, os.path.join(HOME, "autoinfo/tools"))
+        import orden_sidekick as o
+        o.send("avisos", *o.pack("casa", {"texto": f"{titulo}\n{texto}"}))
+    except Exception as x: log(f"aviso al Moto: {x}")
+    try:
+        import base64, hashlib, hmac, socket
+        props = dict(l.strip().split("=", 1) for l in open(os.path.join(HOME, "autoinfo/local.properties")) if "=" in l and not l.startswith("#"))
+        clave = base64.b64decode(props["minicat.shareKey"])
+        m = json.dumps({"t": "aviso", "titulo": titulo, "texto": texto, "ts": int(time.time() * 1000)}, ensure_ascii=False)
+        cuerpo = json.dumps({"m": m, "s": hmac.new(clave, m.encode(), hashlib.sha256).digest()[:12].hex()}).encode()
+        try: ips = list(json.load(open(os.path.join(HOME, "casa/vigilancia.json"))).get("presentes", {}))
+        except Exception: ips = []
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            for ip in ips: u.sendto(cuerpo, (ip, MINICAT_PUERTO))
+        log(f"aviso a {len(ips)} Mini Cat: {titulo}")
+    except Exception as x: log(f"aviso a Mini Cat: {x}")
 
 def leer_estado():
     try: return json.load(open(STATE))
@@ -85,12 +112,34 @@ def ciclo(e):
     def w(k): return int((lect.get(k) or {}).get("19", 0) / 10)
     ahora = time.time()
 
-    # Secadora: NUNCA se apaga (18-dic, pedido del usuario: "quiero que nada apague la secadora"). Antes, con la cocina
-    # en uso se cortaba su enchufe. Si quedó cortada por la regla vieja, se vuelve a encender una vez.
-    sec = devs.get(SECADORA)
-    if sec and e.get("secadora_apagada"):
+    # Secadora y cocina (18-dic, pedido del usuario: "es prioridad la secadora"). La secadora NUNCA se apaga. Si está
+    # andando y enchufan la cocina, se apaga la COCINA y se avisa al Toolkit (Firebase) y a los Mini Cat que estén en la
+    # casa (red local); con la secadora terminada o en pausa (< 60 W), la cocina se vuelve a encender sola. El cargador
+    # se pausa aparte (abajo), como siempre.
+    sec, coc = devs.get(SECADORA), devs.get(COCINA)
+    if sec and e.get("secadora_apagada"):   # cortada por la regla vieja (antes se apagaba la secadora): se devuelve una vez
         try: poner(sec, 1, True); e.pop("secadora_apagada", None); e.pop("cocina_libre_desde", None); log("secadora encendida: la regla que la apagaba ya no existe")
         except Exception as x: log(f"no pude volver a encender la secadora ({x})")
+    if sec and coc and lect.get(SECADORA) is not None and lect.get(COCINA) is not None:
+        sec_andando = bool(lect[SECADORA].get("1", True)) and w(SECADORA) >= SECADORA_W
+        if sec_andando and en_uso(COCINA) and w(COCINA) >= COCINA_W:
+            try:
+                poner(coc, 1, False)
+                if not e.get("cocina_apagada"):
+                    e["cocina_apagada"] = ahora
+                    log(f"cocina apagada: secadora andando ({w(SECADORA)} W) y cocina {w(COCINA)} W")
+                    avisar_todos("🧺 Secadora andando: apagué la cocina", "Para usar la cocina, vayan a poner la secadora en pausa: "
+                                 "apenas quede en pausa, la cocina se enciende sola. Al terminar de cocinar, reanuden la secadora.")
+            except Exception as x: log(f"secadora andando y cocina en uso, no pude apagar la cocina ({x})")
+        elif e.get("cocina_apagada"):
+            if lect[COCINA].get("1"): e.pop("cocina_apagada")          # alguien la encendió a mano
+            elif not sec_andando:
+                try:
+                    poner(coc, 1, True); e.pop("cocina_apagada")
+                    log("cocina encendida de nuevo: secadora en pausa")
+                    avisar_todos("🍳 Cocina encendida", f"La secadora quedó en pausa ({w(SECADORA)} W): ya pueden cocinar. "
+                                 "Al terminar, reanuden la secadora (si la reanudan con la cocina andando, la cocina se apaga de nuevo).")
+                except Exception as x: log(f"secadora en pausa, no pude encender la cocina ({x})")
 
     # Cargador
     car, st = devs.get(CARGADOR), lect.get(CARGADOR)
