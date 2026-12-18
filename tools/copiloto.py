@@ -124,18 +124,21 @@ def num(x):
     except (TypeError, ValueError): return None
 
 _geo = None
-def _direccion(lat, lon):
-    """Partes de la dirección de OpenStreetMap del punto (caché por 0,001°, ~100 m)."""
+def _direccion(lat, lon, fino=False):
+    """Partes de la dirección de OpenStreetMap del punto (caché por 0,001°, ~100 m).
+    [fino]: además caserío/localidad (zoom 18), para distinguir puntos de una misma comuna rural."""
     global _geo
     f = os.path.join(A, "geo_direcciones.json")
     if _geo is None: _geo = json.load(open(f)) if os.path.exists(f) else {}
     k = f"{lat:.3f},{lon:.3f}"
-    if "state" not in _geo.get(k, {}):
-        q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 17, "accept-language": "es"})
+    if "state" not in _geo.get(k, {}) or (fino and "hamlet" not in _geo[k]):
+        q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}", "format": "json", "zoom": 18 if fino else 17, "accept-language": "es"})
         r = json.loads(urllib.request.urlopen(urllib.request.Request("https://nominatim.openstreetmap.org/reverse?" + q,
             headers={"User-Agent": "thecat-toolkit/1.0"}), timeout=20).read())
         ad = r.get("address", {})
-        _geo[k] = {x: ad.get(x) for x in ("road", "neighbourhood", "quarter", "suburb", "city", "town", "village", "state")}
+        claves = ("road", "neighbourhood", "quarter", "suburb", "city", "town", "village", "state")
+        if fino: claves += ("hamlet", "locality", "isolated_dwelling", "residential")
+        _geo[k] = {**_geo.get(k, {}), **{x: ad.get(x) for x in claves}}
         json.dump(_geo, open(f, "w"), ensure_ascii=False); time.sleep(1.1)
     return _geo[k]
 
@@ -156,6 +159,49 @@ def lugar(lat, lon):
     if n and zona and n != zona: return f"{n}, {zona}"
     b = zona or n
     return f"{b}, {c}" if b and c and b != c else (c or b or "?")
+
+def lugar_fino(lat, lon):
+    """Más específico que lugar(): villa, población o caserío aunque sean genéricos, o la calle
+    ("Villa X, Comuna", "Caserío Y, Comuna"). Para cuando origen y destino salen con el mismo nombre (17-dic, pedido del usuario)."""
+    try: ad = _direccion(lat, lon, fino=True)
+    except Exception: return lugar(lat, lon)
+    c = ad.get("city") or ad.get("town") or ad.get("village")
+    if "Metropolitana" in (ad.get("state") or ""): c = ad.get("suburb") or c
+    n = re.sub(r"^Barrio\s+", "", ad.get("neighbourhood") or "") or ad.get("quarter") or ad.get("residential")
+    if not n:                                             # rural: el caserío más cercano (OSM asigna por zona y a veces da otro)
+        cs = caserio_cerca(lat, lon)
+        n = cs or ad.get("hamlet") or ad.get("locality") or ad.get("isolated_dwelling") or ad.get("road")
+    return f"{n}, {c}" if n and c and n != c else lugar(lat, lon)
+
+CASERIOS = os.path.join(A, "caserios_cache.json")
+
+def caserio_cerca(lat, lon, radio=1500):
+    """Nombre del caserío/localidad de OSM (place=hamlet, village, locality…) más cercano a menos de [radio] m, o None.
+    Ej.: un punto a 320 m de un caserío y a 720 m de otro, y OSM daba el lejano."""
+    c = json.load(open(CASERIOS)) if os.path.exists(CASERIOS) else {}
+    k = f"{round(lat, 3)},{round(lon, 3)},{radio}"
+    if k not in c:
+        q = (f'[out:json][timeout:25];node["place"~"^(hamlet|village|locality|isolated_dwelling|town)$"]["name"]'
+             f'(around:{radio},{round(lat, 4)},{round(lon, 4)});out;')
+        r = None
+        for url in ("https://overpass-api.de/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"):
+            try:
+                r = json.loads(urllib.request.urlopen(urllib.request.Request(url + "?" + urllib.parse.urlencode({"data": q}),
+                                                                             headers={"User-Agent": "thecat-copiloto/1.0"}), timeout=60).read()); break
+            except Exception: time.sleep(2)
+        if r is None: return None
+        cl = math.cos(math.radians(lat))
+        ps = sorted((math.dist((e["lat"], e["lon"] * cl), (lat, lon * cl)), e["tags"]["name"]) for e in r.get("elements", []))
+        c[k] = ps[0][1] if ps else None; json.dump(c, open(CASERIOS, "w"), ensure_ascii=False)
+    return c[k]
+
+def lugares(p0, p1):
+    """(desde, hasta) de un viaje; si salen iguales ("Comuna → Comuna"), se precisan con lugar_fino."""
+    d = lugar(*p0) if p0 else "?"; h = lugar(*p1) if p1 else "?"
+    if d == h and d != "?":
+        d2, h2 = lugar_fino(*p0), lugar_fino(*p1)
+        if d2 != h2: return d2, h2
+    return d, h
 
 def lugar_cerca(lat, lon):
     """Calle y ciudad de un punto preciso (cuestas, frenadas, excesos): "Avenida Alemania, Valparaíso"."""
@@ -353,7 +399,7 @@ def analizar(path):
     p0 = next(((f["lat"], f["lon"]) for f in filas if f["lat"]), None); p1 = next(((f["lat"], f["lon"]) for f in reversed(filas) if f["lat"]), None)
     return dict(
         fecha=DIAS[dt.datetime.fromtimestamp(t0, TZ).weekday()] + dt.datetime.fromtimestamp(t0, TZ).strftime(" %d-%m-%Y %H:%M"),
-        desde=lugar(*p0) if p0 else "?", hasta=lugar(*p1) if p1 else "?",
+        **dict(zip(("desde", "hasta"), lugares(p0, p1))),
         km=round(km, 1), minutos=round((t1 - t0) / 60), vel_max=round(vmax) if vmax else None,
         vel_media_andando=round(sum(x for x in vel if x and x > 5) / max(1, sum(1 for x in vel if x and x > 5))),
         frenadas_bruscas=frenadas[:6], n_frenadas=len(frenadas), aceleraciones_bruscas=acel[:6], n_aceleraciones=len(acel),
@@ -1233,7 +1279,7 @@ def resumen_breve(clave, b):
     pts = b["puntos"]
     if b["km"] < KM_BREVE or len(pts) < 2: return None
     paso = max(1, len(pts) // 300); ruta = [[round(p[0], 5), round(p[1], 5)] for p in pts[::paso]] + [[round(pts[-1][0], 5), round(pts[-1][1], 5)]]
-    desde, hasta = lugar(*pts[0]), lugar(*pts[-1])
+    desde, hasta = lugares(pts[0], pts[-1])
     mins = max(1, round((b["t1"] - b["t0"]) / 60)); km = round(b["km"], 1)
     t0 = dt.datetime.fromtimestamp(b["t0"], TZ); t1 = dt.datetime.fromtimestamp(b["t1"], TZ)
     h = dict(_t0=b["t0"], minutos=mins, km=km, desde=desde, hasta=hasta, _ruta=ruta, bateria_pct=list(b["soc"]) if b.get("soc") else None)

@@ -158,7 +158,7 @@ def armar_tramos(ts, destino=None, sufijo=""):
     titulo = f"Viaje a {destino}, {d0.day}" + (f" de {C.MESES[d0.month - 1]}" if d0.month != d1.month else "") + f" al {d1.day} de {C.MESES[d1.month - 1]}"
     guion = dict(tipo="viaje", breve=True, travesia=True, clave=clave, inicio_ms=int(ts[0]["inicio"]), fecha=d0.strftime("%Y-%m-%d"),
                  titulo=titulo, version=int(time.time()), resumen=f"{len(ts)} tramos · {kms(km_total)} km · {dias} días",
-                 rutas=rutas, lugares=[[C.lugar(t["ini_lat"], t["ini_lon"]), C.lugar(t["fin_lat"], t["fin_lon"])] for t in ts],
+                 rutas=rutas, lugares=[list(C.lugares((t["ini_lat"], t["ini_lon"]), (t["fin_lat"], t["fin_lon"]))) for t in ts],
                  bateria=dict(desde=None, hasta=None, gasto=None, regen=None), cuestas=dict(perfil=None, subida=None, bajada=None),
                  foco=dict(tipo="ninguno"), escenas=escenas, eventos_n=0, regen=None, km=round(km_total), minutos=min_manejo, eventos=[])
     caja = C.fondo_mapa([p for r in rutas for p in r], 1080, 870, os.path.join(C.RESUMENES, f"{clave}_mapa.png"), zmax=11)
