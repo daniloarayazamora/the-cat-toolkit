@@ -7,11 +7,15 @@
  *   - un destello corto cada 2 s ............ buscando, sin tramas (par equivocado o auto apagado)
  *   - N parpadeos y pausa, repetido ......... ¡bus encontrado! N = 1:500k, 2:250k, 3:125k, 4:1M
  * El resultado (velocidad, tramas, IDs distintos) queda guardado: al conectarla al PC lo imprime por USB.
+ * Wifi (18-dic, idea del usuario): red abierta "JAC-CAN"; en el navegador del Moto, http://192.168.4.1 muestra en vivo
+ * cada velocidad probada, tramas, errores e IDs (con cuántas veces se vio cada uno). Solo lectura.
  * Autoprueba del cableado (SOLO a pedido, escribiendo "autoprueba" por USB; nunca en el auto, porque transmite): manda
  * 10 tramas a 500k en modo sin confirmación con autorrecepción; si vuelven por CRX, XIAO↔SN65HVD230 está bien cableado.
  */
 #include <driver/twai.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <WebServer.h>
 
 // 18-dic: en la protoboard quedaron D7→CTX y D6→CRX (lo encontró "buscar"); se cambian aquí en vez de recablear
 static const gpio_num_t CAN_TX = GPIO_NUM_44, CAN_RX = GPIO_NUM_43;
@@ -20,7 +24,10 @@ static const char* NOMBRES[] = {"500k", "250k", "125k", "1M"};
 Preferences pref;
 int encontrada = -1;
 uint32_t tramas = 0;
-uint32_t ids[64]; int nIds = 0;
+uint32_t ids[64]; uint32_t cuenta[64]; int nIds = 0;
+uint32_t probOk[4], probErr[4]; uint32_t probVez[4];
+uint32_t vueltas = 0;
+WebServer web(80);
 
 static twai_timing_config_t tiempo(int i) {
   switch (i) {
@@ -42,8 +49,28 @@ static bool iniciar(int i) {
 static void parar() { twai_stop(); twai_driver_uninstall(); }
 
 static void anotar(uint32_t id) {
-  for (int k = 0; k < nIds; k++) if (ids[k] == id) return;
-  if (nIds < 64) ids[nIds++] = id;
+  for (int k = 0; k < nIds; k++) if (ids[k] == id) { cuenta[k]++; return; }
+  if (nIds < 64) { cuenta[nIds] = 1; ids[nIds++] = id; }
+}
+
+static void pagina() {
+  String h = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
+             "<meta http-equiv='refresh' content='2'><title>Sonda CAN</title><style>body{font-family:sans-serif;font-size:20px;margin:16px}"
+             "td,th{padding:4px 10px;text-align:right}.si{color:#080;font-weight:bold}.no{color:#a00}</style></head><body>";
+  h += "<h2>Sonda CAN (solo escucha)</h2>";
+  if (encontrada >= 0) h += "<p class='si'>BUS ENCONTRADO a " + String(NOMBRES[encontrada]) + ": " + String(tramas) + " tramas, " + String(nIds) + " IDs</p>";
+  else h += "<p class='no'>Buscando… sin tramas todavía (vuelta " + String(vueltas) + ")</p>";
+  h += "<table><tr><th>velocidad</th><th>tramas (2 s)</th><th>errores rx</th><th>hace</th></tr>";
+  for (int i = 0; i < 4; i++) h += "<tr><td>" + String(NOMBRES[i]) + "</td><td>" + String(probOk[i]) + "</td><td>" + String(probErr[i]) + "</td><td>" +
+                               (probVez[i] ? String((millis() - probVez[i]) / 1000) + " s" : "—") + "</td></tr>";
+  h += "</table>";
+  if (nIds) {
+    h += "<h3>IDs vistos</h3><table><tr><th>ID</th><th>veces</th></tr>";
+    for (int k = 0; k < nIds; k++) { char b[12]; snprintf(b, sizeof b, "%03X", (unsigned)ids[k]); h += "<tr><td>" + String(b) + "</td><td>" + String(cuenta[k]) + "</td></tr>"; }
+    h += "</table>";
+  }
+  h += "<p style='color:#666;font-size:15px'>Errores rx altos con 0 tramas = hay bus pero a otra velocidad, o CANH/CANL invertidos. Todo en 0 = ese par no es CAN.</p></body></html>";
+  web.send(200, "text/html", h);
 }
 
 static void imprimirGuardado() {
@@ -65,6 +92,9 @@ void setup() {
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
   Serial.begin(115200); delay(1500);
   imprimirGuardado();
+  WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN");
+  web.on("/", pagina); web.begin();
+  Serial.println("Wifi JAC-CAN listo: http://192.168.4.1");
 }
 
 static void autoprueba() {
@@ -119,6 +149,7 @@ static void buscar() {
 }
 
 void loop() {
+  web.handleClient();
   if (Serial.available() && Serial.peek() == 'b') { Serial.readStringUntil('\n'); buscar(); }
   if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); }
   if (encontrada < 0) {
@@ -126,22 +157,24 @@ void loop() {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);
       if (!iniciar(i)) { Serial.printf("%s: no inicia el controlador\n", NOMBRES[i]); continue; }
       uint32_t ok = 0, t0 = millis(); twai_message_t m;
-      while (millis() - t0 < 2000) if (twai_receive(&m, pdMS_TO_TICKS(50)) == ESP_OK) { ok++; anotar(m.identifier); }
+      while (millis() - t0 < 2000) { web.handleClient(); if (twai_receive(&m, pdMS_TO_TICKS(50)) == ESP_OK) { ok++; anotar(m.identifier); } }
       twai_status_info_t st; twai_get_status_info(&st);
+      probOk[i] = ok; probErr[i] = st.rx_error_counter; probVez[i] = millis();
       Serial.printf("%s: %u tramas, errores rx %u, bus %s\n", NOMBRES[i], ok, st.rx_error_counter, st.state == TWAI_STATE_RUNNING ? "ok" : "con error");
       if (ok >= 20 && st.rx_error_counter < 50) { encontrada = i; tramas = ok; Serial.printf("¡Bus encontrado a %s!\n", NOMBRES[i]); }
       else { parar(); nIds = 0; }
     }
+    vueltas++;
     if (encontrada >= 0) guardar();
     return;
   }
   // Bus encontrado: sigue escuchando, cuenta y avisa con el LED
   twai_message_t m; uint32_t t0 = millis();
-  while (millis() - t0 < 300) if (twai_receive(&m, pdMS_TO_TICKS(20)) == ESP_OK) { tramas++; anotar(m.identifier); }
+  while (millis() - t0 < 300) { web.handleClient(); if (twai_receive(&m, pdMS_TO_TICKS(20)) == ESP_OK) { tramas++; anotar(m.identifier); } }
   static uint32_t ultimoLed = 0, ultimoGuardado = 0;
   if (millis() - ultimoLed > 3000) {
     ultimoLed = millis();
-    for (int k = 0; k <= encontrada; k++) { digitalWrite(LED, LOW); delay(150); digitalWrite(LED, HIGH); delay(250); }
+    for (int k = 0; k <= encontrada; k++) { digitalWrite(LED, LOW); delay(150); digitalWrite(LED, HIGH); delay(250); web.handleClient(); }
     Serial.printf("%s: %u tramas, %d IDs\n", NOMBRES[encontrada], tramas, nIds);
   }
   if (millis() - ultimoGuardado > 10000) { ultimoGuardado = millis(); guardar(); }
