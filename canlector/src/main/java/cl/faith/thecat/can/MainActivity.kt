@@ -39,7 +39,7 @@ class MainActivity : Activity() {
         col.addView(boton); col.addView(info)
         col.addView(ScrollView(this).apply { addView(tabla) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(col)
-        val faltan = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
+        val faltan = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (faltan.isNotEmpty()) requestPermissions(faltan.toTypedArray(), 1)
     }
@@ -60,7 +60,8 @@ class MainActivity : Activity() {
         val mb = Grabador.archivo?.takeIf { it.exists() }?.length()?.div(1e6)
         info.text = "${Grabador.estado}\n${Grabador.tramas} tramas · ${Grabador.ids.size} IDs" +
             (if (g != null) " · GPS %.0f km/h".format(g.speed * 3.6f) else " · sin GPS") +
-            (if (mb != null) " · %.1f MB".format(mb) else "")
+            (if (mb != null) " · %.1f MB".format(mb) else "") +
+            (if (Grabador.cortes > 0) "\n${Grabador.cortes} cortes de Bluetooth · ${Grabador.perdidas} tramas perdidas" else "")
         val ahora = System.currentTimeMillis()
         val s = SpannableStringBuilder("ID    /s   bytes\n")
         for (e in Grabador.ids.values.sortedBy { it.id }) {

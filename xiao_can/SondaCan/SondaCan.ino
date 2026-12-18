@@ -11,6 +11,11 @@
  * cada velocidad probada, tramas, errores e IDs (con cuántas veces se vio cada uno). Solo lectura.
  * App The Cat CAN (18-dic, pedido del usuario): TCP 3333 en la misma red; con el bus encontrado transmite cada trama
  * como línea "ms,ID,dlc,bytes_hex\n". La recepción corre en su propia tarea (cola de 1024) para no perder tramas.
+ * Bluetooth (18-dic, pedido del usuario: manejando, el wifi del Moto lo usa Android Auto): "JAC-CAN", servicio
+ * 6a1c0201-…, notificaciones en 6a1c0202-…. Paquete 'T': [0]='T', [1..4] ms base (uint32 LE), y tramas de 12 bytes:
+ * dt ms (uint16 LE), id|dlc<<11 (uint16 LE), 8 bytes de datos. Desde el resguardo: [1..4] secuencia de la primera trama
+ * y [5..8] ms base; las tramas desde [9]. Paquete 'E': [0]='E' + texto de estado (buscando…).
+ * Con la app suscrita por Bluetooth se apaga el wifi (comparten la radio y el Bluetooth rinde más solo).
  * Autoprueba del cableado (SOLO a pedido, escribiendo "autoprueba" por USB; nunca en el auto, porque transmite): manda
  * 10 tramas a 500k en modo sin confirmación con autorrecepción; si vuelven por CRX, XIAO↔SN65HVD230 está bien cableado.
  */
@@ -18,6 +23,7 @@
 #include <Preferences.h>
 #include <WiFi.h>
 #include <WebServer.h>
+#include <BLE.h>
 
 // 18-dic: en la protoboard quedaron D7→CTX y D6→CRX (lo encontró "buscar"); se cambian aquí en vez de recablear
 static const gpio_num_t CAN_TX = GPIO_NUM_44, CAN_RX = GPIO_NUM_43;
@@ -32,10 +38,78 @@ uint32_t vueltas = 0;
 WebServer web(80);
 WiFiServer tcp(3333);
 WiFiClient app;
-struct Trama { uint32_t ms, id; uint8_t dlc, d[8]; };
-static const int ANILLO = 4096;
-Trama anillo[ANILLO]; volatile uint32_t escrito = 0; uint32_t leido = 0;
+// Resguardo (18-dic, pedido del usuario: "por si se cae el enlace"): las tramas quedan en la PSRAM (~450.000, unos
+// 8 min a 930/s); 'escrito' es el número de secuencia de la próxima. Al reconectar, la app escribe en 6a1c0203-… la
+// última secuencia que recibió y se le manda lo que faltó (más rápido que en vivo hasta ponerse al día).
+struct __attribute__((packed)) Trama { uint32_t ms, id; uint8_t dlc, d[8]; };
+uint32_t ANILLO = 4096;
+Trama* anillo = nullptr; volatile uint32_t escrito = 0; uint32_t leido = 0;
 TaskHandle_t tareaRx = nullptr;
+static const BLEUUID SVC("6a1c0201-5c2e-4a8e-9d1f-0e5f2a7c3b10");
+static const BLEUUID DAT("6a1c0202-5c2e-4a8e-9d1f-0e5f2a7c3b10");
+static const BLEUUID CMD("6a1c0203-5c2e-4a8e-9d1f-0e5f2a7c3b10");
+static BLECharacteristic datChr, cmdChr;
+static volatile bool suscrito = false, wifiApagado = false;
+static volatile uint16_t conn = 0, mtu = 23;
+uint32_t leidoBle = 0;
+
+static void iniciarBle() {
+  BLE.setMTU(247);
+  BTStatus st = BLE.begin("JAC-CAN");
+  if (!st) { Serial.printf("BLE no arranca: %s\n", st.toString()); return; }
+  BLEServer server = BLE.createServer();
+  server.onDisconnect([](BLEServer, const BLEConnInfo&, uint8_t) { suscrito = false; BLE.startAdvertising(); Serial.println("BLE: desconectado"); });
+  BLEService svc = server.createService(SVC);
+  datChr = svc.createCharacteristic(DAT, BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
+  cmdChr = svc.createCharacteristic(CMD, BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
+  cmdChr.onWrite([](BLECharacteristic& c, const BLEConnInfo&) {
+    size_t n = 0; const uint8_t* v = c.getValue(&n);
+    if (n < 4) return;
+    uint32_t ult; memcpy(&ult, v, 4);
+    uint32_t desde = ult + 1;
+    if (ult == 0xFFFFFFFF || desde > escrito) desde = escrito;                // sin historia: desde ahora
+    else if (escrito - desde > ANILLO) desde = escrito - ANILLO;              // pidió algo que ya se sobrescribió
+    leidoBle = desde;
+    Serial.printf("BLE: la app retoma desde %u (faltan %u)\n", (unsigned)desde, (unsigned)(escrito - desde));
+  });
+  datChr.onSubscribe([](BLECharacteristic&, const BLEConnInfo& c, uint16_t v) {
+    conn = c.getHandle(); mtu = c.getMTU(); suscrito = v & 1; leidoBle = escrito;
+    Serial.printf("BLE: suscrito=%d mtu=%u\n", (int)suscrito, (unsigned)mtu);
+  });
+  server.start();
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.addServiceUUID(SVC); adv.setName("JAC-CAN"); adv.start();
+  Serial.println("BLE listo: JAC-CAN");
+}
+
+static void estadoBle(const char* txt) {
+  if (!suscrito) return;
+  uint8_t b[100]; b[0] = 'E'; int n = strlen(txt); if (n > 98) n = 98; memcpy(b + 1, txt, n);
+  datChr.notify(conn, b, n + 1);
+}
+
+static void atenderBle() {
+  if (!suscrito) { leidoBle = escrito; return; }
+  if (!wifiApagado) { wifiApagado = true; WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); Serial.println("wifi apagado (app por Bluetooth)"); }
+  if (escrito - leidoBle > ANILLO) leidoBle = escrito - ANILLO;
+  int porPaquete = ((mtu > 23 ? mtu : 23) - 3 - 9) / 12; if (porPaquete < 1) porPaquete = 1; if (porPaquete > 20) porPaquete = 20;
+  static uint32_t ultimoEnvio = 0;
+  for (int vuelta = 0; vuelta < 16; vuelta++) {
+    uint32_t hay = escrito - leidoBle;
+    if (hay == 0 || (hay < (uint32_t)porPaquete && millis() - ultimoEnvio < 100)) break;   // paquetes llenos, o lo que haya cada 100 ms
+    int cuantos = hay < (uint32_t)porPaquete ? hay : porPaquete;
+    uint8_t b[9 + 20 * 12]; b[0] = 'T';
+    uint32_t sec = leidoBle, base = anillo[leidoBle % ANILLO].ms; memcpy(b + 1, &sec, 4); memcpy(b + 5, &base, 4);
+    int n = 9, k = 0;
+    for (; k < cuantos; k++) {
+      const Trama& t = anillo[(leidoBle + k) % ANILLO];
+      uint16_t dt = t.ms - base, idd = (t.id & 0x7FF) | (t.dlc << 11);
+      memcpy(b + n, &dt, 2); memcpy(b + n + 2, &idd, 2); memset(b + n + 4, 0, 8); memcpy(b + n + 4, t.d, t.dlc); n += 12;
+    }
+    if (!datChr.notify(conn, b, n)) break;      // sin espacio en el Bluetooth: se reintenta en la próxima vuelta
+    leidoBle += k; ultimoEnvio = millis();
+  }
+}
 
 static twai_timing_config_t tiempo(int i) {
   switch (i) {
@@ -121,12 +195,16 @@ static void atenderApp() {
 }
 
 void setup() {
+  if (psramFound()) { ANILLO = 450000; anillo = (Trama*)ps_malloc(ANILLO * sizeof(Trama)); }
+  if (!anillo) { ANILLO = 4096; anillo = (Trama*)malloc(ANILLO * sizeof(Trama)); }
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
   Serial.begin(115200); delay(1500);
   imprimirGuardado();
   WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN");
   web.on("/", pagina); web.begin(); tcp.begin(); tcp.setNoDelay(true);
   Serial.println("Wifi JAC-CAN listo: http://192.168.4.1");
+  iniciarBle();
+  Serial.printf("Resguardo: %u tramas (%s)\n", (unsigned)ANILLO, ANILLO > 4096 ? "PSRAM" : "sin PSRAM");
 }
 
 static void autoprueba() {
@@ -193,6 +271,7 @@ void loop() {
       twai_status_info_t st; twai_get_status_info(&st);
       probOk[i] = ok; probErr[i] = st.rx_error_counter; probVez[i] = millis();
       Serial.printf("%s: %u tramas, errores rx %u, bus %s\n", NOMBRES[i], ok, st.rx_error_counter, st.state == TWAI_STATE_RUNNING ? "ok" : "con error");
+      { char e[90]; snprintf(e, sizeof e, "buscando el bus: %s %u tramas, %u errores", NOMBRES[i], ok, st.rx_error_counter); estadoBle(e); }
       if (ok >= 20 && st.rx_error_counter < 50) { encontrada = i; tramas = ok; Serial.printf("¡Bus encontrado a %s!\n", NOMBRES[i]); }
       else { parar(); nIds = 0; }
     }
@@ -203,6 +282,7 @@ void loop() {
   // Bus encontrado: la tarea recibe; aquí la app, la página y el LED (sin bloquear)
   if (!tareaRx) xTaskCreatePinnedToCore(recibir, "rx", 4096, nullptr, 5, &tareaRx, 0);
   atenderApp();
+  atenderBle();
   static uint32_t ultimoLed = 0, ultimoGuardado = 0; static int fase = 0;
   uint32_t ahora = millis();
   if (fase == 0 && ahora - ultimoLed > 3000) { fase = 1; ultimoLed = ahora; }
