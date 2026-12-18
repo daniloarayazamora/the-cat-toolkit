@@ -43,13 +43,14 @@ object ClaveSilbidos {
     /** Pide la huella y después corre [ok] (en el hilo principal); [error] con el motivo si se cancela o falla. */
     fun conHuella(a: Activity, titulo: String, ok: () -> Unit, error: (String) -> Unit) {
         if (!disponible()) { error("este teléfono no lo permite"); return }
-        BiometricPrompt.Builder(a).setTitle(titulo).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
+        // Si el sistema la rechaza (p. ej. sin permiso), avisa en vez de cerrar la app
+        runCatching { BiometricPrompt.Builder(a).setTitle(titulo).setAllowedAuthenticators(BIOMETRIC_STRONG or DEVICE_CREDENTIAL).build()
             .authenticate(CancellationSignal(), a.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
                 override fun onAuthenticationSucceeded(r: BiometricPrompt.AuthenticationResult) {
                     runCatching(ok).onFailure { error(it.message ?: it.javaClass.simpleName) }
                 }
                 override fun onAuthenticationError(code: Int, msg: CharSequence) { error(msg.toString()) }
-            })
+            }) }.onFailure { error(it.message ?: it.javaClass.simpleName) }
     }
 
     fun guardar(c: Context, clave: String) {
