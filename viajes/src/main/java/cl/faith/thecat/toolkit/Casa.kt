@@ -307,7 +307,7 @@ class CasaActivity : Activity() {
             list.addView(Button(this).apply {
                 isAllCaps = false; textAlignment = android.view.View.TEXT_ALIGNMENT_VIEW_START
                 text = (if (o.optBoolean("mov")) "🚶 " else "📷 ") + dia.format(Date(o.optLong("ts"))) + " " + o.optString("hora")
-                setOnClickListener { AbrirDrive.abrir(this@CasaActivity, o.optString("url")) }
+                setOnClickListener { FotoActivity.abrir(this@CasaActivity, o.optString("url")) }
             })
         }
     }
