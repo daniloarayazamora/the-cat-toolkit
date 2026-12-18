@@ -89,6 +89,16 @@ object Resumen {
     }
     @Volatile var indiceViajes: List<Pair<Long, String>>? = null
 
+    /** "Villa X → Caserío Y · Comuna" o "Barrio, Cerro → Comuna": de dónde a dónde según el guion del viaje (lo pone el PC). */
+    fun lugaresViaje(c: Context, clave: String): String? = lugaresCache.getOrPut(clave) {
+        val l = leer(File(carpeta(c), "$clave.json"))?.optJSONArray("lugares")?.optJSONArray(0) ?: return@getOrPut null
+        val a = l.optString(0).trim(); val b = l.optString(1).trim()
+        if (a.isEmpty() || b.isEmpty() || a == "?" || b == "?") return@getOrPut null
+        val sa = a.substringAfterLast(", ", ""); val sb = b.substringAfterLast(", ", "")
+        if (sa.isNotEmpty() && sa == sb) "${a.substringBeforeLast(", ")} → ${b.substringBeforeLast(", ")} · $sa" else "$a → $b"
+    }
+    val lugaresCache = java.util.concurrent.ConcurrentHashMap<String, String?>()
+
     fun nombreTipo(clave: String) = when (clave.substringBefore("_")) {
         "viaje" -> "del viaje"; "semana" -> "de la semana"; "mes" -> "del mes"; "anio" -> "del año"; else -> "del día"
     }

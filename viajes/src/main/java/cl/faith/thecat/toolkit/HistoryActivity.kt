@@ -244,7 +244,7 @@ class HistoryActivity : Activity() {
 
     private fun render() {
         list.removeAllViews()
-        Resumen.indiceViajes = null; Resumen.cola = null
+        Resumen.indiceViajes = null; Resumen.cola = null; Resumen.lugaresCache.clear()
         val trips = Store(this).all()
         val uses = trips.map { TripUseCalc.of(it) }
         cabecera(trips, uses)
@@ -315,6 +315,10 @@ class HistoryActivity : Activity() {
                     LinearLayout.LayoutParams(0, -2, 1f))
                 addView(texto(String.format(es, "%.1f km", t.optDouble("km")), 17f, bold = true))
             })
+            // De dónde a dónde (17-dic, pedido del usuario): el mismo origen → destino del resumen, si ya llegó
+            if (!Edition.amigos && ended) Resumen.claveViaje(this, ini)?.let { Resumen.lugaresViaje(this, it) }?.let { lug ->
+                card.addView(texto(lug, 14f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(0, px(2), 0, 0) })
+            }
             // Fila 2: duración, energía y batería en una sola línea gris
             val partes = mutableListOf(duration(t.optInt("minutos")))
             use?.let { u -> partes += String.format(es, "%s%.1f kWh", if (u.measured) "" else "≈", u.kwh) }
