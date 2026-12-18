@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Cat CAN: cara de gato sobre círculo azul, con dos líneas de bus -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#1F5FBF" android:pathData="M12,2A10,10 0 1,0 12,22A10,10 0 1,0 12,2Z" />
+    <path android:fillColor="#222222" android:pathData="M6.2,11.5L6.6,5.2L10.6,8.4Z M17.8,11.5L17.4,5.2L13.4,8.4Z" />
+    <path android:fillColor="#222222" android:pathData="M12,8A6.2,5.6 0 1,0 12,19.2A6.2,5.6 0 1,0 12,8Z" />
+    <path android:fillColor="#FFD54F" android:pathData="M9.6,11.6A1,1.3 0 1,0 9.6,14.2A1,1.3 0 1,0 9.6,11.6Z M14.4,11.6A1,1.3 0 1,0 14.4,14.2A1,1.3 0 1,0 14.4,11.6Z" />
+    <path android:strokeColor="#FF7000" android:strokeWidth="0.6" android:pathData="M3,20.2L21,20.2" />
+    <path android:strokeColor="#B388FF" android:strokeWidth="0.6" android:pathData="M3,21.4L21,21.4" />
+</vector>

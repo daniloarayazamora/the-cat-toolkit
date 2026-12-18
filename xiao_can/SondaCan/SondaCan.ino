@@ -9,6 +9,8 @@
  * El resultado (velocidad, tramas, IDs distintos) queda guardado: al conectarla al PC lo imprime por USB.
  * Wifi (18-dic, idea del usuario): red abierta "JAC-CAN"; en el navegador del Moto, http://192.168.4.1 muestra en vivo
  * cada velocidad probada, tramas, errores e IDs (con cuántas veces se vio cada uno). Solo lectura.
+ * App The Cat CAN (18-dic, pedido del usuario): TCP 3333 en la misma red; con el bus encontrado transmite cada trama
+ * como línea "ms,ID,dlc,bytes_hex\n". La recepción corre en su propia tarea (cola de 1024) para no perder tramas.
  * Autoprueba del cableado (SOLO a pedido, escribiendo "autoprueba" por USB; nunca en el auto, porque transmite): manda
  * 10 tramas a 500k en modo sin confirmación con autorrecepción; si vuelven por CRX, XIAO↔SN65HVD230 está bien cableado.
  */
@@ -28,6 +30,12 @@ uint32_t ids[64]; uint32_t cuenta[64]; int nIds = 0;
 uint32_t probOk[4], probErr[4]; uint32_t probVez[4];
 uint32_t vueltas = 0;
 WebServer web(80);
+WiFiServer tcp(3333);
+WiFiClient app;
+struct Trama { uint32_t ms, id; uint8_t dlc, d[8]; };
+static const int ANILLO = 4096;
+Trama anillo[ANILLO]; volatile uint32_t escrito = 0; uint32_t leido = 0;
+TaskHandle_t tareaRx = nullptr;
 
 static twai_timing_config_t tiempo(int i) {
   switch (i) {
@@ -40,7 +48,7 @@ static twai_timing_config_t tiempo(int i) {
 
 static bool iniciar(int i) {
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX, CAN_RX, TWAI_MODE_LISTEN_ONLY);
-  g.rx_queue_len = 64;
+  g.rx_queue_len = 1024;
   twai_timing_config_t t = tiempo(i);
   twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   if (twai_driver_install(&g, &t, &f) != ESP_OK) return false;
@@ -88,12 +96,36 @@ static void guardar() {
   pref.end();
 }
 
+static void recibir(void*) {
+  twai_message_t m;
+  for (;;) {
+    if (twai_receive(&m, pdMS_TO_TICKS(100)) != ESP_OK) { vTaskDelay(1); continue; }
+    tramas++; anotar(m.identifier);
+    Trama& t = anillo[escrito % ANILLO]; t.ms = millis(); t.id = m.identifier; t.dlc = m.data_length_code > 8 ? 8 : m.data_length_code;
+    memcpy(t.d, m.data, t.dlc); escrito++;
+  }
+}
+
+static void atenderApp() {
+  if (!app || !app.connected()) { WiFiClient c = tcp.available(); if (c) { app = c; leido = escrito; Serial.println("App conectada"); } }
+  if (!app || !app.connected()) { leido = escrito; return; }
+  if (escrito - leido > ANILLO) leido = escrito - ANILLO;   // la app se atrasó: se pierden las más viejas
+  static char b[1400]; int n = 0;
+  while (leido != escrito && n < (int)sizeof b - 40) {
+    const Trama& t = anillo[leido % ANILLO]; leido++;
+    n += snprintf(b + n, sizeof b - n, "%lu,%03lX,%u,", (unsigned long)t.ms, (unsigned long)t.id, t.dlc);
+    for (int k = 0; k < t.dlc; k++) n += snprintf(b + n, sizeof b - n, "%02X", t.d[k]);
+    b[n++] = '\n';
+  }
+  if (n) app.write((const uint8_t*)b, n);
+}
+
 void setup() {
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
   Serial.begin(115200); delay(1500);
   imprimirGuardado();
   WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN");
-  web.on("/", pagina); web.begin();
+  web.on("/", pagina); web.begin(); tcp.begin(); tcp.setNoDelay(true);
   Serial.println("Wifi JAC-CAN listo: http://192.168.4.1");
 }
 
@@ -168,14 +200,16 @@ void loop() {
     if (encontrada >= 0) guardar();
     return;
   }
-  // Bus encontrado: sigue escuchando, cuenta y avisa con el LED
-  twai_message_t m; uint32_t t0 = millis();
-  while (millis() - t0 < 300) { web.handleClient(); if (twai_receive(&m, pdMS_TO_TICKS(20)) == ESP_OK) { tramas++; anotar(m.identifier); } }
-  static uint32_t ultimoLed = 0, ultimoGuardado = 0;
-  if (millis() - ultimoLed > 3000) {
-    ultimoLed = millis();
-    for (int k = 0; k <= encontrada; k++) { digitalWrite(LED, LOW); delay(150); digitalWrite(LED, HIGH); delay(250); web.handleClient(); }
-    Serial.printf("%s: %u tramas, %d IDs\n", NOMBRES[encontrada], tramas, nIds);
+  // Bus encontrado: la tarea recibe; aquí la app, la página y el LED (sin bloquear)
+  if (!tareaRx) xTaskCreatePinnedToCore(recibir, "rx", 4096, nullptr, 5, &tareaRx, 0);
+  atenderApp();
+  static uint32_t ultimoLed = 0, ultimoGuardado = 0; static int fase = 0;
+  uint32_t ahora = millis();
+  if (fase == 0 && ahora - ultimoLed > 3000) { fase = 1; ultimoLed = ahora; }
+  if (fase > 0) {   // N parpadeos: 150 ms prendido, 250 ms apagado
+    int k = (ahora - ultimoLed) / 400, dentro = (ahora - ultimoLed) % 400;
+    if (k > encontrada) { fase = 0; digitalWrite(LED, HIGH); Serial.printf("%s: %u tramas, %d IDs\n", NOMBRES[encontrada], tramas, nIds); }
+    else digitalWrite(LED, dentro < 150 ? LOW : HIGH);
   }
   if (millis() - ultimoGuardado > 10000) { ultimoGuardado = millis(); guardar(); }
 }

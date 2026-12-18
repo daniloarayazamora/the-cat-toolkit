@@ -1,0 +1,78 @@
+package cl.faith.thecat.can
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.view.Gravity
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+
+/**
+ * Pantalla (18-dic): Grabar / Detener, estado, y cada ID con su cantidad, frecuencia y los 8 bytes de la última trama.
+ * Los bytes que cambiaron hace menos de 1 s van en naranjo (así se ve qué se mueve al acelerar, frenar, etc.).
+ */
+class MainActivity : Activity() {
+    private lateinit var boton: Button
+    private lateinit var info: TextView
+    private lateinit var tabla: TextView
+    private val h = Handler(Looper.getMainLooper())
+
+    override fun onCreate(b: Bundle?) {
+        super.onCreate(b)
+        val dp = resources.displayMetrics.density
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding((16 * dp).toInt(), (40 * dp).toInt(), (16 * dp).toInt(), (16 * dp).toInt()); setBackgroundColor(Color.BLACK) }
+        boton = Button(this).apply { textSize = 22f; setOnClickListener { alternar() } }
+        info = TextView(this).apply { textSize = 17f; setTextColor(Color.LTGRAY); setPadding(0, (8 * dp).toInt(), 0, (8 * dp).toInt()) }
+        tabla = TextView(this).apply { textSize = 17f; typeface = Typeface.MONOSPACE; setTextColor(Color.WHITE) }
+        col.addView(TextView(this).apply { text = "The Cat CAN"; textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.START })
+        col.addView(boton); col.addView(info)
+        col.addView(ScrollView(this).apply { addView(tabla) }, LinearLayout.LayoutParams(-1, 0, 1f))
+        setContentView(col)
+        val faltan = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.POST_NOTIFICATIONS)
+            .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+        if (faltan.isNotEmpty()) requestPermissions(faltan.toTypedArray(), 1)
+    }
+
+    private fun alternar() {
+        if (Grabador.activo) startService(Intent(this, Grabador::class.java).setAction("parar"))
+        else startForegroundService(Intent(this, Grabador::class.java))
+        h.postDelayed({ pintar() }, 300)
+    }
+
+    override fun onResume() { super.onResume(); h.post(ciclo) }
+    override fun onPause() { super.onPause(); h.removeCallbacks(ciclo) }
+    private val ciclo = object : Runnable { override fun run() { pintar(); h.postDelayed(this, 500) } }
+
+    private fun pintar() {
+        boton.text = if (Grabador.activo) "⏹  Detener" else "⏺  Grabar"
+        val g = Grabador.gps
+        val mb = Grabador.archivo?.takeIf { it.exists() }?.length()?.div(1e6)
+        info.text = "${Grabador.estado}\n${Grabador.tramas} tramas · ${Grabador.ids.size} IDs" +
+            (if (g != null) " · GPS %.0f km/h".format(g.speed * 3.6f) else " · sin GPS") +
+            (if (mb != null) " · %.1f MB".format(mb) else "")
+        val ahora = System.currentTimeMillis()
+        val s = SpannableStringBuilder("ID    /s   bytes\n")
+        for (e in Grabador.ids.values.sortedBy { it.id }) {
+            val seg = ((ahora - e.t0) / 1000.0).coerceAtLeast(1.0)
+            s.append(e.id.padEnd(5)).append("%4.0f ".format(e.n / seg))
+            for (k in 0 until e.bytes.length / 2) {
+                val i0 = s.length
+                s.append(e.bytes.substring(2 * k, 2 * k + 2)).append(' ')
+                if (ahora - e.cambio[k] < 1000) s.setSpan(ForegroundColorSpan(Color.rgb(255, 140, 0)), i0, i0 + 2, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+            s.append('\n')
+        }
+        tabla.text = s
+    }
+}
