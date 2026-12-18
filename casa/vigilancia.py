@@ -126,7 +126,38 @@ def revisar_ordenes(e, log):
         try: _post({"papelera": {"id": i}})
         except Exception: pass
 
+# 18-dic (pedido del usuario): presencia por MAC. Teléfonos sin Mini Cat (o con la app dormida) cuentan como alguien en
+# casa si su MAC está en la red. La lista {mac: nombre} vive solo en este teléfono (~/casa/presencia_mac.json, nunca al
+# repo). Cada 2 min: un paquete UDP a cada IP de la red (obliga al kernel a preguntar por ARP: contesta aunque el teléfono
+# ignore el ping) y se lee la tabla de vecinos por adb a sí mismo (Termux no puede leerla). REACHABLE/DELAY/PROBE = visto
+# ahora; STALE no cuenta (puede ser de hace horas).
+MACS = os.path.join(HOME, "casa/presencia_mac.json")
+mac_visto = {}   # mac → última vez visto (epoch)
+
+def barrer_macs():
+    import threading, tele_casa
+    def ciclo():
+        while True:
+            try:
+                conocidas = {k.lower(): v for k, v in json.load(open(MACS)).items()} if os.path.exists(MACS) else {}
+                if conocidas and tele_casa.adb_listo():
+                    red = mi_ip().rsplit(".", 1)[0]
+                    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                    for i in range(1, 255):
+                        try: s.sendto(b"", (f"{red}.{i}", 9))
+                        except Exception: pass
+                    s.close(); time.sleep(4)
+                    for l in tele_casa._adb("shell", "ip", "neigh", timeout=20).splitlines():
+                        m = re.search(r"lladdr ([0-9a-f:]{17}) (REACHABLE|DELAY|PROBE)", l)
+                        if m and m.group(1) in conocidas:
+                            if time.time() - mac_visto.get(m.group(1), 0) > AUSENTE_S: log(f"en la red: {conocidas[m.group(1)]}")
+                            mac_visto[m.group(1)] = time.time()
+            except Exception as x: log(f"presencia por MAC: {x}")
+            time.sleep(120)
+    threading.Thread(target=ciclo, daemon=True).start()
+
 def main():
+    barrer_macs()
     try: e = json.load(open(ESTADO))
     except Exception: e = {}
     # "apagado" hasta que el Toolkit mande su primer latido (trae el modo elegido); al partir se asume que estás en casa
@@ -175,6 +206,9 @@ def main():
                 p["ping"] = ahora
                 if subprocess.run(["ping", "-c", "2", "-W", "3", ip], capture_output=True).returncode == 0: p["visto"] = ahora
         otros = [p.get("quien") or ip for ip, p in e.get("presentes", {}).items() if ahora - p["visto"] < AUSENTE_S]
+        try: nombres = {k.lower(): v for k, v in json.load(open(MACS)).items()} if mac_visto else {}
+        except Exception: nombres = {}
+        otros += [nombres.get(m, m) for m, t in mac_visto.items() if ahora - t < AUSENTE_S]
         if otros: en_casa = True
         armar = e["modo"] == "siempre" or (e["modo"] == "auto" and not en_casa)
         # durante una videollamada la cámara es de Jitsi (casa/tele_casa.py deja ~/casa/llamada; a lo más 3 h)
