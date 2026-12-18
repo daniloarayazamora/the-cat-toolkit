@@ -201,6 +201,8 @@ def lugares(p0, p1):
     if d == h and d != "?":
         d2, h2 = lugar_fino(*p0), lugar_fino(*p1)
         if d2 != h2: return d2, h2
+        d3, h3 = lugar_cerca(*p0), lugar_cerca(*p1)      # vuelta corta en el mismo sector: la calle (pedido del usuario)
+        if d3 != h3 and "?" not in (d3, h3): return d3, h3
     return d, h
 
 def lugar_cerca(lat, lon):
