@@ -155,7 +155,7 @@ class CasaActivity : Activity() {
     override fun onResume() { super.onResume(); render() }
 
     // ---- práctica de la clave de silbidos (16-dic, pedido del usuario): el mismo detector que la casa, sin alarma.
-    // La clave se escribe cada vez y no se guarda en el Moto.
+    // La clave se escribe cada vez; 17-dic: al guardarla queda además una copia cifrada tras la huella (ClaveSilbidos).
     @Volatile private var escuchando = false
     private var tts: android.speech.tts.TextToSpeech? = null
 
@@ -277,10 +277,22 @@ class CasaActivity : Activity() {
                     .setMessage("Silbas 6 tonos, separados: alto = 1, bajo = 0. Debe tener de los dos. Con ella se apaga la alarma frente al teléfono.")
                     .setPositiveButton("Guardar") { _, _ ->
                         val k = ed.text.toString()
-                        if (k.length == 6 && k.all { it == '0' || it == '1' } && k.toSet().size == 2) enviar("clave$k", "Clave enviada")
-                        else Toast.makeText(context, "Tienen que ser 6 de 0 y 1, con los dos", Toast.LENGTH_LONG).show()
+                        if (k.length == 6 && k.all { it == '0' || it == '1' } && k.toSet().size == 2) {
+                            enviar("clave$k", "Clave enviada")
+                            // 17-dic (pedido del usuario: la olvida): copia en este teléfono, cifrada y tras la huella
+                            if (ClaveSilbidos.disponible()) ClaveSilbidos.conHuella(this@CasaActivity, "Guardar la clave en este teléfono",
+                                { ClaveSilbidos.guardar(this@CasaActivity, k); Toast.makeText(this@CasaActivity, "Copia guardada: la ves con tu huella", Toast.LENGTH_LONG).show(); render() },
+                                { Toast.makeText(this@CasaActivity, "La casa la recibió, pero no guardé la copia: $it", Toast.LENGTH_LONG).show() })
+                        } else Toast.makeText(context, "Tienen que ser 6 de 0 y 1, con los dos", Toast.LENGTH_LONG).show()
                     }.setNegativeButton("Cancelar", null).show()
             } })
+        if (ClaveSilbidos.guardada(this)) list.addView(Button(this).apply { text = "👁 Ver mi clave de silbidos (huella)"; isAllCaps = false
+            setOnClickListener { ClaveSilbidos.conHuella(this@CasaActivity, "Ver la clave de silbidos", {
+                val k = ClaveSilbidos.leer(this@CasaActivity) ?: ""
+                val tonos = k.map { if (it == '1') "alto" else "bajo" }.joinToString(" · ")
+                AlertDialog.Builder(this@CasaActivity).setTitle("Tu clave de silbidos")
+                    .setMessage("${k.toList().joinToString("  ")}\n\n$tonos").setPositiveButton("Listo", null).show()
+            }, { Toast.makeText(this@CasaActivity, "No se pudo: $it", Toast.LENGTH_LONG).show() }) } })
         list.addView(Button(this).apply { text = "Probar clave aquí (solo dice OK)…"; isAllCaps = false; setOnClickListener { probarClave() } })
         val f = Casa.fotos(this)
         list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD)
