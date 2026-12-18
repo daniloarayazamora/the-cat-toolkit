@@ -1,7 +1,7 @@
 /*
  * Sonda CAN (18-dic, pedido del usuario: llegó el SN65HVD230 y no hay multímetro).
  * XIAO ESP32-S3 + SN65HVD230 en modo SOLO ESCUCHA (no transmite ni confirma tramas: no toca el bus del auto).
- * Cableado: 3V3→3V3, GND→GND y pin 5 del conector, D6 (GPIO43)→CTX, D7 (GPIO44)→CRX, CANH/CANL → par candidato.
+ * Cableado: 3V3→3V3, GND→GND y pin 5 del conector, D7 (GPIO44)→CTX, D6 (GPIO43)→CRX, CANH/CANL → par candidato.
  * Prueba 500k, 250k, 125k y 1M (2 s cada una). Si una ve tramas sanas, se queda en ella.
  * LED (naranjo de la placa):
  *   - un destello corto cada 2 s ............ buscando, sin tramas (par equivocado o auto apagado)
@@ -13,7 +13,8 @@
 #include <driver/twai.h>
 #include <Preferences.h>
 
-static const gpio_num_t CAN_TX = GPIO_NUM_43, CAN_RX = GPIO_NUM_44;
+// 18-dic: en la protoboard quedaron D7→CTX y D6→CRX (lo encontró "buscar"); se cambian aquí en vez de recablear
+static const gpio_num_t CAN_TX = GPIO_NUM_44, CAN_RX = GPIO_NUM_43;
 static const int LED = 21;   // activo en bajo
 static const char* NOMBRES[] = {"500k", "250k", "125k", "1M"};
 Preferences pref;
@@ -87,8 +88,39 @@ static void autoprueba() {
   parar();
 }
 
+// Diagnóstico sin CAN (a pedido, "diagnostico"): CTX alto/bajo a mano y se lee CRX (con pulldown: suelto = 0).
+// Transceptor sano y alimentado: CTX 1 → CRX 1 (recesivo); CTX 0 → CRX 0 (dominante, vuelve el eco).
+static void diagnostico() {
+  if (encontrada >= 0) { parar(); encontrada = -1; }
+  pinMode(CAN_TX, OUTPUT); pinMode(CAN_RX, INPUT_PULLDOWN);
+  for (int v : {1, 0, 1, 0}) { digitalWrite(CAN_TX, v); delay(20); Serial.printf("Diagnóstico: CTX=%d → CRX=%d\n", v, digitalRead(CAN_RX)); }
+  pinMode(CAN_RX, INPUT_PULLUP); digitalWrite(CAN_TX, 1); delay(20); Serial.printf("Diagnóstico: CRX con pullup (CTX=1) = %d\n", digitalRead(CAN_RX));
+  pinMode(CAN_TX, INPUT); pinMode(CAN_RX, INPUT);
+}
+
+// Busca dónde quedaron CTX/CRX ("buscar"): cada pin libre hace de CTX (alto/bajo) y se miran los demás con pulldown.
+// Se omiten D2–D5 (ultrasónico e I2C de la protoboard).
+static void buscar() {
+  if (encontrada >= 0) { parar(); encontrada = -1; }
+  const int g[] = {1, 2, 43, 44, 7, 8, 9}; const char* n[] = {"D0", "D1", "D6", "D7", "D8", "D9", "D10"};
+  for (int i = 0; i < 7; i++) {
+    for (int k = 0; k < 7; k++) pinMode(g[k], INPUT_PULLDOWN);
+    pinMode(g[i], OUTPUT);
+    for (int k = 0; k < 7; k++) if (k != i) {
+      digitalWrite(g[i], 1); delay(5); int a = digitalRead(g[k]);
+      digitalWrite(g[i], 0); delay(5); int b = digitalRead(g[k]);
+      if (a == 1 && b == 0) Serial.printf("Buscar: %s sigue a %s (eco: ese par es CTX→CRX)\n", n[k], n[i]);
+    }
+  }
+  for (int k = 0; k < 7; k++) { pinMode(g[k], INPUT_PULLUP); delay(2); int u = digitalRead(g[k]); pinMode(g[k], INPUT_PULLDOWN); delay(2); int d = digitalRead(g[k]);
+    Serial.printf("Buscar: %s %s\n", n[k], u == d ? (u ? "con señal ALTA (algo lo maneja)" : "con señal BAJA (algo lo maneja)") : "suelto"); }
+  for (int k = 0; k < 7; k++) pinMode(g[k], INPUT);
+  Serial.println("Buscar: fin");
+}
+
 void loop() {
-  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); }
+  if (Serial.available() && Serial.peek() == 'b') { Serial.readStringUntil('\n'); buscar(); }
+  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); }
   if (encontrada < 0) {
     for (int i = 0; i < 4 && encontrada < 0; i++) {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);
