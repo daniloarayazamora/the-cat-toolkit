@@ -296,7 +296,7 @@ class CasaActivity : Activity() {
         list.addView(Button(this).apply { text = "Probar clave aquí (solo dice OK)…"; isAllCaps = false; setOnClickListener { probarClave() } })
         val f = Casa.fotos(this)
         list.addView(TextView(this).apply { textSize = 16f; setPadding(0, 24, 0, 8); setTypeface(typeface, android.graphics.Typeface.BOLD)
-            text = if (f.length() == 0) "Sin fotos todavía" else "Últimas fotos" })
+            text = if (f.length() == 0) "Sin fotos todavía" else "Últimas fotos (mantén presionada una para quitarla)" })
         if (f.length() > 0) list.addView(Button(this).apply { text = "🗑 Borrar la lista de fotos"; isAllCaps = false
             setOnClickListener { AlertDialog.Builder(context).setMessage("¿Borrar la lista de fotos de este teléfono? (las de Drive se borran en Drive)")
                 .setPositiveButton("Borrar") { _, _ -> getSharedPreferences("casa", 0).edit().remove("fotos").apply(); render() }
@@ -308,6 +308,17 @@ class CasaActivity : Activity() {
                 isAllCaps = false; textAlignment = android.view.View.TEXT_ALIGNMENT_VIEW_START
                 text = (if (o.optBoolean("mov")) "🚶 " else "📷 ") + dia.format(Date(o.optLong("ts"))) + " " + o.optString("hora")
                 setOnClickListener { FotoActivity.abrir(this@CasaActivity, o.optString("url")) }
+                // 17-dic (pedido del usuario): mantener presionado borra esa foto de la lista (la de Drive queda)
+                setOnLongClickListener {
+                    AlertDialog.Builder(context).setMessage("¿Quitar la foto de las " + o.optString("hora") + " de la lista? (en Drive queda)")
+                        .setPositiveButton("Quitar") { _, _ ->
+                            val a = Casa.fotos(this@CasaActivity); val r = JSONArray()
+                            for (k in 0 until a.length()) a.getJSONObject(k).let { x -> if (!(x.optString("url") == o.optString("url") && x.optLong("ts") == o.optLong("ts"))) r.put(x) }
+                            getSharedPreferences("casa", 0).edit().putString("fotos", r.toString()).apply()
+                            FotoActivity.idDe(o.optString("url"))?.let { java.io.File(cacheDir, "foto_$it.jpg").delete() }
+                            render()
+                        }.setNegativeButton("No", null).show(); true
+                }
             })
         }
     }
