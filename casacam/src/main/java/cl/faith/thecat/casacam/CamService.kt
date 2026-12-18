@@ -39,11 +39,14 @@ import kotlin.math.abs
  * - Armado: cámara abierta a ~2 cuadros/s en 640×480; cada segundo compara una grilla de 32×24 brillos con una
  *   referencia que se adapta lento. Cambio en ≥ [CELDAS] celdas (descontando el cambio general de luz) en 2 cuadros
  *   seguidos = movimiento → 3 fotos de hasta 1600 px, una por segundo, y [PAUSA_MS] sin disparar.
+ * - Persona (18-dic, pedido del usuario: el sol de la tarde moviéndose por la pared daba falsos avisos): cada foto de un
+ *   movimiento pasa por [Persona] (MediaPipe, en el teléfono). Con persona se guarda "casa_…" (aviso al Moto y psst); sin
+ *   persona, "vacia_…" (vigilancia.py la sube a Drive sin avisar).
  * - "Psst" (16-dic, idea del usuario, visto en la tele): al detectar movimiento suena un siseo como de spray; la gente
  *   se gira instintivamente a mirar de dónde vino, así que justo después van 4 fotos más seguidas (0,5–1,7 s) para
  *   tener las caras. Se apaga con la orden "psst 0"; "psst" solo lo hace sonar (prueba).
  * - Las fotos van a Imágenes/TheCatCasa (MediaStore); Termux (casa/vigilancia.py) las sube a Drive y avisa al Moto.
- * - Órdenes por un socket local (127.0.0.1:[PUERTO], una línea): "estado", "armar 1", "armar 0", "foto", "giro N",
+ * - Órdenes por un socket local (127.0.0.1:[PUERTO], una línea): "estado", "armar 1", "armar 0", "foto", "persona" (foto + prueba del detector), "giro N",
  *   y del modo robo ([Robo]): "robo 1|0", "clave NNNNNN" (silbidos), "ubic" (saca las ubicaciones nuevas), "eventos".
  */
 class CamService : Service() {
@@ -132,6 +135,7 @@ class CamService : Service() {
         when (p[0]) {
             "armar" -> { val on = p.getOrNull(1) == "1"; h.post { armar(on) } }
             "foto" -> h.post { fotoAhora() }
+            "persona" -> { probarPersona = true; h.post { fotoAhora() } }   // prueba del detector: foto + puntaje en eventos
             "giro" -> p.getOrNull(1)?.toIntOrNull()?.let { prefs.edit().putInt("giro", ((it % 360) + 360) % 360).apply() }
             "estado" -> {}
             // Números que pueden llamar (Moto y Sidekick), separados por coma; sin argumento dice cuántos hay
@@ -265,7 +269,7 @@ class CamService : Service() {
             if (seguidos >= 2 && ahora - ultimoMov > PAUSA_MS) {
                 ultimoMov = ahora; seguidos = 0
                 capturar(3)
-                if (prefs.getBoolean("psst", true)) h.postDelayed({ psst(); capturar(4, cada = 400L, desde = 500L) }, 300)
+                // 18-dic: el psst y el aviso solo si en las fotos hay una persona (ver guardar / Persona)
             }
             // la referencia sigue a la escena lento (y no aprende el movimiento mientras dura)
             if (n < CELDAS) for (i in rf.indices) rf[i] = rf[i] * 0.9f + cur[i] * 0.1f
@@ -365,7 +369,37 @@ class CamService : Service() {
             val b = img.planes[0].buffer; val bytes = ByteArray(b.remaining()); b.get(bytes)
             // Modo robo: si no se ve nada (negra) no se guarda
             if (roboFotos && brilloJpg(bytes) < 12) { log("robo: foto negra, no se guarda"); return }
-            val pre = if (roboFotos) (if (lente == CameraCharacteristics.LENS_FACING_FRONT) "robo_frente" else "robo_atras") else "casa"
+            if (probarPersona && !roboFotos) {
+                probarPersona = false
+                detector.execute { val p = Persona.puntaje(this, bytes); log(if (p < 0) "prueba detector: ${Persona.error}" else "prueba detector: persona %.2f".format(p)); escribir("casa", bytes) }
+                return
+            }
+            if (!roboFotos && ultimoMov > 0 && System.currentTimeMillis() - ultimoMov < 12_000) {
+                val evento = ultimoMov
+                detector.execute {
+                    val p = Persona.puntaje(this, bytes)
+                    val hay = p < 0 || p >= Persona.UMBRAL
+                    if (p < 0) log("detector de personas: ${Persona.error}")
+                    else log(if (hay) "persona en la foto (%.2f)".format(p) else "movimiento sin persona (%.2f): luz o sombra".format(p))
+                    escribir(if (hay) "casa" else "vacia", bytes)
+                    if (hay && psstEvento != evento && prefs.getBoolean("psst", true)) {
+                        psstEvento = evento
+                        h.post { psst(); capturar(4, cada = 400L, desde = 200L) }
+                    }
+                }
+                return
+            }
+            escribir(if (roboFotos) (if (lente == CameraCharacteristics.LENS_FACING_FRONT) "robo_frente" else "robo_atras") else "casa", bytes)
+        } catch (e: Exception) { error = "no se pudo guardar: ${e.message}" } finally { img.close() }
+        if (cerrarTrasFoto && !armado) { cerrarTrasFoto = false; h.postDelayed({ if (!armado) cerrar() }, 500) }
+    }
+
+    private val detector = java.util.concurrent.Executors.newSingleThreadExecutor()
+    @Volatile private var psstEvento = 0L
+    @Volatile private var probarPersona = false
+
+    private fun escribir(pre: String, bytes: ByteArray) {
+        try {
             val v = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME, "${pre}_${formato.format(Date())}.jpg")
                 put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
@@ -374,8 +408,7 @@ class CamService : Service() {
             val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, v) ?: return
             contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
             fotos++
-        } catch (e: Exception) { error = "no se pudo guardar: ${e.message}" } finally { img.close() }
-        if (cerrarTrasFoto && !armado) { cerrarTrasFoto = false; h.postDelayed({ if (!armado) cerrar() }, 500) }
+        } catch (e: Exception) { error = "no se pudo guardar: ${e.message}" }
     }
 }
 

@@ -299,7 +299,7 @@ def main():
                 if armar and not robo and f.startswith("casa_") and reciente and ahora - e.get("avisado", 0) > AVISO_S:
                     moto("casa_mov", {"texto": f"Movimiento en la casa a las {hora}.\nFoto: {r['url']}", "url": r["url"], "hora_txt": hora})
                     e["avisado"] = ahora; guardar(); log(f"aviso de movimiento {hora}")
-                else:
+                elif not f.startswith("vacia_"):   # 18-dic: movimiento sin persona (casacam/Persona.kt): solo a Drive
                     moto("casa_foto", {"url": r["url"], "hora_txt": hora, "nombre": f})   # para la lista del Toolkit, sin notificación
             except Exception as x: log(f"no pude subir {f} ({x})"); break
         # 5) informe al Toolkit cuando algo cambia (o cada 6 h)
