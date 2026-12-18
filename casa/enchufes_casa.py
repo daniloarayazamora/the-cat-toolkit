@@ -6,8 +6,7 @@ enchufes del Toolkit (Enchufes.kt), sin depender de que el Moto esté en el Wi-F
 - La secadora o la cocina en uso (≥ 5 W) y el cargador cargando → se apaga el cargador (DP 18) y se anota la pausa.
 - Si el cargador pasó de prendido a apagado con un enchufe en uso (la automatización de Tuya), también cuenta como pausa.
 - Con todos libres 3 min seguidos → se vuelve a prender el cargador, solo si la pausa la anotamos nosotros.
-- Cocina en uso con la secadora andando → se apaga la secadora; con la cocina libre 3 min se vuelve a encender
-  (solo si la apagamos nosotros y nadie la prendió a mano).
+- La secadora NUNCA se apaga (18-dic, pedido del usuario). Antes se cortaba con la cocina en uso.
 
 Todo por la red local (Tuya 3.5); las llaves e IPs se sacan de la nube de Tuya una vez al día (~/.config/thecat/
 tuya_nube.json y tools/tuya_nube.py, los mismos del PC) y se buscan por la red si cambian. Avisos con ~/bin/avisar (vibración + tono suave).
@@ -86,27 +85,12 @@ def ciclo(e):
     def w(k): return int((lect.get(k) or {}).get("19", 0) / 10)
     ahora = time.time()
 
-    # Secadora vs cocina
-    sec, coc = devs.get(SECADORA), devs.get(COCINA)
-    if sec and coc and lect.get(SECADORA) is not None and lect.get(COCINA) is not None:
-        if en_uso(COCINA):
-            e.pop("cocina_libre_desde", None)
-            if en_uso(SECADORA):
-                try:
-                    poner(sec, 1, False)
-                    if not e.get("secadora_apagada"):
-                        e["secadora_apagada"] = True
-                        log(f"secadora apagada: cocina {w(COCINA)} W")
-                        avisar("Secadora apagada", "Apagué la secadora para que uses la cocina. La vuelvo a encender cuando termines.")
-                except Exception as x: log(f"cocina en uso, no pude apagar la secadora ({x})")
-        elif e.get("secadora_apagada"):
-            if lect[SECADORA].get("1"): e.pop("secadora_apagada")   # alguien la encendió
-            elif ahora - e.setdefault("cocina_libre_desde", ahora) >= LIBRE_S:
-                try:
-                    poner(sec, 1, True); e.pop("secadora_apagada"); e.pop("cocina_libre_desde")
-                    log("secadora encendida de nuevo: cocina libre")
-                    avisar("Secadora encendida", "Volví a encender la secadora. Si no parte sola, dale inicio.")
-                except Exception as x: log(f"cocina libre, no pude encender la secadora ({x})")
+    # Secadora: NUNCA se apaga (18-dic, pedido del usuario: "quiero que nada apague la secadora"). Antes, con la cocina
+    # en uso se cortaba su enchufe. Si quedó cortada por la regla vieja, se vuelve a encender una vez.
+    sec = devs.get(SECADORA)
+    if sec and e.get("secadora_apagada"):
+        try: poner(sec, 1, True); e.pop("secadora_apagada", None); e.pop("cocina_libre_desde", None); log("secadora encendida: la regla que la apagaba ya no existe")
+        except Exception as x: log(f"no pude volver a encender la secadora ({x})")
 
     # Cargador
     car, st = devs.get(CARGADOR), lect.get(CARGADOR)

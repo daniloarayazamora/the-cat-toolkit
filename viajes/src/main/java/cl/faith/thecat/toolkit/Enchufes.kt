@@ -137,45 +137,17 @@ object Enchufes {
         take(pl, json)
     }
 
-    // ------------------------------------------------------------ secadora vs cocina (11-dic, pedido del usuario)
-    private var kitchenFreeSinceMs = 0L
+    // ------------------------------------------------------------ secadora: nunca se apaga (18-dic)
 
     /**
-     * Si la secadora está en uso y se usa la cocina, se APAGA EL ENCHUFE de la secadora (las dos juntas pasan de 16 A).
-     * Cuando la cocina lleva 3 min libre, se vuelve a encender el enchufe, solo si lo apagó la app. Una secadora
-     * electrónica puede necesitar que le vuelvan a dar inicio.
+     * La secadora NUNCA se apaga (18-dic, pedido del usuario: "quiero que nada apague la secadora"). Antes, con la cocina
+     * en uso se cortaba su enchufe; si quedó cortada por esa regla vieja, se vuelve a encender una vez.
      */
     private fun dryerRule(c: Context, setRelay: (Plug, Boolean) -> String?, log: (String) -> Unit, alert: (String, String) -> Unit) {
         val dryer = plugs.firstOrNull { it.name.contains("secadora", true) } ?: return
-        val kitchen = plugs.firstOrNull { it.name.contains("cocina", true) } ?: return
         val p = prefs(c)
-        val cut = p.getBoolean("secadora_apagada", false)
-        val now = System.currentTimeMillis()
-        if (kitchen.inUse) {
-            kitchenFreeSinceMs = 0L
-            if (dryer.inUse) {
-                val err = setRelay(dryer, false)
-                if (err == null) {
-                    dryer.watts = 0.0; dryer.relay = false
-                    if (!cut) {
-                        p.edit().putBoolean("secadora_apagada", true).apply()
-                        log("secadora apagada: cocina ${kitchen.watts!!.toInt()} W")
-                        alert("Secadora apagada", "Apagué la secadora para que uses la cocina. La vuelvo a encender cuando termines.")
-                    }
-                } else log("cocina en uso, pero no pude apagar la secadora ($err)")
-            }
-            return
-        }
-        if (!cut) return
-        if (dryer.relay == true) { p.edit().remove("secadora_apagada").apply(); return }   // alguien la encendió
-        if (kitchenFreeSinceMs == 0L) { kitchenFreeSinceMs = now; return }
-        if (now - kitchenFreeSinceMs < FREE_MS) return
-        val err = setRelay(dryer, true)
-        if (err == null) {
-            p.edit().remove("secadora_apagada").apply(); kitchenFreeSinceMs = 0L; dryer.relay = true
-            log("secadora encendida de nuevo: cocina libre")
-            alert("Secadora encendida", "Volví a encender la secadora. Si no parte sola, dale inicio.")
-        } else log("cocina libre, pero no pude encender la secadora ($err): reintento")
+        if (!p.getBoolean("secadora_apagada", false)) return
+        if (setRelay(dryer, true) == null) { p.edit().remove("secadora_apagada").apply(); dryer.relay = true; log("secadora encendida: la regla que la apagaba ya no existe") }
     }
 
     /** Prende o apaga el relé del enchufe: por la red local y, fuera de casa o si falla, por la nube. */
