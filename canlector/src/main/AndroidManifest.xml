@@ -25,6 +25,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <!-- Control desde el PC por adb (el Sidekick tiene la pantalla fijada): solo el shell tiene DUMP -->
+        <receiver android:name=".Control" android:exported="true" android:permission="android.permission.DUMP" />
         <service android:name=".Grabador" android:exported="false" android:foregroundServiceType="location|connectedDevice" />
     </application>
 </manifest>
