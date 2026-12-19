@@ -42,6 +42,17 @@ class MainActivity : Activity() {
         val faltan = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.BLUETOOTH_SCAN, Manifest.permission.BLUETOOTH_CONNECT, Manifest.permission.POST_NOTIFICATIONS)
             .filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
         if (faltan.isNotEmpty()) requestPermissions(faltan.toTypedArray(), 1)
+        remoto(intent)
+    }
+
+    /** Control desde el PC (18-dic, para dejarla en el Sidekick toda la noche):
+     *  adb shell am start -n cl.faith.thecat.can/.MainActivity --es grabar si|no */
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); remoto(i) }
+    private fun remoto(i: Intent?) {
+        when (i?.getStringExtra("grabar")) {
+            "si" -> if (!Grabador.activo) alternar()
+            "no" -> if (Grabador.activo) alternar()
+        }
     }
 
     private fun alternar() {
