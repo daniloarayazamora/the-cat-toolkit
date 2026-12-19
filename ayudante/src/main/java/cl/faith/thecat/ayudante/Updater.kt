@@ -105,6 +105,41 @@ class Updater(private val ctx: Context, private val log: (String) -> Unit) {
         log("actualización: instalando la versión ${r.code}")
     }
 
+    /**
+     * Instala otra app de The Cat desde Drive sin tocar la pantalla (19-dic, pedido del usuario: The Cat CAN en el Sidekick
+     * sin adb). El archivo se baja por el web app (solo carpetas de The Cat); el Sidekick es dueño del teléfono, así que
+     * Android instala sin preguntar. Solo apps de The Cat (cl.faith.thecat.*), nunca el propio Sidekick.
+     */
+    fun installApp(id: String): String {
+        if (!id.matches(Regex("[A-Za-z0-9_-]{20,80}"))) return "id de Drive inválido"
+        val body = JSONObject().put("clave", BuildConfig.WEBAPP_CLAVE).put("bajar", JSONObject().put("id", id)).toString()
+        var c = URL(BuildConfig.WEBAPP_URL).openConnection() as HttpURLConnection
+        c.connectTimeout = 20_000; c.readTimeout = 180_000; c.instanceFollowRedirects = false
+        c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toByteArray()) }
+        if (c.responseCode in 300..399) { val to = c.getHeaderField("Location"); c.disconnect(); c = URL(to).openConnection() as HttpURLConnection }
+        val r = JSONObject(c.inputStream.bufferedReader().readText()); c.disconnect()
+        if (r.has("error")) return "Drive: ${r.optString("error")}"
+        val apk = File(ctx.cacheDir, "app-otra.apk")
+        apk.writeBytes(android.util.Base64.decode(r.getString("base64"), android.util.Base64.DEFAULT))
+        val info = ctx.packageManager.getPackageArchiveInfo(apk.path, 0) ?: return "el archivo no es una APK"
+        val pkg = info.packageName
+        if (!pkg.startsWith("cl.faith.thecat.") || pkg == ctx.packageName) { apk.delete(); return "no instalo $pkg (solo otras apps de The Cat)" }
+        val pi = ctx.packageManager.packageInstaller
+        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
+            setAppPackageName(pkg)
+            if (android.os.Build.VERSION.SDK_INT >= 31) setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
+        }
+        val sid = pi.createSession(params)
+        pi.openSession(sid).use { s ->
+            s.openWrite("app.apk", 0, apk.length()).use { out -> apk.inputStream().use { it.copyTo(out) }; s.fsync(out) }
+            s.commit(PendingIntent.getBroadcast(ctx, sid, Intent(ctx, InstallResult::class.java).putExtra("otra", pkg),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE).intentSender)
+        }
+        log("instalando $pkg ${info.versionName} desde Drive")
+        return "instalando $pkg ${info.versionName} (${apk.length() / 1000} kB)"
+    }
+
     private fun get(query: String): String {
         val c = URL(BuildConfig.WEBAPP_URL + "?clave=" + java.net.URLEncoder.encode(BuildConfig.WEBAPP_CLAVE, "UTF-8") + "&" + query)
             .openConnection() as HttpURLConnection
@@ -130,8 +165,12 @@ class InstallResult : BroadcastReceiver() {
                 c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 MainActivity.instance?.onInstallNeedsTap()
             }
-            PackageInstaller.STATUS_SUCCESS -> android.util.Log.i("Ayudante", "actualización instalada")
+            PackageInstaller.STATUS_SUCCESS -> {
+                android.util.Log.i("Ayudante", "actualización instalada")
+                i.getStringExtra("otra")?.let { p -> Guard.instance?.tellMoto("Sidekick: $p instalada desde Drive") }
+            }
             else -> {
+                i.getStringExtra("otra")?.let { p -> Guard.instance?.tellMoto("Sidekick: no se pudo instalar $p ($st ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""})"); return }
                 MainActivity.freeUntil = c.getSharedPreferences("camara", 0).getLong("suelto_hasta", 0L)
                 MainActivity.instance?.onInstallFailed("$st ${i.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""}".trim())
             }

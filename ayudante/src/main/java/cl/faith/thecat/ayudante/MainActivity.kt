@@ -522,6 +522,10 @@ class MainActivity : Activity() {
                 val m = j?.let { Fcm.unpack(mapOf("m" to it.optString("m"), "s" to it.optString("s"))) }
                 if (m == null) "orden rechazada (firma u hora)" else { guard.onCommand(m, "Bluetooth"); "orden recibida: ${m.optString("t")}" }
             }
+            // Otra app de The Cat desde Drive, sin tocar la pantalla (19-dic): "instalarapp <id de Drive>"; el resultado llega al Moto
+            "instalarapp" -> { val id = a.getOrNull(1).orEmpty()
+                Thread { guard.tellMoto("Sidekick: " + runCatching { updater.installApp(id) }.getOrElse { "error al instalar ($it)" }) }.start()
+                "Bajando e instalando la app desde Drive…" }
             "actualizar" -> if (a.getOrNull(1) == "instalar" || a.getOrNull(1) == "seguir") {
                 val r = pendingUpdate
                 when {
