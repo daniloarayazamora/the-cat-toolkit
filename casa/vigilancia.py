@@ -211,6 +211,13 @@ def main():
         otros += [nombres.get(m, m) for m, t in mac_visto.items() if ahora - t < AUSENTE_S]
         if otros: en_casa = True
         armar = e["modo"] == "siempre" or (e["modo"] == "auto" and not en_casa)
+        # 19-dic (pedido del usuario: "pausa hasta que yo vuelva"): con ~/casa/pausa_hasta_volver no se arma; se borra sola
+        # cuando el dueño vuelve (latido o ping del Moto, o el auto enchufado, después de crear el archivo)
+        pausa = os.path.join(HOME, "casa/pausa_hasta_volver")
+        if os.path.exists(pausa):
+            if e["visto"] > os.path.getmtime(pausa) + 120:
+                os.remove(pausa); log("volviste: se termina la pausa de la vigilancia")
+            else: armar = False
         # durante una videollamada la cámara es de Jitsi (casa/tele_casa.py deja ~/casa/llamada; a lo más 3 h)
         llam = os.path.join(HOME, "casa/llamada")
         if os.path.exists(llam) and ahora - os.path.getmtime(llam) < 3 * 3600: armar = False
