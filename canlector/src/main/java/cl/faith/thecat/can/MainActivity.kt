@@ -73,9 +73,12 @@ class MainActivity : Activity() {
      * grabación ("M,ms,etiqueta"), para cruzar con los bytes que cambian (tools/can_analizar.py --eventos).
      * Interruptores (prendido/apagado), la marcha (P R N D) y controles propios que se agregan con el campo de texto.
      */
-    private val fijos = listOf("Freno", "Intermitente izq", "Intermitente der", "Balizas", "Luces bajas", "Luces altas",
-        "Puerta conductor", "Puerta copiloto", "Puerta trasera izq", "Puerta trasera der", "Portalón", "Cinturón conductor",
-        "Freno de mano", "Limpiaparabrisas", "Aire acondicionado", "Bocina")
+    private val fijos = listOf("Contacto", "Freno", "Freno de mano", "Intermitente izq", "Intermitente der", "Balizas",
+        "Luces posición", "Luces bajas", "Luces altas",
+        "Puerta conductor", "Puerta copiloto", "Puerta trasera izq", "Puerta trasera der", "Portalón", "Seguro puertas",
+        "Ventana conductor", "Ventana copiloto", "Ventana tras. izq", "Ventana tras. der",
+        "Panel: vent. copiloto", "Panel: vent. tras. izq", "Panel: vent. tras. der",
+        "Cinturón conductor", "Limpiaparabrisas", "Aire acondicionado", "Bocina")
     private val estadoCtl = HashMap<String, Boolean>()
     private lateinit var filas: LinearLayout
 
