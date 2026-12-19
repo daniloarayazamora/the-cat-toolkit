@@ -38,7 +38,8 @@ def leer(f):
     if not C: return [], G
     offs = sorted(a - b for a, b, _, _ in C)
     base = offs[len(offs) // 100]          # el menor retraso ≈ hora real
-    return [((b + base) / 1000, i, d) for a, b, i, d in C], G
+    # Si la sonda se reinició dentro del archivo, el desfase no sirve para esas tramas: se usa la hora del teléfono
+    return [((b + base if abs(a - b - base) < 600_000 else a) / 1000, i, d) for a, b, i, d in C], G
 
 
 def hav(a, b):
@@ -101,8 +102,8 @@ def main():
         if soc: print(f"  SOC {soc[0]:.1f} → {soc[-1]:.1f} %  (−{soc[0] - soc[-1]:.1f})")
         print(f"  distancia: CAN {km_can:.1f} km · GPS {km_gps:.1f} km · vel. máx CAN {max(v) if v else 0:.0f} km/h")
         print(f"  energía (V×I, batería 0x236, + descarga): + {kwh_out:.2f} kWh / − {kwh_in:.2f} kWh · potencia {pmin:.1f} … {pmax:.1f} kW")
-        if km_can > 1: print(f"  consumo: {(kwh_out - kwh_in) / km_can * 100:.1f} kWh/100 km (si + es descarga) · "
-                             f"{(kwh_in - kwh_out) / km_can * 100:.1f} (si − es descarga)")
+        if km_can > 1: print(f"  consumo: {(kwh_out - kwh_in) / km_can * 100:.1f} kWh/100 km"
+                             "")
         if soc and km_can > 1 and soc[0] > soc[-1]: print(f"  km por % de SOC: {km_can / (soc[0] - soc[-1]):.2f}")
         for k, r in tr:
             if "V" in r:
