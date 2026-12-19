@@ -65,6 +65,14 @@ class Grabador : Service() {
         const val DAT = "6a1c0202-5c2e-4a8e-9d1f-0e5f2a7c3b10"
         const val CMD = "6a1c0203-5c2e-4a8e-9d1f-0e5f2a7c3b10"
         val ids = ConcurrentHashMap<String, Id>()
+        /** Registro de la conexión (18-dic, falló el Bluetooth en el auto): en pantalla y en files/can/conexion.log. */
+        val registro = java.util.concurrent.ConcurrentLinkedDeque<String>()
+        @Volatile var logFile: File? = null
+        fun anotar(m: String) {
+            val l = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date()) + " " + m
+            registro.addLast(l); while (registro.size > 14) registro.pollFirst()
+            runCatching { logFile?.appendText(l + "\n") }
+        }
     }
 
     private var salida: OutputStreamWriter? = null
@@ -89,12 +97,13 @@ class Grabador : Service() {
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
         wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thecat:can").apply { acquire(6 * 3600_000L) }
         val dir = File(getExternalFilesDir(null), "can").apply { mkdirs() }
+        logFile = File(dir, "conexion.log"); registro.clear(); anotar("grabación iniciada (v${packageManager.getPackageInfo(packageName, 0).versionName})")
         archivo = File(dir, "can_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".csv.gz")
         salida = OutputStreamWriter(GZIPOutputStream(archivo!!.outputStream(), 65536), Charsets.US_ASCII)
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsL, Looper.getMainLooper()) }
         hilo = thread(name = "can-ble") {
             while (activo) {
-                runCatching { sesion() }.onFailure { if (activo) { estado = "Bluetooth: ${it.message}; reintento…"; cortes++ } }
+                runCatching { sesion() }.onFailure { if (activo) { estado = "Bluetooth: ${it.message}; reintento…"; cortes++; anotar("falla: ${it.message}") } }
                 runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null
                 if (activo) runCatching { Thread.sleep(3000) }
             }
@@ -107,60 +116,83 @@ class Grabador : Service() {
     /** Busca la sonda, se suscribe, le dice desde dónde retomar y recibe hasta que se corte. */
     private fun sesion() {
         val bt = getSystemService(BluetoothManager::class.java).adapter ?: error("sin Bluetooth")
-        if (!bt.isEnabled) error("apagado")
-        estado = "buscando la sonda JAC-CAN…"
+        if (!bt.isEnabled) error("Bluetooth apagado")
+        estado = "buscando la sonda JAC-CAN…"; anotar("buscando la sonda")
         val sc = bt.bluetoothLeScanner ?: error("sin escáner")
         var dev: BluetoothDevice? = null
         val visto = CountDownLatch(1)
-        val scb = object : ScanCallback() { override fun onScanResult(t: Int, r: ScanResult) { dev = r.device; visto.countDown() } }
-        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build()),
+        // Dos filtros (uno u otro): por el servicio o por el nombre (algunos teléfonos no filtran bien por UUID de 128 bits);
+        // con filtro, Android sigue buscando con la pantalla apagada
+        val scb = object : ScanCallback() {
+            override fun onScanResult(t: Int, r: ScanResult) {
+                val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
+                val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
+                if (SVC in uuids || nombre == "JAC-CAN") { if (dev == null) anotar("vista: $nombre ${r.rssi} dBm"); dev = r.device; visto.countDown() }
+            }
+            override fun onScanFailed(code: Int) { anotar("el escaneo falló (código $code)"); visto.countDown() }
+        }
+        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build()),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scb)
-        visto.await(15, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }
-        val d = dev ?: error("no encuentro la sonda (¿prendida?)")
-        estado = "conectando…"
+        visto.await(20, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }
+        val d = dev ?: error("no encuentro la sonda (¿prendida? ¿LED parpadeando?)")
         val paso = LinkedBlockingQueue<String>()
-        gatt = d.connectGatt(this, false, object : BluetoothGattCallback() {
-            override fun onConnectionStateChange(g: BluetoothGatt, st: Int, s: Int) { paso.add(if (s == BluetoothProfile.STATE_CONNECTED) "conectado" else "desconectado") }
-            override fun onMtuChanged(g: BluetoothGatt, m: Int, st: Int) { paso.add("mtu") }
-            override fun onServicesDiscovered(g: BluetoothGatt, st: Int) { paso.add("servicios") }
-            override fun onDescriptorWrite(g: BluetoothGatt, dd: BluetoothGattDescriptor, st: Int) { paso.add("suscrito") }
+        val cb = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: BluetoothGatt, st: Int, s: Int) {
+                anotar("estado de conexión: ${if (s == BluetoothProfile.STATE_CONNECTED) "conectado" else "desconectado"} (código $st)")
+                paso.add(if (s == BluetoothProfile.STATE_CONNECTED && st == BluetoothGatt.GATT_SUCCESS) "conectado" else "desconectado")
+            }
+            override fun onMtuChanged(g: BluetoothGatt, m: Int, st: Int) { anotar("MTU $m (código $st)"); paso.add("mtu") }
+            override fun onServicesDiscovered(g: BluetoothGatt, st: Int) { anotar("servicios (código $st)"); paso.add("servicios") }
+            override fun onDescriptorWrite(g: BluetoothGatt, dd: BluetoothGattDescriptor, st: Int) { anotar("suscripción (código $st)"); paso.add("suscrito") }
             override fun onCharacteristicWrite(g: BluetoothGatt, c: BluetoothGattCharacteristic, st: Int) { paso.add("escrito") }
             @Deprecated("Android < 13")
             override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic) { paquete(c.value) }
             override fun onCharacteristicChanged(g: BluetoothGatt, c: BluetoothGattCharacteristic, v: ByteArray) { paquete(v) }
-        }, BluetoothDevice.TRANSPORT_LE)
-        fun esperar(que: String) {
-            val fin = System.currentTimeMillis() + 10_000
+        }
+        fun esperar(que: String, ms: Long = 15_000) {
+            val fin = System.currentTimeMillis() + ms
             while (true) {
                 val p = paso.poll(maxOf(1, fin - System.currentTimeMillis()), TimeUnit.MILLISECONDS) ?: error("sin respuesta ($que)")
                 if (p == que) return
                 if (p == "desconectado") error("se cortó ($que)")
             }
         }
-        esperar("conectado")
-        val g = gatt ?: error("sin conexión")
-        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
-        g.requestMtu(247); esperar("mtu")
-        runCatching { g.javaClass.getMethod("refresh").invoke(g) }   // la XIAO tuvo otros firmwares: olvidar servicios viejos
+        // Conectar: hasta 3 intentos (el error 133 de Android suele pasar al primer intento)
+        var g: BluetoothGatt? = null
+        for (intento in 1..3) {
+            estado = "conectando (intento $intento)…"; anotar("conectando, intento $intento")
+            paso.clear()
+            g = d.connectGatt(this, false, cb, BluetoothDevice.TRANSPORT_LE)
+            gatt = g
+            val ok = runCatching { esperar("conectado", 12_000) }.isSuccess
+            if (ok) break
+            runCatching { g?.close() }; g = null; gatt = null
+            Thread.sleep(1500)
+        }
+        g ?: error("no se pudo conectar (3 intentos)")
+        Thread.sleep(600)                                             // Android necesita un respiro antes de seguir
+        g.requestMtu(247); runCatching { esperar("mtu", 8_000) }.onFailure { anotar("sin respuesta al MTU: sigo") }
+        runCatching { g.javaClass.getMethod("refresh").invoke(g) }     // olvidar servicios de firmwares viejos
+        Thread.sleep(300)
         g.discoverServices(); esperar("servicios")
-        val svc = g.getService(UUID.fromString(SVC)) ?: error("la sonda tiene otro firmware")
+        val svc = g.getService(UUID.fromString(SVC)) ?: error("la sonda no tiene el servicio CAN (¿otro firmware?)")
         val ch = svc.getCharacteristic(UUID.fromString(DAT)) ?: error("la sonda tiene otro firmware")
         g.setCharacteristicNotification(ch, true)
-        val cccd = ch.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb"))
+        val cccd = ch.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: error("sin descriptor de suscripción")
         g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE); esperar("suscrito")
-        // Retomar: última secuencia guardada (0xFFFFFFFF = desde ahora)
         svc.getCharacteristic(UUID.fromString(CMD))?.let { c ->
             val v = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (ultimaSec < 0) -1 else ultimaSec.toInt()).array()
-            g.writeCharacteristic(c, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT); runCatching { esperar("escrito") }
+            g.writeCharacteristic(c, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT); runCatching { esperar("escrito", 5_000) }
         }
-        estado = "conectado a la sonda"
-        var ultimo = System.currentTimeMillis()
-        val t0 = tramas
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        estado = "conectado a la sonda"; anotar("conectado; esperando tramas")
+        ultimoPaquete = System.currentTimeMillis()
+        var avisado = false
         while (activo) {
             val p = paso.poll(1, TimeUnit.SECONDS)
             if (p == "desconectado") error("se cortó la conexión")
-            if (tramas != t0) ultimo = ultimoPaquete
-            if (System.currentTimeMillis() - ultimoPaquete > 15_000 && System.currentTimeMillis() - ultimo > 15_000) error("sin datos hace 15 s")
+            if (!avisado && tramas > 0) { avisado = true; anotar("llegan tramas") }
+            if (System.currentTimeMillis() - ultimoPaquete > 15_000) error("sin datos de la sonda hace 15 s")
         }
     }
 

@@ -63,7 +63,13 @@ class MainActivity : Activity() {
             (if (mb != null) " · %.1f MB".format(mb) else "") +
             (if (Grabador.cortes > 0) "\n${Grabador.cortes} cortes de Bluetooth · ${Grabador.perdidas} tramas perdidas" else "")
         val ahora = System.currentTimeMillis()
-        val s = SpannableStringBuilder("ID    /s   bytes\n")
+        val s = SpannableStringBuilder()
+        if (Grabador.registro.isNotEmpty() && (Grabador.ids.isEmpty() || Grabador.cortes > 0)) {
+            val i0 = s.length
+            s.append("Conexión:\n"); Grabador.registro.forEach { s.append(it).append('\n') }; s.append('\n')
+            s.setSpan(ForegroundColorSpan(Color.rgb(150, 200, 255)), i0, s.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        s.append("ID    /s   bytes\n")
         for (e in Grabador.ids.values.sortedBy { it.id }) {
             val seg = ((ahora - e.t0) / 1000.0).coerceAtLeast(1.0)
             s.append(e.id.padEnd(5)).append("%4.0f ".format(e.n / seg))

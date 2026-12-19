@@ -12,8 +12,8 @@ android {
         applicationId = "cl.faith.thecat.can"
         minSdk = 30
         targetSdk = 36          // con 37, Android 17 pide un permiso extra para la red local
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     compileOptions {
