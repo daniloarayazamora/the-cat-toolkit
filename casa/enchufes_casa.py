@@ -7,8 +7,8 @@ enchufes del Toolkit (Enchufes.kt), sin depender de que el Moto esté en el Wi-F
 - Si el cargador pasó de prendido a apagado con un enchufe en uso (la automatización de Tuya), también cuenta como pausa.
 - Con todos libres 3 min seguidos → se vuelve a prender el cargador, solo si la pausa la anotamos nosotros.
 - La secadora tiene prioridad y NUNCA se apaga (18-dic, pedido del usuario). Si está andando (≥ 60 W) y enchufan la
-  cocina (≥ 25 W), se apaga la cocina y se avisa al Toolkit y a los Mini Cat de la casa; con la secadora terminada o en
-  pausa, la cocina vuelve sola.
+  cocina, se apaga la cocina y se avisa al Toolkit y a los Mini Cat de la casa; con la secadora en pausa se avisa que
+  prendan la cocina a mano (nunca se prende sola: la sanguchera no tiene interruptor).
 
 Todo por la red local (Tuya 3.5); las llaves e IPs se sacan de la nube de Tuya una vez al día (~/.config/thecat/
 tuya_nube.json y tools/tuya_nube.py, los mismos del PC) y se buscan por la red si cambian. Avisos con ~/bin/avisar (vibración + tono suave).
@@ -114,8 +114,8 @@ def ciclo(e):
 
     # Secadora y cocina (18-dic, pedido del usuario: "es prioridad la secadora"). La secadora NUNCA se apaga. Si está
     # andando y enchufan la cocina, se apaga la COCINA y se avisa al Toolkit (Firebase) y a los Mini Cat que estén en la
-    # casa (red local); con la secadora terminada o en pausa (< 60 W), la cocina se vuelve a encender sola. El cargador
-    # se pausa aparte (abajo), como siempre.
+    # casa (red local); con la secadora terminada o en pausa (< 60 W) se avisa que la prendan A MANO (nunca se prende
+    # sola: la sanguchera no tiene interruptor). El cargador se pausa aparte (abajo), como siempre.
     sec, coc = devs.get(SECADORA), devs.get(COCINA)
     if sec and e.get("secadora_apagada"):   # cortada por la regla vieja (antes se apagaba la secadora): se devuelve una vez
         try: poner(sec, 1, True); e.pop("secadora_apagada", None); e.pop("cocina_libre_desde", None); log("secadora encendida: la regla que la apagaba ya no existe")
@@ -128,18 +128,18 @@ def ciclo(e):
                 if not e.get("cocina_apagada"):
                     e["cocina_apagada"] = ahora
                     log(f"cocina apagada: secadora andando ({w(SECADORA)} W) y cocina {w(COCINA)} W")
-                    avisar_todos("🧺 Secadora andando: apagué la cocina", "Para usar la cocina, vayan a poner la secadora en pausa: "
-                                 "apenas quede en pausa, la cocina se enciende sola. Al terminar de cocinar, reanuden la secadora.")
+                    avisar_todos("🧺 Secadora andando: apagué la cocina", "Para usar la cocina, vayan a poner la secadora en pausa y "
+                                 "después prendan el enchufe de la cocina a mano (les aviso cuando la secadora quede en pausa).")
             except Exception as x: log(f"secadora andando y cocina en uso, no pude apagar la cocina ({x})")
         elif e.get("cocina_apagada"):
-            if lect[COCINA].get("1"): e.pop("cocina_apagada")          # alguien la encendió a mano
+            # La cocina NO se prende sola (18-dic, el usuario: la sanguchera no tiene interruptor y quedaría calentando):
+            # con la secadora en pausa se avisa que la prendan a mano
+            if lect[COCINA].get("1"): e.pop("cocina_apagada")          # ya la prendieron a mano
             elif not sec_andando:
-                try:
-                    poner(coc, 1, True); e.pop("cocina_apagada")
-                    log("cocina encendida de nuevo: secadora en pausa")
-                    avisar_todos("🍳 Cocina encendida", f"La secadora quedó en pausa ({w(SECADORA)} W): ya pueden cocinar. "
-                                 "Al terminar, reanuden la secadora (si la reanudan con la cocina andando, la cocina se apaga de nuevo).")
-                except Exception as x: log(f"secadora en pausa, no pude encender la cocina ({x})")
+                e.pop("cocina_apagada")
+                log(f"secadora en pausa ({w(SECADORA)} W): aviso que prendan la cocina a mano")
+                avisar_todos("🍳 Ya pueden prender la cocina", f"La secadora quedó en pausa ({w(SECADORA)} W). Prendan el enchufe de la "
+                             "cocina a mano (botón del enchufe o la app). Al terminar, reanuden la secadora.")
 
     # Cargador
     car, st = devs.get(CARGADOR), lect.get(CARGADOR)
