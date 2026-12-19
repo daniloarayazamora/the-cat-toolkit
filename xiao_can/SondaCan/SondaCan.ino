@@ -32,6 +32,17 @@ static const int LED = 21;   // activo en bajo
 static const char* NOMBRES[] = {"500k", "250k", "125k", "1M"};
 Preferences pref;
 int encontrada = -1;
+// Modo dormido (19-dic, pedido del usuario: alimentar la sonda desde el pin 16 del auto sin bajar la batería de 12 V):
+// con el bus en silencio 10 min, duerme y despierta cada 30 s a escuchar 1,5 s en la última velocidad; con tráfico,
+// arranca normal. Con el USB conectado a un PC no duerme (para poder programarla y ver lo que imprime).
+RTC_DATA_ATTR int velDormida = -1;
+static volatile uint32_t ultimaRx = 0;
+static const uint32_t SILENCIO_MS = 10 * 60 * 1000UL, SIESTA_S = 30;
+static void dormir(int vel) {
+  velDormida = vel; digitalWrite(21, HIGH);
+  esp_sleep_enable_timer_wakeup((uint64_t)SIESTA_S * 1000000ULL);
+  esp_deep_sleep_start();
+}
 uint32_t tramas = 0;
 uint32_t ids[64]; uint32_t cuenta[64]; int nIds = 0;
 uint32_t probOk[4], probErr[4]; uint32_t probVez[4];
@@ -186,7 +197,7 @@ static void recibir(void*) {
   twai_message_t m;
   for (;;) {
     if (twai_receive(&m, pdMS_TO_TICKS(100)) != ESP_OK) { vTaskDelay(1); continue; }
-    tramas++; int k = anotar(m.identifier);
+    tramas++; ultimaRx = millis(); int k = anotar(m.identifier);
     uint8_t dlc = m.data_length_code > 8 ? 8 : m.data_length_code; uint32_t ahora = millis();
     if (k >= 0) {
       if (ultMs[k] && ultDlc[k] == dlc && !memcmp(ultDatos[k], m.data, dlc) && ahora - ultMs[k] < 1000) continue;
@@ -212,6 +223,12 @@ static void atenderApp() {
 }
 
 void setup() {
+  // Despertó de la siesta: escucha un momento; sin tráfico, vuelve a dormir sin prender wifi ni Bluetooth
+  if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_TIMER && velDormida >= 0) {
+    uint32_t ok = 0;
+    if (iniciar(velDormida)) { uint32_t t0 = millis(); twai_message_t m; while (millis() - t0 < 1500) if (twai_receive(&m, pdMS_TO_TICKS(50)) == ESP_OK) ok++; parar(); }
+    if (ok < 5) dormir(velDormida);
+  }
   if (psramFound()) { ANILLO = 450000; anillo = (Trama*)ps_malloc(ANILLO * sizeof(Trama)); }
   if (!anillo) { ANILLO = 4096; anillo = (Trama*)malloc(ANILLO * sizeof(Trama)); }
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
@@ -297,7 +314,8 @@ void loop() {
       else { parar(); nIds = 0; }
     }
     vueltas++;
-    if (encontrada >= 0) guardar();
+    if (encontrada >= 0) { guardar(); ultimaRx = millis(); }
+    else if (millis() > SILENCIO_MS && !Serial) dormir(0);   // auto apagado desde el comienzo: a dormir (despierta a 500k)
     return;
   }
   // Bus encontrado: la tarea recibe; aquí la app, la página y el LED (sin bloquear)
@@ -313,4 +331,5 @@ void loop() {
     else digitalWrite(LED, dentro < 150 ? LOW : HIGH);
   }
   if (millis() - ultimoGuardado > 10000) { ultimoGuardado = millis(); guardar(); }
+  if (millis() - ultimaRx > SILENCIO_MS && !Serial) { guardar(); Serial.println("bus en silencio: a dormir"); dormir(encontrada); }
 }
