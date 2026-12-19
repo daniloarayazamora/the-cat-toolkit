@@ -56,6 +56,12 @@ class Grabador : Service() {
     class Id(val id: String) { var n = 0L; var bytes = ""; var antes = ""; var cambio = LongArray(8); var t0 = 0L }
     companion object {
         @Volatile var activo = false
+        @Volatile private var yo: Grabador? = null
+        /** Marca de la prueba de controles (19-dic): línea "M,ms_tel,etiqueta" en la grabación. false si no está grabando. */
+        fun marca(texto: String): Boolean {
+            val g = yo ?: return false
+            g.escribir("M," + System.currentTimeMillis() + "," + texto.replace(',', ' ')); anotar("marca: $texto"); return true
+        }
         /** Grabar siempre (se recuerda): el arranque y las actualizaciones la vuelven a iniciar sola. */
         fun siempre(c: Context) = c.getSharedPreferences("can", 0).getBoolean("siempre", false)
         fun siempre(c: Context, v: Boolean) = c.getSharedPreferences("can", 0).edit().putBoolean("siempre", v).apply()
@@ -90,6 +96,7 @@ class Grabador : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
+        yo = this
         if (i?.action == "parar") { siempre(this, false); stopSelf(); return START_NOT_STICKY }
         siempre(this, true)   // 19-dic: queda grabando siempre (también tras reiniciar o actualizar) hasta que la detengan
         if (activo) return START_STICKY
@@ -123,7 +130,7 @@ class Grabador : Service() {
         return START_STICKY
     }
 
-    @Synchronized private fun escribir(l: String) {
+    @Synchronized fun escribir(l: String) {
         // 19-dic: un archivo cada 5 min, para ir subiendo a Drive los terminados (y no perder todo si algo se cae)
         if (System.currentTimeMillis() - abiertoMs > 5 * 60_000L) { runCatching { salida?.close() }; abrir() }
         runCatching { salida?.write(l); salida?.write("\n") }
@@ -324,6 +331,7 @@ class Grabador : Service() {
     }
 
     override fun onDestroy() {
+        yo = null
         activo = false; estado = "detenido"
         runCatching { lm.removeUpdates(gpsL) }
         subidor?.interrupt(); hilo?.interrupt(); runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null

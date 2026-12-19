@@ -16,6 +16,9 @@ Uso: tools/can_analizar.py <carpeta> [--eventos]   (--eventos: bytes que cambian
 import collections, datetime as dt, glob, math, os, sys, zlib
 
 
+MARCAS = []   # (hora, etiqueta) de la prueba de controles (The Cat CAN 1.7+)
+
+
 def leer(f):
     raw = open(f, "rb").read()
     try: txt = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(raw).decode(errors="replace")
@@ -25,6 +28,9 @@ def leer(f):
         p = l.split(",")
         if p[0] == "C" and len(p) >= 6 and len(p[5]) == 16:
             try: C.append((int(p[1]), int(p[2]), p[3], bytes.fromhex(p[5])))
+            except ValueError: pass
+        elif p[0] == "M" and len(p) >= 3:
+            try: MARCAS.append((int(p[1]) / 1000, p[2]))
             except ValueError: pass
         elif p[0] == "G" and len(p) >= 7:
             try: G.append((int(p[1]) / 1000, float(p[2]), float(p[3]), float(p[4]), float(p[5])))
@@ -120,6 +126,7 @@ def eventos(tramas):
                 prev = d[b]
             if 1 <= len(cambios) <= 12:
                 res.append((cambios[0][0], i, b, cambios))
+    for t, m in sorted(MARCAS): print(f"MARCA {dt.datetime.fromtimestamp(t):%H:%M:%S} {m}")
     for _, i, b, c in sorted(res):
         print(f"0x{i} b{b}: " + "  ".join(f"{dt.datetime.fromtimestamp(t):%H:%M:%S} {a:02X}→{z:02X}" for t, a, z in c))
 

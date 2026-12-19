@@ -21,8 +21,8 @@ android {
         applicationId = "cl.faith.thecat.can"
         minSdk = 30
         targetSdk = 36          // con 37, Android 17 pide un permiso extra para la red local
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7"
         buildConfigField("String", "WEBAPP_URL", "\"${webapp("url")}\"")
         buildConfigField("String", "WEBAPP_CLAVE", "\"${webapp("clave")}\"")
     }
