@@ -23,6 +23,7 @@ import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.os.ParcelUuid
+import android.os.Build
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
@@ -55,6 +56,9 @@ class Grabador : Service() {
     class Id(val id: String) { var n = 0L; var bytes = ""; var antes = ""; var cambio = LongArray(8); var t0 = 0L }
     companion object {
         @Volatile var activo = false
+        /** Grabar siempre (se recuerda): el arranque y las actualizaciones la vuelven a iniciar sola. */
+        fun siempre(c: Context) = c.getSharedPreferences("can", 0).getBoolean("siempre", false)
+        fun siempre(c: Context, v: Boolean) = c.getSharedPreferences("can", 0).edit().putBoolean("siempre", v).apply()
         @Volatile var estado = "detenido"
         @Volatile var tramas = 0L
         @Volatile var gps: Location? = null
@@ -86,7 +90,8 @@ class Grabador : Service() {
     override fun onBind(i: Intent?): IBinder? = null
 
     override fun onStartCommand(i: Intent?, f: Int, id: Int): Int {
-        if (i?.action == "parar") { stopSelf(); return START_NOT_STICKY }
+        if (i?.action == "parar") { siempre(this, false); stopSelf(); return START_NOT_STICKY }
+        siempre(this, true)   // 19-dic: queda grabando siempre (también tras reiniciar o actualizar) hasta que la detengan
         if (activo) return START_STICKY
         activo = true; tramas = 0; perdidas = 0; cortes = 0; ultimaSec = -1; ids.clear()
         val nm = getSystemService(NotificationManager::class.java)
@@ -95,11 +100,11 @@ class Grabador : Service() {
         val n = Notification.Builder(this, "can").setSmallIcon(android.R.drawable.stat_sys_download).setContentTitle("The Cat CAN grabando")
             .setContentIntent(abrir).setOngoing(true).build()
         startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thecat:can").apply { acquire(6 * 3600_000L) }
+        wake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thecat:can").apply { acquire(24 * 3600_000L) }
         val dir = File(getExternalFilesDir(null), "can").apply { mkdirs() }
         logFile = File(dir, "conexion.log"); registro.clear(); anotar("grabación iniciada (v${packageManager.getPackageInfo(packageName, 0).versionName})")
-        archivo = File(dir, "can_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".csv.gz")
-        salida = OutputStreamWriter(GZIPOutputStream(archivo!!.outputStream(), 65536), Charsets.US_ASCII)
+        carpeta = dir; abrir()
+        subidor = thread(name = "can-drive", isDaemon = true) { while (activo) { runCatching { subir() }; runCatching { Thread.sleep(120_000) } } }
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsL, Looper.getMainLooper()) }
         hilo = thread(name = "can-ble") {
             while (activo) {
@@ -111,7 +116,44 @@ class Grabador : Service() {
         return START_STICKY
     }
 
-    @Synchronized private fun escribir(l: String) { runCatching { salida?.write(l); salida?.write("\n") } }
+    @Synchronized private fun escribir(l: String) {
+        // 19-dic: un archivo cada 20 min, para ir subiendo a Drive los terminados (y no perder todo si algo se cae)
+        if (System.currentTimeMillis() - abiertoMs > 20 * 60_000L) { runCatching { salida?.close() }; abrir() }
+        runCatching { salida?.write(l); salida?.write("\n") }
+    }
+    private var carpeta: File? = null
+    private var abiertoMs = 0L
+    private var subidor: Thread? = null
+    @Synchronized private fun abrir() {
+        archivo = File(carpeta, "can_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".csv.gz")
+        salida = OutputStreamWriter(GZIPOutputStream(archivo!!.outputStream(), 65536), Charsets.US_ASCII)
+        abiertoMs = System.currentTimeMillis()
+    }
+
+    /** Sube a Drive ("The Cat CAN") los archivos terminados que falten, cuando hay internet (19-dic, pedido del usuario). */
+    private fun subir() {
+        if (BuildConfig.WEBAPP_URL.isEmpty()) return
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val red = cm.getNetworkCapabilities(cm.activeNetwork) ?: return
+        if (!red.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
+        val p = getSharedPreferences("can", 0)
+        val quien = if (Build.MODEL.contains("100")) "sidekick" else "moto"
+        val actual = archivo
+        carpeta?.listFiles { f -> f.name.startsWith("can_") && f.name.endsWith(".csv.gz") && f.length() > 0 }?.sortedBy { it.name }?.forEach { f ->
+            if (f == actual || p.getBoolean("subido_" + f.name, false) || f.length() > 30_000_000) return@forEach
+            val body = org.json.JSONObject().put("clave", BuildConfig.WEBAPP_CLAVE).put("archivo", org.json.JSONObject()
+                .put("nombre", "$quien-" + f.name).put("carpeta", "The Cat CAN").put("tipo", "application/gzip")
+                .put("base64", android.util.Base64.encodeToString(f.readBytes(), android.util.Base64.NO_WRAP))).toString()
+            var c = java.net.URL(BuildConfig.WEBAPP_URL).openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 20_000; c.readTimeout = 180_000; c.instanceFollowRedirects = false
+            c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+            c.outputStream.use { it.write(body.toByteArray()) }
+            if (c.responseCode in 300..399) { val to = c.getHeaderField("Location"); c.disconnect(); c = java.net.URL(to).openConnection() as java.net.HttpURLConnection }
+            val r = c.inputStream.bufferedReader().readText(); c.disconnect()
+            if (r.contains("\"error\"")) { anotar("Drive: ${r.take(120)}"); return }
+            p.edit().putBoolean("subido_" + f.name, true).apply(); anotar("subido a Drive: ${f.name}")
+        }
+    }
 
     /** Busca la sonda, se suscribe, le dice desde dónde retomar y recibe hasta que se corte. */
     private fun sesion() {
@@ -179,10 +221,15 @@ class Grabador : Service() {
         val ch = svc.getCharacteristic(UUID.fromString(DAT)) ?: error("la sonda tiene otro firmware")
         g.setCharacteristicNotification(ch, true)
         val cccd = ch.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: error("sin descriptor de suscripción")
-        g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE); esperar("suscrito")
+        // 19-dic: el Sidekick tiene Android 12 y writeDescriptor(d, bytes) existe recién desde Android 13
+        if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        else @Suppress("DEPRECATION") { cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(cccd) }
+        esperar("suscrito")
         svc.getCharacteristic(UUID.fromString(CMD))?.let { c ->
             val v = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (ultimaSec < 0) -1 else ultimaSec.toInt()).array()
-            g.writeCharacteristic(c, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT); runCatching { esperar("escrito", 5_000) }
+            if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(c, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            else @Suppress("DEPRECATION") { c.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; c.value = v; g.writeCharacteristic(c) }
+            runCatching { esperar("escrito", 5_000) }
         }
         g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
         estado = "conectado a la sonda"; anotar("conectado; esperando tramas")
@@ -235,7 +282,7 @@ class Grabador : Service() {
     override fun onDestroy() {
         activo = false; estado = "detenido"
         runCatching { lm.removeUpdates(gpsL) }
-        hilo?.interrupt(); runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null
+        subidor?.interrupt(); hilo?.interrupt(); runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null
         synchronized(this) { runCatching { salida?.close() }; salida = null }
         if (::wake.isInitialized && wake.isHeld) wake.release()
         super.onDestroy()

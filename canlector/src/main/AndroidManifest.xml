@@ -15,6 +15,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <application android:label="The Cat CAN" android:icon="@drawable/ic_launcher" android:allowBackup="false"
         android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
@@ -26,6 +28,12 @@
             </intent-filter>
         </activity>
         <!-- Control desde el PC por adb (el Sidekick tiene la pantalla fijada): solo el shell tiene DUMP -->
+        <receiver android:name=".Arranque" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".Control" android:exported="true" android:permission="android.permission.DUMP" />
         <service android:name=".Grabador" android:exported="false" android:foregroundServiceType="location|connectedDevice" />
     </application>
