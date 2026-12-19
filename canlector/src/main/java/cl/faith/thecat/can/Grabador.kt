@@ -104,7 +104,14 @@ class Grabador : Service() {
         val dir = File(getExternalFilesDir(null), "can").apply { mkdirs() }
         logFile = File(dir, "conexion.log"); registro.clear(); anotar("grabación iniciada (v${packageManager.getPackageInfo(packageName, 0).versionName})")
         carpeta = dir; abrir()
-        subidor = thread(name = "can-drive", isDaemon = true) { while (activo) { runCatching { subir() }; runCatching { Thread.sleep(120_000) } } }
+        subidor = thread(name = "can-drive", isDaemon = true) {
+            var k = 0
+            while (activo) {
+                runCatching { estadoEnVivo() }                       // cada minuto
+                if (k++ % 2 == 0) runCatching { subir() }            // cada 2 min, los archivos terminados
+                runCatching { Thread.sleep(60_000) }
+            }
+        }
         runCatching { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, gpsL, Looper.getMainLooper()) }
         hilo = thread(name = "can-ble") {
             while (activo) {
@@ -117,8 +124,8 @@ class Grabador : Service() {
     }
 
     @Synchronized private fun escribir(l: String) {
-        // 19-dic: un archivo cada 20 min, para ir subiendo a Drive los terminados (y no perder todo si algo se cae)
-        if (System.currentTimeMillis() - abiertoMs > 20 * 60_000L) { runCatching { salida?.close() }; abrir() }
+        // 19-dic: un archivo cada 5 min, para ir subiendo a Drive los terminados (y no perder todo si algo se cae)
+        if (System.currentTimeMillis() - abiertoMs > 5 * 60_000L) { runCatching { salida?.close() }; abrir() }
         runCatching { salida?.write(l); salida?.write("\n") }
     }
     private var carpeta: File? = null
@@ -130,9 +137,46 @@ class Grabador : Service() {
         abiertoMs = System.currentTimeMillis()
     }
 
+    /** Bytes de un ID como enteros (null si no ha llegado). */
+    private fun b(id: String): IntArray? = ids[id]?.bytes?.takeIf { it.length >= 16 }?.let { h -> IntArray(8) { h.substring(it * 2, it * 2 + 2).toInt(16) } }
+
+    /**
+     * Estado en vivo (19-dic, pedido del usuario): cada minuto reemplaza "<equipo>-can-estado.txt" en Drive ("The Cat CAN")
+     * con la conexión y las señales ya descifradas, para mirarlo desde el PC mientras el auto carga o anda.
+     */
+    private fun estadoEnVivo() {
+        if (BuildConfig.WEBAPP_URL.isEmpty()) return
+        val quien = if (Build.MODEL.contains("100")) "sidekick" else "moto"
+        val t = StringBuilder()
+        t.append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())).append("  The Cat CAN ")
+            .append(packageManager.getPackageInfo(packageName, 0).versionName).append(" en ").append(quien).append('\n')
+        t.append("estado: ").append(estado).append(" · tramas ").append(tramas).append(" · IDs ").append(ids.size)
+            .append(" · cortes ").append(cortes).append(" · perdidas ").append(perdidas).append('\n')
+        b("44A")?.let { t.append("SOC: ").append(it[0] / 2.0).append(" %\n") }
+        b("013")?.let { t.append("voltaje: ").append((it[4] * 256 + it[5]) / 10.0).append(" V · 0x013 b0-1 (¿corriente?): ").append(it[0] * 256 + it[1]).append('\n') }
+        b("200")?.let { t.append("0x200 b0-1: ").append(it[0] * 256 + it[1]).append('\n') }
+        b("212")?.let { t.append("velocidad: ").append("%.1f".format(Locale.US, (it[5] * 256 + it[6]) * 0.00289)).append(" km/h\n") }
+        b("235")?.let { t.append("0x235 b3 (¿tiempo restante?): ").append(it[3]).append(" · bytes ").append(ids["235"]?.bytes).append('\n') }
+        b("618")?.let { t.append("0x618 b7 (¿energía?): ").append(it[7]).append('\n') }
+        gps?.let { t.append("GPS: %.5f,%.5f ±%.0f m\n".format(Locale.US, it.latitude, it.longitude, it.accuracy)) }
+        t.append("\nÚltimos bytes por ID:\n")
+        ids.values.sortedBy { it.id }.forEach { t.append(it.id).append(' ').append(it.bytes).append('\n') }
+        t.append("\nConexión:\n"); registro.forEach { t.append(it).append('\n') }
+        val body = org.json.JSONObject().put("clave", BuildConfig.WEBAPP_CLAVE).put("archivo", org.json.JSONObject()
+            .put("nombre", "$quien-can-estado.txt").put("carpeta", "The Cat CAN").put("tipo", "text/plain")
+            .put("base64", android.util.Base64.encodeToString(t.toString().toByteArray(), android.util.Base64.NO_WRAP))).toString()
+        var c = java.net.URL(BuildConfig.WEBAPP_URL).openConnection() as java.net.HttpURLConnection
+        c.connectTimeout = 20_000; c.readTimeout = 60_000; c.instanceFollowRedirects = false
+        c.requestMethod = "POST"; c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
+        c.outputStream.use { it.write(body.toByteArray()) }
+        if (c.responseCode in 300..399) { val to = c.getHeaderField("Location"); c.disconnect(); c = java.net.URL(to).openConnection() as java.net.HttpURLConnection }
+        c.inputStream.bufferedReader().readText(); c.disconnect()
+    }
+
     /** Sube a Drive ("The Cat CAN") los archivos terminados que falten, cuando hay internet (19-dic, pedido del usuario). */
     private fun subir() {
         if (BuildConfig.WEBAPP_URL.isEmpty()) return
+        synchronized(this) { if (System.currentTimeMillis() - abiertoMs > 5 * 60_000L && archivo?.length() ?: 0 > 10) { runCatching { salida?.close() }; abrir() } }
         val cm = getSystemService(android.net.ConnectivityManager::class.java)
         val red = cm.getNetworkCapabilities(cm.activeNetwork) ?: return
         if (!red.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED)) return
