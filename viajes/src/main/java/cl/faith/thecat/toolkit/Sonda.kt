@@ -1,0 +1,234 @@
+package cl.faith.thecat.toolkit
+
+import android.bluetooth.BluetoothDevice
+import android.bluetooth.BluetoothGatt
+import android.bluetooth.BluetoothGattCallback
+import android.bluetooth.BluetoothGattCharacteristic
+import android.bluetooth.BluetoothGattDescriptor
+import android.bluetooth.BluetoothManager
+import android.bluetooth.BluetoothProfile
+import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
+import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
+import android.content.Context
+import android.os.Build
+import android.os.ParcelUuid
+import android.util.Log
+import java.io.File
+import java.io.OutputStreamWriter
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.zip.GZIPOutputStream
+import kotlin.concurrent.thread
+
+/**
+ * Sonda CAN del auto (19-dic, pedido del usuario: "The Cat CAN fue solo para encontrar los valores; esto lo debe manejar
+ * el Toolkit"). Se conecta por Bluetooth LE a la sonda "JAC-CAN" (XIAO ESP32-S3 en el bus 6/14, solo escucha), decodifica
+ * las señales ya descifradas y las deja para ABRP y el resto de la app. Además guarda todas las tramas
+ * (files/can/can_*.csv.gz, mismo formato que The Cat CAN) y sube a Drive los archivos terminados, para seguir aprendiendo.
+ *
+ * Señales (bus 6/14, ver tools/can_analizar.py): SOC 0x44A b0/2 · velocidad 0x212 b5-6 × 0,00289 · batería 0x236:
+ * voltaje b4-5/10, corriente (b6-7 − 3000)/10 A (+ descarga) · cargador a bordo 0x013 b6-7 × 0,01 A · red 0x012 b5/16 A.
+ */
+object Sonda {
+    private const val TAG = "Sonda"
+    private const val SVC = "6a1c0201-5c2e-4a8e-9d1f-0e5f2a7c3b10"
+    private const val DAT = "6a1c0202-5c2e-4a8e-9d1f-0e5f2a7c3b10"
+    private const val CMD = "6a1c0203-5c2e-4a8e-9d1f-0e5f2a7c3b10"
+    private const val FRESCO_MS = 120_000L     // un dato vale si llegó hace menos de 2 min (regla de la batería)
+
+    @Volatile var estado = "detenida"; private set
+    @Volatile private var activo = false
+    @Volatile private var ultimo = 0L
+    @Volatile private var socV = 0.0; @Volatile private var socAt = 0L
+    @Volatile private var velV = 0.0
+    @Volatile private var voltV = 0.0; @Volatile private var ampV = 0.0; @Volatile private var batAt = 0L
+    @Volatile private var cargaA = 0.0; @Volatile private var cargaAt = 0L
+
+    private fun fresco(t: Long) = t > 0 && System.currentTimeMillis() - t < FRESCO_MS
+    /** % de batería leído del CAN (paso de 0,5), o null si no hay dato reciente. */
+    val soc: Double? get() = socV.takeIf { fresco(socAt) }
+    val velocidadKmh: Double? get() = velV.takeIf { fresco(ultimo) }
+    val voltaje: Double? get() = voltV.takeIf { fresco(batAt) }
+    /** A de la batería, positiva gastando. */
+    val corriente: Double? get() = ampV.takeIf { fresco(batAt) }
+    /** kW de la batería, positivo gastando y negativo regenerando o cargando. */
+    val potenciaKw: Double? get() = if (fresco(batAt)) voltV * ampV / 1000 else null
+    /** Cargando: el cargador a bordo entrega corriente. */
+    val cargando: Boolean? get() = if (fresco(cargaAt)) cargaA > 0.5 else if (fresco(ultimo)) false else null
+    val conectada get() = fresco(ultimo)
+
+    private var ctx: Context? = null
+    private var gatt: BluetoothGatt? = null
+    private var ultimaSec = -1L
+    private var salida: OutputStreamWriter? = null
+    private var archivo: File? = null
+    private var abiertoMs = 0L
+    private var carpeta: File? = null
+
+    fun start(c: Context) {
+        if (activo) return
+        activo = true; ctx = c.applicationContext
+        carpeta = File(c.getExternalFilesDir(null), "can").apply { mkdirs() }
+        thread(name = "sonda-ble", isDaemon = true) {
+            while (activo) {
+                runCatching { sesion() }.onFailure { estado = "sin sonda: ${it.message}" }
+                runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null
+                cerrar()
+                // Sin sonda a la vista se busca cada 30 s (no gastar batería buscando seguido fuera del auto)
+                runCatching { Thread.sleep(if (conectada) 3_000 else 30_000) }
+            }
+        }
+        thread(name = "sonda-drive", isDaemon = true) {
+            while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() }; runCatching { enviarDetenido() } }
+        }
+    }
+
+    /** Detenido o cargando (sin manejo activo), ABRP recibe el % y la potencia del CAN cada 2 min. */
+    private fun enviarDetenido() {
+        if (Drive.active || !Abrp.configured()) return
+        val s = soc ?: return
+        val r = Abrp.send(Abrp.buildTlm(System.currentTimeMillis() / 1000, null, null, null, null, null, soc = s,
+            charging = cargando == true, powerKw = potenciaKw, voltage = voltaje, current = corriente))
+        if (r != "ok") Log.w(TAG, "ABRP: $r")
+    }
+
+    @Synchronized private fun escribir(l: String) {
+        val ahora = System.currentTimeMillis()
+        if (salida == null || ahora - abiertoMs > 5 * 60_000L) {
+            cerrar()
+            archivo = File(carpeta, "can_" + SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".csv.gz")
+            salida = OutputStreamWriter(GZIPOutputStream(archivo!!.outputStream(), 65536), Charsets.US_ASCII); abiertoMs = ahora
+        }
+        runCatching { salida?.write(l); salida?.write("\n") }
+    }
+    @Synchronized private fun cerrar() { runCatching { salida?.close() }; salida = null }
+
+    /** Sube a Drive (carpeta de la app) los archivos terminados; marca cada uno para no repetirlo. */
+    private fun subir() {
+        val c = ctx ?: return
+        val p = c.getSharedPreferences("sonda", 0)
+        val actual = synchronized(this) { archivo.takeIf { salida != null } }
+        carpeta?.listFiles { f -> f.name.startsWith("can_") && f.name.endsWith(".csv.gz") && f.length() > 0 }?.sortedBy { it.name }?.forEach { f ->
+            if (f == actual || p.getBoolean("subido_" + f.name, false)) return@forEach
+            val err = CloudSync.uploadNow(c, "sonda-" + f.name, f, "application/gzip")
+            if (err != null) { Log.w(TAG, "Drive: $err"); return }
+            p.edit().putBoolean("subido_" + f.name, true).apply()
+        }
+    }
+
+    private fun sesion() {
+        val c = ctx ?: return
+        val bt = c.getSystemService(BluetoothManager::class.java).adapter ?: error("sin Bluetooth")
+        if (!bt.isEnabled) error("Bluetooth apagado")
+        estado = "buscando"
+        val sc = bt.bluetoothLeScanner ?: error("sin escáner")
+        var dev: BluetoothDevice? = null
+        val visto = CountDownLatch(1)
+        val scb = object : ScanCallback() {
+            override fun onScanResult(t: Int, r: ScanResult) {
+                val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
+                val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
+                if (SVC in uuids || nombre == "JAC-CAN") { dev = r.device; visto.countDown() }
+            }
+            override fun onScanFailed(code: Int) { visto.countDown() }
+        }
+        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build()),
+            ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scb)
+        visto.await(20, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }
+        val d = dev ?: error("no está a la vista")
+        val paso = LinkedBlockingQueue<String>()
+        val cb = object : BluetoothGattCallback() {
+            override fun onConnectionStateChange(g: BluetoothGatt, st: Int, s: Int) {
+                paso.add(if (s == BluetoothProfile.STATE_CONNECTED && st == BluetoothGatt.GATT_SUCCESS) "conectado" else "desconectado")
+            }
+            override fun onMtuChanged(g: BluetoothGatt, m: Int, st: Int) { paso.add("mtu") }
+            override fun onServicesDiscovered(g: BluetoothGatt, st: Int) { paso.add("servicios") }
+            override fun onDescriptorWrite(g: BluetoothGatt, dd: BluetoothGattDescriptor, st: Int) { paso.add("suscrito") }
+            override fun onCharacteristicWrite(g: BluetoothGatt, ch: BluetoothGattCharacteristic, st: Int) { paso.add("escrito") }
+            @Deprecated("Android < 13")
+            override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic) { paquete(ch.value) }
+            override fun onCharacteristicChanged(g: BluetoothGatt, ch: BluetoothGattCharacteristic, v: ByteArray) { paquete(v) }
+        }
+        fun esperar(que: String, ms: Long = 15_000) {
+            val fin = System.currentTimeMillis() + ms
+            while (true) {
+                val p = paso.poll(maxOf(1, fin - System.currentTimeMillis()), TimeUnit.MILLISECONDS) ?: error("sin respuesta ($que)")
+                if (p == que) return
+                if (p == "desconectado") error("se cortó ($que)")
+            }
+        }
+        var g: BluetoothGatt? = null
+        for (intento in 1..3) {   // el error 133 de Android suele pasar al primer intento
+            estado = "conectando"; paso.clear()
+            g = d.connectGatt(c, false, cb, BluetoothDevice.TRANSPORT_LE); gatt = g
+            if (runCatching { esperar("conectado", 12_000) }.isSuccess) break
+            runCatching { g?.close() }; g = null; gatt = null; Thread.sleep(1500)
+        }
+        g ?: error("no se pudo conectar")
+        Thread.sleep(600)
+        g.requestMtu(247); runCatching { esperar("mtu", 8_000) }
+        Thread.sleep(300)
+        g.discoverServices(); esperar("servicios")
+        val svc = g.getService(UUID.fromString(SVC)) ?: error("otro firmware")
+        val ch = svc.getCharacteristic(UUID.fromString(DAT)) ?: error("otro firmware")
+        g.setCharacteristicNotification(ch, true)
+        val cccd = ch.getDescriptor(UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")) ?: error("sin descriptor")
+        if (Build.VERSION.SDK_INT >= 33) g.writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)
+        else @Suppress("DEPRECATION") { cccd.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE; g.writeDescriptor(cccd) }
+        esperar("suscrito")
+        svc.getCharacteristic(UUID.fromString(CMD))?.let { k ->   // desde dónde retomar (la sonda guarda lo que faltó)
+            val v = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(if (ultimaSec < 0) -1 else ultimaSec.toInt()).array()
+            if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(k, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)
+            else @Suppress("DEPRECATION") { k.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; k.value = v; g.writeCharacteristic(k) }
+            runCatching { esperar("escrito", 5_000) }
+        }
+        g.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
+        estado = "conectada"; ultimo = System.currentTimeMillis()
+        while (activo) {
+            if (paso.poll(1, TimeUnit.SECONDS) == "desconectado") error("se cortó")
+            if (System.currentTimeMillis() - ultimo > 15_000) error("sin datos hace 15 s")
+        }
+    }
+
+    /** Paquete 'T': [T][sec u32][base ms u32] y tramas de 12 bytes (dt u16, id+dlc u16, 8 datos). 'E': estado de la sonda. */
+    private fun paquete(v: ByteArray) {
+        if (v.isEmpty()) return
+        if (v[0] == 'E'.code.toByte()) { ultimo = System.currentTimeMillis(); estado = "sonda: " + String(v, 1, v.size - 1); return }
+        if (v[0] != 'T'.code.toByte() || v.size < 9) return
+        val ahora = System.currentTimeMillis(); ultimo = ahora
+        val b = ByteBuffer.wrap(v).order(ByteOrder.LITTLE_ENDIAN)
+        val sec0 = b.getInt(1).toLong() and 0xFFFFFFFFL
+        val base = b.getInt(5).toLong() and 0xFFFFFFFFL
+        if (ultimaSec >= 0 && sec0 + 600_000 < ultimaSec) ultimaSec = -1           // la sonda se reinició
+        if (ultimaSec >= 0 && sec0 > ultimaSec + 1) escribir("P,$ahora,${sec0 - ultimaSec - 1}")
+        val sb = StringBuilder(16)
+        var i = 9; var sec = sec0
+        while (i + 12 <= v.size) {
+            if (sec > ultimaSec) {
+                val dt = b.getShort(i).toInt() and 0xFFFF
+                val idd = b.getShort(i + 2).toInt() and 0xFFFF
+                val id = idd and 0x7FF; val dlc = (idd shr 11).coerceAtMost(8)
+                fun u(k: Int) = v[i + 4 + k].toInt() and 0xFF
+                sb.setLength(0); for (k in 0 until dlc) sb.append("%02X".format(u(k)))
+                escribir("C,$ahora,${base + dt},${"%03X".format(id)},$dlc,$sb")
+                if (dlc == 8) when (id) {
+                    0x44A -> { socV = u(0) / 2.0; socAt = ahora }
+                    0x212 -> velV = (u(5) * 256 + u(6)) * 0.00289
+                    0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0; batAt = ahora }
+                    0x013 -> { cargaA = (u(6) * 256 + u(7)) * 0.01; cargaAt = ahora }
+                }
+                ultimaSec = sec
+            }
+            i += 12; sec++
+        }
+    }
+}

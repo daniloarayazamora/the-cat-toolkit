@@ -34,6 +34,7 @@ class ReceiverService : Service() {
         if (!Edition.amigos) runCatching { Vigilancia.start(this) }   // avisos del teléfono cámara del auto (Firebase)
         if (!Edition.amigos) runCatching { CarPhoneWatch.start(this) } // y su estado por Bluetooth, de respaldo
         if (!Edition.amigos) runCatching { Casa.start(this) }          // latido al teléfono de la casa (vigilancia)
+        if (!Edition.amigos) runCatching { Sonda.start(this) }         // 19-dic: sonda CAN del auto por Bluetooth (ABRP)
         runCatching { ChargeWidget.updateAll(this) }   // al partir, el widget con el estado actual
         val nm = getSystemService(NotificationManager::class.java)
         // Importancia normal (las "silenciosas" Android las esconde en el bloqueo) pero SIN sonido ni vibración,

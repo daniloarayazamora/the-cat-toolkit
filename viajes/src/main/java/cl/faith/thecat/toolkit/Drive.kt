@@ -1017,10 +1017,12 @@ object Drive {
             loc.takeIf { it.hasBearing() && it.hasSpeed() && it.speed > 2f }?.bearing?.toDouble(),
             // 12-dic (pedido del usuario): solo un % leído en el tablero hace < 2 min; sin eso, nada (ABRP estima solo y
             // aprende el consumo de los datos reales, no de nuestra estimación)
-            readSoc?.takeIf { lecturaReciente && !below10 }, extTempC = wx?.tempC,
+            // 19-dic: si la sonda CAN está conectada, su % exacto (0,5) y la potencia real de la batería mandan
+            Sonda.soc ?: readSoc?.takeIf { lecturaReciente && !below10 }, extTempC = wx?.tempC,
             // 7-dic: potencia del anillo del tablero (promedio de 10 s), para que ABRP aprenda el consumo real
-            powerKw = abrpPower(wall))
-        val sentPower = abrpPower(wall)
+            powerKw = Sonda.potenciaKw ?: abrpPower(wall), voltage = Sonda.voltaje, current = Sonda.corriente,
+            charging = Sonda.cargando == true)
+        val sentPower = Sonda.potenciaKw ?: abrpPower(wall)
         abrpBusy = true
         abrpWorker.execute {
             val r = Abrp.send(tlm)
