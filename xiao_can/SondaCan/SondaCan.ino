@@ -15,7 +15,8 @@
  * 6a1c0201-…, notificaciones en 6a1c0202-…. Paquete 'T': [0]='T', [1..4] ms base (uint32 LE), y tramas de 12 bytes:
  * dt ms (uint16 LE), id|dlc<<11 (uint16 LE), 8 bytes de datos. Desde el resguardo: [1..4] secuencia de la primera trama
  * y [5..8] ms base; las tramas desde [9]. Paquete 'E': [0]='E' + texto de estado (buscando…).
- * Con la app suscrita por Bluetooth se apaga el wifi (comparten la radio y el Bluetooth rinde más solo).
+ * Solo se transmiten los cambios: de cada ID, la trama si sus datos cambiaron o 1 vez por segundo si no.
+ * Con la app suscrita por Bluetooth (o al encontrar el bus) se apaga el wifi (comparten la radio y el Bluetooth rinde más solo).
  * Autoprueba del cableado (SOLO a pedido, escribiendo "autoprueba" por USB; nunca en el auto, porque transmite): manda
  * 10 tramas a 500k en modo sin confirmación con autorrecepción; si vuelven por CRX, XIAO↔SN65HVD230 está bien cableado.
  */
@@ -51,13 +52,15 @@ static const BLEUUID CMD("6a1c0203-5c2e-4a8e-9d1f-0e5f2a7c3b10");
 static BLECharacteristic datChr, cmdChr;
 static volatile bool suscrito = false, wifiApagado = false;
 static volatile uint16_t conn = 0, mtu = 23;
+static BLEServer servidor;
+static volatile bool pedirEnlace = false;
 uint32_t leidoBle = 0;
 
 static void iniciarBle() {
   BLE.setMTU(247);
   BTStatus st = BLE.begin("JAC-CAN");
   if (!st) { Serial.printf("BLE no arranca: %s\n", st.toString()); return; }
-  BLEServer server = BLE.createServer();
+  BLEServer server = BLE.createServer(); servidor = server;
   server.onDisconnect([](BLEServer, const BLEConnInfo&, uint8_t) { suscrito = false; BLE.startAdvertising(); Serial.println("BLE: desconectado"); });
   BLEService svc = server.createService(SVC);
   datChr = svc.createCharacteristic(DAT, BLEProperty::Read | BLEProperty::Notify, BLEPermission::ReadOpen);
@@ -73,7 +76,7 @@ static void iniciarBle() {
     Serial.printf("BLE: la app retoma desde %u (faltan %u)\n", (unsigned)desde, (unsigned)(escrito - desde));
   });
   datChr.onSubscribe([](BLECharacteristic&, const BLEConnInfo& c, uint16_t v) {
-    conn = c.getHandle(); mtu = c.getMTU(); suscrito = v & 1; leidoBle = escrito;
+    conn = c.getHandle(); mtu = c.getMTU(); suscrito = v & 1; leidoBle = escrito; pedirEnlace = suscrito;
     Serial.printf("BLE: suscrito=%d mtu=%u\n", (int)suscrito, (unsigned)mtu);
   });
   server.start();
@@ -91,10 +94,15 @@ static void estadoBle(const char* txt) {
 static void atenderBle() {
   if (!suscrito) { leidoBle = escrito; return; }
   if (!wifiApagado) { wifiApagado = true; WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); Serial.println("wifi apagado (app por Bluetooth)"); }
+  if (pedirEnlace) {   // 2 Mbps e intervalo de 7,5–15 ms: más tramas por segundo
+    pedirEnlace = false;
+    servidor.setPhy(conn, BLEPhy::PHY_2M, BLEPhy::PHY_2M);
+    BLEConnParams cp{6, 12, 0, 400}; servidor.updateConnParams(conn, cp);
+  }
   if (escrito - leidoBle > ANILLO) leidoBle = escrito - ANILLO;
   int porPaquete = ((mtu > 23 ? mtu : 23) - 3 - 9) / 12; if (porPaquete < 1) porPaquete = 1; if (porPaquete > 20) porPaquete = 20;
   static uint32_t ultimoEnvio = 0;
-  for (int vuelta = 0; vuelta < 16; vuelta++) {
+  for (int vuelta = 0; vuelta < 40; vuelta++) {
     uint32_t hay = escrito - leidoBle;
     if (hay == 0 || (hay < (uint32_t)porPaquete && millis() - ultimoEnvio < 100)) break;   // paquetes llenos, o lo que haya cada 100 ms
     int cuantos = hay < (uint32_t)porPaquete ? hay : porPaquete;
@@ -130,10 +138,14 @@ static bool iniciar(int i) {
 }
 static void parar() { twai_stop(); twai_driver_uninstall(); }
 
-static void anotar(uint32_t id) {
-  for (int k = 0; k < nIds; k++) if (ids[k] == id) { cuenta[k]++; return; }
-  if (nIds < 64) { cuenta[nIds] = 1; ids[nIds++] = id; }
+static int anotar(uint32_t id) {
+  for (int k = 0; k < nIds; k++) if (ids[k] == id) { cuenta[k]++; return k; }
+  if (nIds < 64) { cuenta[nIds] = 1; ids[nIds] = id; return nIds++; }
+  return -1;
 }
+// Solo cambios (18-dic: por Bluetooth no alcanzaban las ~930 tramas/s): de cada ID se guarda la trama si sus datos
+// cambiaron o si pasó 1 s desde la última guardada. Las repetidas idénticas son casi todo el tráfico.
+uint8_t ultDatos[64][8]; uint8_t ultDlc[64]; uint32_t ultMs[64];
 
 static void pagina() {
   String h = "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width'>"
@@ -174,7 +186,12 @@ static void recibir(void*) {
   twai_message_t m;
   for (;;) {
     if (twai_receive(&m, pdMS_TO_TICKS(100)) != ESP_OK) { vTaskDelay(1); continue; }
-    tramas++; anotar(m.identifier);
+    tramas++; int k = anotar(m.identifier);
+    uint8_t dlc = m.data_length_code > 8 ? 8 : m.data_length_code; uint32_t ahora = millis();
+    if (k >= 0) {
+      if (ultMs[k] && ultDlc[k] == dlc && !memcmp(ultDatos[k], m.data, dlc) && ahora - ultMs[k] < 1000) continue;
+      memcpy(ultDatos[k], m.data, dlc); ultDlc[k] = dlc; ultMs[k] = ahora;
+    }
     Trama& t = anillo[escrito % ANILLO]; t.ms = millis(); t.id = m.identifier; t.dlc = m.data_length_code > 8 ? 8 : m.data_length_code;
     memcpy(t.d, m.data, t.dlc); escrito++;
   }
@@ -272,7 +289,11 @@ void loop() {
       probOk[i] = ok; probErr[i] = st.rx_error_counter; probVez[i] = millis();
       Serial.printf("%s: %u tramas, errores rx %u, bus %s\n", NOMBRES[i], ok, st.rx_error_counter, st.state == TWAI_STATE_RUNNING ? "ok" : "con error");
       { char e[90]; snprintf(e, sizeof e, "buscando el bus: %s %u tramas, %u errores", NOMBRES[i], ok, st.rx_error_counter); estadoBle(e); }
-      if (ok >= 20 && st.rx_error_counter < 50) { encontrada = i; tramas = ok; Serial.printf("¡Bus encontrado a %s!\n", NOMBRES[i]); }
+      if (ok >= 20 && st.rx_error_counter < 50) {
+        encontrada = i; tramas = ok; Serial.printf("¡Bus encontrado a %s!\n", NOMBRES[i]);
+        // 18-dic: en el auto el wifi solo estorba al Bluetooth (comparten la radio): se apaga al encontrar el bus
+        if (!wifiApagado) { wifiApagado = true; WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); Serial.println("wifi apagado (bus encontrado)"); }
+      }
       else { parar(); nIds = 0; }
     }
     vueltas++;
