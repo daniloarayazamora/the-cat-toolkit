@@ -1,5 +1,6 @@
 package cl.faith.thecat.toolkit
 
+import java.util.Locale
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
@@ -19,8 +20,8 @@ import org.json.JSONObject
  * Barrita flotante bajo la ventanita de Manejo, para el Sidekick (el teléfono del techo), rehecha el 3-dic:
  *  Ícono de Bluetooth: azul si se vio el Sidekick por Bluetooth hace menos de 2 min, gris si no (4-dic, pedido del usuario:
  *  la antena 📶 no se entendía).
- *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería leída en el tablero y ⚡ la última potencia del anillo enviada a ABRP (llegan en el anuncio Bluetooth); "--" si no está leyendo.
- *  Botones: 🗣 verboso 5 min y ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
+ *  📱 pila del Sidekick (⚡ cargando, ⚠ ≤ 20 % sin cargar), 🔋 batería y ⚡ potencia de la sonda CAN (19-dic: lo mismo que va a ABRP); "--" si no está leyendo.
+ *  Botón ▶/⏹ empezar o terminar el viaje a mano (en el Moto y en el Sidekick).
  */
 @SuppressLint("SetTextI18n")
 class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean) -> Unit)? = null) {
@@ -66,7 +67,6 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
         addView(antenna, LinearLayout.LayoutParams(bw, -1))
         addView(dot, LinearLayout.LayoutParams((26 * d).toInt(), -1))
         addView(dash, LinearLayout.LayoutParams(0, -1, 1f).apply { leftMargin = (6 * d).toInt() })
-        addView(button("🗣") { order("verboso", JSONObject().put("arg", "5"), "verboso 5 min") }, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
         addView(tripBtn, LinearLayout.LayoutParams(bw, -1).apply { leftMargin = m })
     }
 
@@ -152,29 +152,16 @@ class CamBar(private val c: Context, private val onDrag: ((y: Int, fin: Boolean)
             val color = if (age < 120_000) BT_BLUE else Color.GRAY
             // Solo vale lo de un anuncio reciente en que el Sidekick está leyendo los números del tablero
             val reading = s != null && age < 120_000 && s.optBoolean("lee")
-            // 10-dic (pedido del usuario): la pila muestra la última lectura del tablero que llegó del Sidekick, aunque sea
-            // vieja (en gris si no está leyendo ahora); "--" solo si nunca llegó ninguna
-            // La más nueva entre la recibida por Bluetooth (ultima_soc) y la que ya guardaba el Moto de cada lectura del
-            // Sidekick (sidekick_soc, la de salida y llegada de los viajes)
-            val pr = c.getSharedPreferences("vigilancia", 0); val dp = Drive.prefs(c)
-            val cand = listOfNotNull(
-                pr.takeIf { it.contains("ultima_soc") }?.let { it.getLong("ultima_soc_ms", 0L) to it.getInt("ultima_soc", 0) },
-                dp.takeIf { it.contains("sidekick_soc") }?.let { it.getLong("sidekick_ms", 0L) to it.getInt("sidekick_soc", 0) },
-                s?.takeIf { it.has("tablero_soc") }?.let { it.optLong("tablero_ms") to it.optInt("tablero_soc") })
-            // 10-dic: el mismo % de todos (Bateria), "≈" si es estimado; sin %, la última lectura que llegó
-            val soc = Bateria.actual(c)?.let { if (it.bajo10 || it.pct < 0) "< 10" else (if (it.exacto) "" else "≈") + Math.round(it.pct) }
-                ?: cand.maxByOrNull { it.first }?.second?.let { if (it < 0) "< 10" else "$it" } ?: "--"
+            // 19-dic (pedido del usuario): la batería y la potencia vienen de la sonda CAN (lo mismo que va a ABRP);
+            // sin sonda conectada, "--". La barrita combina el estado del Sidekick con los datos de la sonda.
+            val soc = Sonda.soc?.let { if (it % 1.0 == 0.0) "${it.toInt()}" else "%.1f".format(Locale("es", "CL"), it) } ?: "--"
             val vel = if (s != null && age < 120_000 && s.has("vel")) "${s.optInt("vel")}" else "--"
-            // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar: se apaga y deja de leer)
+            // Pila del propio Sidekick (⚡ cargando; ⚠ bajo 20 % sin cargar)
             val phone = if (s != null && age < 600_000) s.optInt("bateria").let { b ->
                 "📱 $b %" + if (s.optBoolean("cargando")) "⚡" else if (b <= 20) "⚠" else "" } else "📱 --"
-            // 7-dic (pedido del usuario): en vez de la velocidad, la última potencia del anillo que se mandó a ABRP
-            val kw = Drive.abrpPowerKw?.takeIf { System.currentTimeMillis() - Drive.abrpPowerAt < 120_000 }
-                ?.let { Math.round(it).toInt().let { k -> if (k < 0) "−${-k}" else "$k" } } ?: "--"
-            // 17-dic (pedido del usuario): verde solo si lo que muestra la barrita es una lectura de verdad: manejando, la
-            // batería tiene que ser una lectura aceptada de hace < 2 min y sin otra en duda; si no, luz roja y % en gris
-            val socOk = if (Drive.active) Drive.lecturaReciente && !Drive.dudando else reading
-            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || vel != "--", reading && socOk, socOk)
+            val kw = Sonda.potenciaKw?.let { Math.round(it).toInt().let { k -> if (k < 0) "−${-k}" else "$k" } } ?: "--"
+            val sonda = Sonda.conectada
+            return Status(color, "$phone   🔋 $soc %   ⚡ $kw kW", reading || sonda || vel != "--", reading || sonda, sonda)
         }
     }
 

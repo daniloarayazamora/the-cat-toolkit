@@ -149,7 +149,6 @@ class VigilanciaActivity : Activity() {
                 prefs.edit().putString("tel_mio", n).apply { if (carN.length >= 8) putString("tel_auto", carN) }.apply()
                 send("telefono", JSONObject().put("arg", n), "Enviado. Llega la confirmación como aviso.")
             }
-            .setNeutralButton("Probar SMS y llamada") { _, _ -> send("prueba", JSONObject().put("arg", "sms"), "Pedido: en ~1 min llega el SMS y luego la llamada.") }
             .setNegativeButton("Cerrar", null).show()
     }
 
@@ -204,7 +203,6 @@ class VigilanciaActivity : Activity() {
             render()
         }
         btn("🔗 ¿Está conectado? ¿Qué ves?") { camCommand("ves", "camves") }
-        btn("🗣 Modo verboso 5 min (dice lo que ve)") { camCommand("verboso 5", "verboso", JSONObject().put("arg", "5")) }
         btn("⏹ Terminar verboso / prueba") { camCommand("prueba off", "camprueba", JSONObject().put("arg", "off")) }
         // 7-dic: calibrar dónde poner el Sidekick; 8-dic (pedido del usuario): un solo botón, en el soporte, sin pantalla/columna/pilar
         val calibrando = getSharedPreferences("vigilancia", 0).getBoolean("calibrando_posicion", false)
@@ -260,9 +258,6 @@ class VigilanciaActivity : Activity() {
             btn("💡 Ver la pantalla del Sidekick 5 min (cámara)") { send("campantalla", JSONObject().put("arg", "ver 5"), "Pantalla del Sidekick encendida 5 min") }
             btn("👆 Activar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "on"), "Táctil activo") }
             btn("🚫 Desactivar el táctil del Sidekick") { send("camtactil", JSONObject().put("arg", "off"), "Táctil desactivado") }
-            btn("🎥 Video del tablero 60 s (con el auto encendido)") { send("video", JSONObject().put("arg", "60"), "Pedido: el Sidekick ajusta luz y foco y te avisa listo; ahí apaga, prende y apaga el auto. Las fotos quedan en el Sidekick.") }
-            btn("🧪 Modo prueba 10 min (pantalla encendida)") { camCommand("prueba 10", "camprueba", JSONObject().put("arg", "10")) }
-            if (Config.camPass(this).isNotEmpty()) btn("🎯 Calibrar cámara") { startActivity(Intent(this, CamSetupActivity::class.java)) }
             // 10-dic (pedido del usuario): diagnóstico del enlace con el Sidekick; "Pedir estado" prueba que una orden llegue
             btn("🩺 Diagnóstico del enlace") {
                 val seen = CarPhoneWatch.lastSeen(this)

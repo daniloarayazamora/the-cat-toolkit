@@ -29,7 +29,6 @@ object Atras : Application.ActivityLifecycleCallbacks {
         ChargerActivity::class.java to MainActivity::class.java,
         ChargesActivity::class.java to ChargerActivity::class.java,
         VigilanciaActivity::class.java to MainActivity::class.java,
-        CamSetupActivity::class.java to VigilanciaActivity::class.java,
         GalleryActivity::class.java to MainActivity::class.java,
         PhotoActivity::class.java to GalleryActivity::class.java,
         CloudActivity::class.java to MainActivity::class.java,
