@@ -64,7 +64,9 @@ object Sonda {
     /** kW de la batería, positivo gastando y negativo regenerando o cargando. */
     val potenciaKw: Double? get() = if (fresco(batAt)) voltV * ampV / 1000 else null
     /** Cargando: el cargador a bordo entrega corriente. */
-    val cargando: Boolean? get() = if (fresco(cargaAt)) cargaA > 0.5 else if (fresco(ultimo)) false else null
+    // AC: corriente del cargador a bordo (0x013). DC (carga rápida, no pasa por él): entra corriente a la batería detenido
+    val cargando: Boolean? get() = if (!fresco(ultimo)) null else
+        (fresco(cargaAt) && cargaA > 0.5) || (fresco(batAt) && ampV < -3 && velV < 1)
     val conectada get() = fresco(ultimo)
     /** % de la sonda en vivo o, con el auto recién apagado, el último guardado de hace < 30 min. */
     fun reciente(c: Context): Double? = soc ?: c.getSharedPreferences("sonda", 0)
@@ -97,9 +99,46 @@ object Sonda {
                 runCatching { Thread.sleep(if (conectada) 3_000 else 30_000) }
             }
         }
+        thread(name = "sonda-carga", isDaemon = true) {
+            while (activo) { runCatching { Thread.sleep(30_000) }; runCatching { revisarCarga() } }
+        }
         thread(name = "sonda-drive", isDaemon = true) {
             while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() }; runCatching { enviarDetenido() } }
         }
+    }
+
+    // ------------------------------------------------------------ cargas (20-dic, pedido del usuario)
+    // Con la sonda, cada carga fuera de la casa queda registrada sola: inicio y fin, % de entrada y salida, kWh que entraron
+    // a la batería (integrando voltaje × corriente de 0x236) y lugar. Las de la casa ya las registra el cargador (Tuya).
+    // El de la Municipalidad de Casablanca es gratis; el resto se cruza con las boletas (pestaña Cargas).
+    private val GRATIS = listOf(Triple(-33.3199, -71.41049, "Municipalidad de Casablanca (gratis)"))
+    @Volatile private var cargaIni = 0L
+    @Volatile private var cargaKwh = 0.0
+    private var cargaSoc0 = 0.0; private var cargaFinVisto = 0L; private var cargaLat: Double? = null; private var cargaLon: Double? = null
+
+    /** Cada 30 s: abre, actualiza y cierra la carga según lo que dice la sonda. */
+    private fun revisarCarga() {
+        val c = ctx ?: return
+        val ahora = System.currentTimeMillis()
+        val carga = cargando == true
+        if (carga && cargaIni == 0L) {
+            val l = Places.lastKnown(c)
+            val casa = Charger.home(c)?.let { h -> l != null && Charger.distanceM(h.first, h.second, l.latitude, l.longitude) < 300 } ?: false
+            if (casa || soc == null) return               // en la casa la registra el cargador
+            cargaIni = ahora; cargaKwh = 0.0; cargaSoc0 = soc!!; cargaLat = l?.latitude; cargaLon = l?.longitude
+            Events.add("carga fuera detectada por la sonda: %.1f %%".format(cargaSoc0))
+        }
+        if (cargaIni == 0L) return
+        if (carga) cargaFinVisto = ahora
+        // Termina: 2 min sin corriente del cargador, o 15 min sin sonda (auto apagado: el bus calla al terminar)
+        val fin = (!carga && conectada && ahora - cargaFinVisto > 120_000) || (!conectada && ahora - cargaFinVisto > 15 * 60_000)
+        val socFin = soc ?: reciente(c) ?: cargaSoc0
+        val gratis = GRATIS.firstOrNull { g -> cargaLat != null && Charger.distanceM(g.first, g.second, cargaLat!!, cargaLon!!) < 300 }?.third
+        val j = ChargeLog.record(cargaIni, cargaIni, if (fin) cargaFinVisto else ahora, "fuera", cargaKwh, socFin - cargaSoc0, socFin, !fin, cargaLat, cargaLon)
+            .put("fuente", "sonda").put("kw", ((cargaKwh / maxOf(1.0, (cargaFinVisto - cargaIni) / 3_600_000.0)) * 100).toLong() / 100.0)
+        if (gratis != null) j.put("gratis", gratis)
+        runCatching { ChargeLog(c).save(j) }
+        if (fin) { Events.add("carga fuera terminada: %.1f → %.1f %%, %.2f kWh".format(cargaSoc0, socFin, cargaKwh)); cargaIni = 0L }
     }
 
     /** Detenido o cargando (sin manejo activo), ABRP recibe el % y la potencia del CAN cada 2 min. */
@@ -236,7 +275,9 @@ object Sonda {
                             ctx?.getSharedPreferences("sonda", 0)?.edit()?.putFloat("soc", nuevo.toFloat())?.putLong("soc_ms", ahora)?.apply() }
                         socV = nuevo; socAt = ahora }
                     0x212 -> velV = (u(5) * 256 + u(6)) * 0.00289
-                    0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0; batAt = ahora }
+                    0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0
+                        if (cargaIni > 0 && batAt > 0 && ahora - batAt < 5_000 && ampV < 0) cargaKwh += -voltV * ampV / 1000 * (ahora - batAt) / 3_600_000.0
+                        batAt = ahora }
                     0x013 -> { cargaA = (u(6) * 256 + u(7)) * 0.01; cargaAt = ahora }
                 }
                 ultimaSec = sec

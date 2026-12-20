@@ -26,7 +26,7 @@ object Receipts {
     }
 
     /** Carga registrada por la app (lo necesario para cruzar). */
-    data class Charge(val startMs: Long, val endMs: Long, val home: Boolean, val kwh: Double)
+    data class Charge(val startMs: Long, val endMs: Long, val home: Boolean, val kwh: Double, val freeAt: String? = null)
 
     /** Costo de una carga de la app (o null si no hay datos). */
     data class Cost(val provider: String, val total: Int, val pricePerKwh: Int?, val link: String?)
@@ -73,7 +73,9 @@ object Receipts {
 
         // 1) Cargas fuera ↔ boletas de carga: la más cercana en tiempo, cada una una sola vez
         val free = receipts.filter { it.kind == "carga" }.toMutableList()
-        charges.withIndex().filter { !it.value.home }.sortedBy { it.value.startMs }.forEach { (i, ch) ->
+        // 20-dic (pedido del usuario): cargadores gratis (p. ej. el de la Municipalidad de Casablanca): costo 0, sin boleta
+        charges.withIndex().filter { it.value.freeAt != null }.forEach { (i, ch) -> costs[i] = Cost(ch.freeAt!!, 0, 0, null) }
+        charges.withIndex().filter { !it.value.home && it.value.freeAt == null }.sortedBy { it.value.startMs }.forEach { (i, ch) ->
             val best = free.filter { r -> if (r.dateOnly) sameDay(r.startMs, ch.startMs) else abs(r.startMs - ch.startMs) <= MATCH_MS }
                 .minByOrNull { abs(it.startMs - ch.startMs) } ?: return@forEach
             free.remove(best)

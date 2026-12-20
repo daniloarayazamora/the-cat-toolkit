@@ -341,7 +341,8 @@ object CloudSync {
                             homeSince: Long? = null) {
         val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
         val merged = Receipts.merge(logged.map { j ->
-            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
+            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0),
+                freeAt = j.optString("gratis").takeIf { it.isNotEmpty() })
         }, receipts, homeSince)
         val spent = merged.costs.map { (i, k) -> Finance.Entry(logged[i].optLong("inicio"), k.total) } +
             merged.extras.map { Finance.Entry(it.startMs, it.cost.total) }
@@ -469,7 +470,8 @@ object CloudSync {
             "Proveedor", "Costo", "$/kWh", "Boleta")
         val logged = ChargeLog(c).all().filter { !it.optBoolean("en_curso") }.sortedBy { it.optLong("inicio") }
         val merged = Receipts.merge(logged.map { j ->
-            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0))
+            Receipts.Charge(j.optLong("inicio"), j.optLong("fin"), home = j.optString("lugar") == "casa", kwh = j.optDouble("kwh", 0.0),
+                freeAt = j.optString("gratis").takeIf { it.isNotEmpty() })
         }, receipts, homeSince)
         fun costCols(k: Receipts.Cost?) = listOf(k?.provider, k?.total, k?.pricePerKwh, link(k?.link, "🧾 Ver"))
         val rows = logged.mapIndexed { i, j ->
