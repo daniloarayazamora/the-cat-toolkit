@@ -12,6 +12,11 @@ object Bateria {
     data class Pct(val pct: Double, val exacto: Boolean, val manejando: Boolean, val bajo10: Boolean = false)
 
     fun actual(c: Context): Pct? {
+        // 20-dic (pedido del usuario): la sonda CAN manda; es la lectura exacta del auto (paso 0,5 %)
+        Sonda.soc?.let { return Pct(it, true, Drive.active) }
+        // y con el auto recién apagado (bus en silencio), su último % de hace menos de 30 min, antes que cualquier estimación
+        c.getSharedPreferences("sonda", 0).takeIf { System.currentTimeMillis() - it.getLong("soc_ms", 0L) < 30 * 60_000L }
+            ?.let { return Pct(it.getFloat("soc", 0f).toDouble(), true, Drive.active) }
         // 12-dic (pedido del usuario): manejando, solo lecturas reales del tablero, nada predicho: la última del viaje
         // (o la de salida si vino del Sidekick); sin ninguna, la última lectura del Sidekick que haya llegado
         if (Drive.active) {
@@ -32,7 +37,9 @@ object Bateria {
         val pr = c.getSharedPreferences("vigilancia", 0); val dp = Drive.prefs(c)
         return listOfNotNull(
             pr.takeIf { it.contains("ultima_soc") }?.let { it.getInt("ultima_soc", 0) to it.getLong("ultima_soc_ms", 0L) },
-            dp.takeIf { it.contains("sidekick_soc") }?.let { it.getInt("sidekick_soc", 0) to it.getLong("sidekick_ms", 0L) })
+            dp.takeIf { it.contains("sidekick_soc") }?.let { it.getInt("sidekick_soc", 0) to it.getLong("sidekick_ms", 0L) },
+            // 20-dic: el último % que mandó la sonda (con el auto apagado el bus calla, pero ese dato es el más fiel)
+            c.getSharedPreferences("sonda", 0).takeIf { it.contains("soc") }?.let { Math.round(it.getFloat("soc", 0f)) to it.getLong("soc_ms", 0L) })
             .maxByOrNull { it.second }
     }
 

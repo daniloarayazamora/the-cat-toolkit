@@ -49,7 +49,7 @@ object Sonda {
     @Volatile var estado = "detenida"; private set
     @Volatile private var activo = false
     @Volatile private var ultimo = 0L
-    @Volatile private var socV = 0.0; @Volatile private var socAt = 0L
+    @Volatile private var socV = 0.0; @Volatile private var socAt = 0L; private var socGuardado = 0L
     @Volatile private var velV = 0.0
     @Volatile private var voltV = 0.0; @Volatile private var ampV = 0.0; @Volatile private var batAt = 0L
     @Volatile private var cargaA = 0.0; @Volatile private var cargaAt = 0L
@@ -228,7 +228,10 @@ object Sonda {
                 sb.setLength(0); for (k in 0 until dlc) sb.append("%02X".format(u(k)))
                 escribir("C,$ahora,${base + dt},${"%03X".format(id)},$dlc,$sb")
                 if (dlc == 8) when (id) {
-                    0x44A -> { socV = u(0) / 2.0; socAt = ahora }
+                    0x44A -> { val nuevo = u(0) / 2.0
+                        if (nuevo != socV || ahora - socGuardado > 60_000) { socGuardado = ahora   // el último % queda guardado
+                            ctx?.getSharedPreferences("sonda", 0)?.edit()?.putFloat("soc", nuevo.toFloat())?.putLong("soc_ms", ahora)?.apply() }
+                        socV = nuevo; socAt = ahora }
                     0x212 -> velV = (u(5) * 256 + u(6)) * 0.00289
                     0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0; batAt = ahora }
                     0x013 -> { cargaA = (u(6) * 256 + u(7)) * 0.01; cargaAt = ahora }
