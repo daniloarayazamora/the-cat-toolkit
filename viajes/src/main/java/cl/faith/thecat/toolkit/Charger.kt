@@ -121,7 +121,12 @@ object Charger {
     }
 
     /** Lectura inmediata (al abrir la app o tras un comando). */
-    fun refreshNow(c: Context) = exec.execute { runCatching { poll(c.applicationContext) }; notifyListeners() }
+    fun refreshNow(c: Context) = exec.execute {
+        // 20-dic (pedido del usuario): fuera de casa, al abrir la app se lee por la nube al tiro (máx. una vez por 30 s)
+        val app = c.applicationContext
+        if (!onWifi(app) && System.currentTimeMillis() - lastCloudMs > 30_000L) { lastCloudMs = 0L; Enchufes.forzarNube = true }
+        runCatching { poll(app) }; runCatching { plugs(app) }; notifyListeners()
+    }
 
     /** Comando al cargador en segundo plano; [done] recibe null si salió bien o el mensaje de error. */
     fun command(c: Context, dp: Int, jsonValue: String, done: (String?) -> Unit) = exec.execute {
@@ -227,6 +232,8 @@ object Charger {
     }
 
     /** Cliente de la nube de Tuya si están las claves (cloud_key, cloud_secret); si no, null. */
+    /** La nube de Tuya (o null si no está configurada), para los enchufes desde la pantalla. */
+    fun nube(c: Context): TuyaCloud? = cloud(c)
     private fun cloud(c: Context): TuyaCloud? {
         val p = prefs(c)
         val k = p.getString("cloud_key", null) ?: return null

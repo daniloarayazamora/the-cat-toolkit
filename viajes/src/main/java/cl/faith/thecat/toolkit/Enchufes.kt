@@ -151,7 +151,9 @@ object Enchufes {
     }
 
     /** Prende o apaga el relé del enchufe: por la red local y, fuera de casa o si falla, por la nube. */
-    private fun relay(c: Context, pl: Plug, on: Boolean, onWifi: Boolean, cloud: TuyaCloud?): String? {
+    /** Pide una lectura por la nube en la próxima vuelta (al abrir la app fuera de casa). */
+    @Volatile var forzarNube = false
+    fun relay(c: Context, pl: Plug, on: Boolean, onWifi: Boolean, cloud: TuyaCloud?): String? {
         val local = if (onWifi && pl.ip != null) runCatching { TuyaLocal(pl.ip!!, pl.key, timeoutMs = 3_000).use { it.connect().set(1, on.toString()) }; null }
             .getOrElse { it.message ?: "error" } else "fuera del Wi-Fi"
         if (local == null || cloud == null) return local
@@ -180,7 +182,10 @@ object Enchufes {
         val wasOn = lastSwitchOn; st?.let { lastSwitchOn = it.switchOn }
         val justOff = st != null && !st.switchOn && wasOn == true
         if (onWifi) plugs.forEach { runCatching { readLocal(c, it) } }
-        else if (cloud != null && (st?.charging == true || paused != null || justOff || prefs(c).contains("ofrecer_carga")) && (justOff || now - lastCloudMs >= 120_000L)) {
+        // 20-dic (pedido del usuario: ver y controlar desde cualquier lugar): fuera del Wi-Fi, por la nube siempre; cada 1 min
+        // si algo está en juego (cargando, pausa, oferta), cada 5 min si no, o al tiro si se pidió al abrir la app
+        else if (cloud != null && (justOff || forzarNube || now - lastCloudMs >= (if (st?.charging == true || paused != null || prefs(c).contains("ofrecer_carga")) 60_000L else 300_000L))) {
+            forzarNube = false
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
         }
@@ -292,8 +297,8 @@ fun Enchufes.askToggle(a: android.app.Activity, pl: Enchufes.Plug, done: () -> U
     android.app.AlertDialog.Builder(a).setMessage(msg).setNegativeButton("No", null)
         .setPositiveButton(if (on) "Encender" else "Apagar") { _, _ ->
             Thread {
-                val err = runCatching { TuyaLocal(pl.ip ?: error("sin IP"), pl.key, timeoutMs = 3_000).use { it.connect().set(1, on.toString()) }; null }
-                    .getOrElse { it.message ?: "error" }
+                // 20-dic: por la red local y, fuera de casa o si falla, por la nube de Tuya
+                val err = relay(a, pl, on, Charger.onWifi(a), Charger.nube(a))
                 if (err == null) { pl.relay = on; if (!on) pl.watts = 0.0; manual(a, pl, on) }
                 a.runOnUiThread {
                     android.widget.Toast.makeText(a, if (err == null) "Enchufe de la $what " + (if (on) "encendido" else "apagado")
