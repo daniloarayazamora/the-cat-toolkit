@@ -514,11 +514,13 @@ object Drive {
         wx = null; wxTrip = WxTrip(); wxAt = null; wxLastLoc = null; morning = Gasoline.Meter(); tipTracker = TripTips.Tracker(); tolls = Tolls.Live(Tolls.hasTag(app))
         dashSoc = null; readSoc = null; dashKm = 0.0; below10 = false; lowSpoken = 100; overLimit = OverLimit()
         val ext = Charger.endExternal(app)
-        startSoc = ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
-        startSource = if (ext != null) "carga fuera" else Charger.estimateSource(app)
+        // 20-dic (pedido del usuario): con la sonda CAN el % de salida es el del auto, sin preguntar
+        val sondaSoc = if (Edition.amigos) null else Sonda.reciente(app)
+        startSoc = sondaSoc ?: ext ?: Charger.ensureEstimate(app).let { Charger.estimatedSoc }; lastTrip = null; startLoc = null
+        startSource = if (sondaSoc != null) "sonda CAN" else if (ext != null) "carga fuera" else Charger.estimateSource(app)
         // Sugerencia (no obligatoria): leer el % del tablero al salir; si no, queda la estimación
         // (con el Sidekick en el auto no se pregunta: manda su primera lectura del tablero)
-        if (!Edition.amigos && !CarPhoneWatch.sidekickNear(app)) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
+        if (!Edition.amigos && sondaSoc == null && !CarPhoneWatch.sidekickNear(app)) startSoc?.let { ArrivalPanel.showDeparture(app, Math.round(it).toInt()) }
         lastMovingMs = SystemClock.elapsedRealtime()
         sidekickStart = false
         leftHome = false; tripStartWall = System.currentTimeMillis(); stopPoint = null; walkSinceMs = 0L
@@ -556,9 +558,15 @@ object Drive {
                 Events.add("llegada: $pct %% según la última lectura del Sidekick (%.0f %% a %.1f km del final)".format(dashSoc, km))
             }
         }
+        // 20-dic (pedido del usuario: el panel salía "aleatoriamente"): con la sonda CAN, la llegada es su % y no se pregunta
+        val sondaLlegada = if (Edition.amigos) null else Sonda.reciente(app)
+        if (sondaLlegada != null) lastTrip?.let { t ->
+            Charger.setArrival(app, Math.round(sondaLlegada).toInt(), t.optLong("id"))
+            Events.add("llegada: %.1f %% según la sonda CAN".format(sondaLlegada))
+        }
         // Al bajarte: panel para indicar con cuánto llegó el auto
         // (si ya leíste el % hace poco, por ejemplo antes de bajarte, no se vuelve a preguntar)
-        lastTrip?.takeIf { !Edition.amigos && it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
+        lastTrip?.takeIf { !Edition.amigos && sondaLlegada == null && it.optDouble("km", 0.0) >= 0.5 && !Charger.readRecently(app) }?.let { t ->
             val s = Arrival.suggest(startSoc, t.optDouble("km"), t.optDouble("wh_km", 130.0), Charger.lastConfirmed(app))
             val c = app
             // Con el Sidekick en el auto, su lectura del tablero llega sola al terminar: el panel solo si no llegó (dudas)

@@ -66,6 +66,9 @@ object Sonda {
     /** Cargando: el cargador a bordo entrega corriente. */
     val cargando: Boolean? get() = if (fresco(cargaAt)) cargaA > 0.5 else if (fresco(ultimo)) false else null
     val conectada get() = fresco(ultimo)
+    /** % de la sonda en vivo o, con el auto recién apagado, el último guardado de hace < 30 min. */
+    fun reciente(c: Context): Double? = soc ?: c.getSharedPreferences("sonda", 0)
+        .takeIf { System.currentTimeMillis() - it.getLong("soc_ms", 0L) < 30 * 60_000L }?.getFloat("soc", 0f)?.toDouble()
 
     private var ctx: Context? = null
     // 20-dic (detenido en READY no llegaba nada; manejando sí): sin viaje, el Moto dormía la CPU y el lector se quedaba

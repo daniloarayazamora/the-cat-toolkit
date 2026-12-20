@@ -15,8 +15,7 @@ object Bateria {
         // 20-dic (pedido del usuario): la sonda CAN manda; es la lectura exacta del auto (paso 0,5 %)
         Sonda.soc?.let { return Pct(it, true, Drive.active) }
         // y con el auto recién apagado (bus en silencio), su último % de hace menos de 30 min, antes que cualquier estimación
-        c.getSharedPreferences("sonda", 0).takeIf { System.currentTimeMillis() - it.getLong("soc_ms", 0L) < 30 * 60_000L }
-            ?.let { return Pct(it.getFloat("soc", 0f).toDouble(), true, Drive.active) }
+        Sonda.reciente(c)?.let { return Pct(it, true, Drive.active) }
         // 12-dic (pedido del usuario): manejando, solo lecturas reales del tablero, nada predicho: la última del viaje
         // (o la de salida si vino del Sidekick); sin ninguna, la última lectura del Sidekick que haya llegado
         if (Drive.active) {
