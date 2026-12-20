@@ -14,6 +14,7 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Build
 import android.os.ParcelUuid
+import android.os.PowerManager
 import android.util.Log
 import java.io.File
 import java.io.OutputStreamWriter
@@ -67,6 +68,9 @@ object Sonda {
     val conectada get() = fresco(ultimo)
 
     private var ctx: Context? = null
+    // 20-dic (detenido en READY no llegaba nada; manejando sí): sin viaje, el Moto dormía la CPU y el lector se quedaba
+    // parado. Se mantiene despierta mientras busca (20 s) y mientras está conectada a la sonda (auto encendido o cargando).
+    private var wake: PowerManager.WakeLock? = null
     private var gatt: BluetoothGatt? = null
     private var ultimaSec = -1L
     private var salida: OutputStreamWriter? = null
@@ -78,9 +82,12 @@ object Sonda {
         if (activo) return
         activo = true; ctx = c.applicationContext
         carpeta = File(c.getExternalFilesDir(null), "can").apply { mkdirs() }
+        wake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "thecat:sonda").apply { setReferenceCounted(false) }
         thread(name = "sonda-ble", isDaemon = true) {
             while (activo) {
+                runCatching { wake?.acquire(6 * 3600_000L) }
                 runCatching { sesion() }.onFailure { estado = "sin sonda: ${it.message}" }
+                runCatching { if (wake?.isHeld == true) wake?.release() }
                 runCatching { gatt?.disconnect(); gatt?.close() }; gatt = null
                 cerrar()
                 // Sin sonda a la vista se busca cada 30 s (no gastar batería buscando seguido fuera del auto)
