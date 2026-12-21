@@ -1036,7 +1036,7 @@ object Charger {
         }
         val real = Sonda.reciente(c)
         prefs(c).edit().putInt("arrival_soc", real?.let { Math.round(it).toInt() } ?: 100).putBoolean("arrival_est", false).putInt("confirmed_soc", 100).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
-            .putInt("done_from", if (arrival in 0..99 && delivered > 0.05) arrival else -1).putLong("done_ms", System.currentTimeMillis())
+            .putInt("done_from", if (arrival in 0..99 && delivered > 0.05) arrival else -1).putLong("done_ms", System.currentTimeMillis()).putInt("done_soc", real?.let { Math.round(it).toInt() } ?: 100)
             .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).putFloat("last_estimate", (real ?: 100.0).toFloat()).apply()
         estimatedSoc = real ?: 100.0
     }

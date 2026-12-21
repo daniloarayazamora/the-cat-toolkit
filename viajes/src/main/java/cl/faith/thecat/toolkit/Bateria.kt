@@ -28,7 +28,13 @@ object Bateria {
             if (Charger.socExact(c)) return Pct(s, true, false)
             if (Charger.homeEstimate(c)) return Pct(s, false, false)
         }
-        return ultimaLectura(c)?.takeIf { it.first >= 0 }?.let { Pct(it.first.toDouble(), true, false) }
+        // 21-dic (reporte: "cargué al 100 %, hice un viaje de ~2 % y la app marca 72 %", el 72 era de la sonda del día
+        // anterior): si después de la última lectura hubo una llegada estimada por el cargador (llenado + viaje), esa manda
+        val ult = ultimaLectura(c)
+        val cp = c.getSharedPreferences("cargador", 0)
+        val llegada = cp.getLong("arrival_ms", 0L); val llegadaSoc = cp.getInt("arrival_soc", -1)
+        if (llegadaSoc in 0..100 && llegada > (ult?.second ?: 0L)) return Pct(llegadaSoc.toDouble(), !cp.getBoolean("arrival_est", false), false)
+        return ult?.takeIf { it.first >= 0 }?.let { Pct(it.first.toDouble(), true, false) }
     }
 
     /** Última lectura del tablero que llegó del Sidekick (%, hora); -1 = "--" (bajo 10 %). */
@@ -38,7 +44,10 @@ object Bateria {
             pr.takeIf { it.contains("ultima_soc") }?.let { it.getInt("ultima_soc", 0) to it.getLong("ultima_soc_ms", 0L) },
             dp.takeIf { it.contains("sidekick_soc") }?.let { it.getInt("sidekick_soc", 0) to it.getLong("sidekick_ms", 0L) },
             // 20-dic: el último % que mandó la sonda (con el auto apagado el bus calla, pero ese dato es el más fiel)
-            c.getSharedPreferences("sonda", 0).takeIf { it.contains("soc") }?.let { Math.round(it.getFloat("soc", 0f)) to it.getLong("soc_ms", 0L) })
+            c.getSharedPreferences("sonda", 0).takeIf { it.contains("soc") }?.let { Math.round(it.getFloat("soc", 0f)) to it.getLong("soc_ms", 0L) },
+            // 21-dic: el auto cortó la carga por lleno en la casa (100 %, o el % de la sonda si estaba): también es una lectura
+            c.getSharedPreferences("cargador", 0).takeIf { it.getLong("done_ms", 0L) > 0 }
+                ?.let { it.getInt("done_soc", 100) to it.getLong("done_ms", 0L) })
             .maxByOrNull { it.second }
     }
 
