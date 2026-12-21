@@ -72,6 +72,7 @@ object Vigilancia {
         if (j.has("hora")) j.put("ts", j.optLong("hora"))
         if (Casa.onMessage(c, j)) return                                     // teléfono de la casa: estado y fotos sin aviso
         if (j.optString("t") == "casa_mov" || j.optString("t") == "casa_robo") { info(c, j); return }          // movimiento en la casa: aviso (no al historial del auto)
+        if (j.optString("anular").isNotBlank()) { info(c, j); return }      // 20-dic: solo borra un aviso anterior
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         if (j.optString("t") == "bateria_viaje") {
             // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó
@@ -299,6 +300,11 @@ object Vigilancia {
 
     private fun info(c: Context, j: JSONObject) {
         channels(c)
+        // 20-dic (pedido del usuario): un aviso puede anular otro ("anular": etiqueta) y los de una misma etiqueta se
+        // reemplazan en vez de amontonarse (p. ej. "Conéctame" de la pila de la casa se borra solo al enchufarla)
+        val nm = c.getSystemService(NotificationManager::class.java)
+        j.optString("anular").takeIf { it.isNotBlank() }?.let { nm.cancel(it, ETIQUETADA); return }
+        val etiqueta = j.optString("etiqueta").takeIf { it.isNotBlank() }
         val (text, links) = split(j)
         // Sin texto no hay nada que decir (4-dic: órdenes internas llegaban como "Auto" vacío)
         if (text.isBlank() && links.isEmpty()) return
@@ -314,8 +320,10 @@ object Vigilancia {
             b.addAction(Notification.Action.Builder(null, name, PendingIntent.getActivity(c, 200 + i,
                 Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)).build())
         }
-        c.getSystemService(NotificationManager::class.java).notify((System.currentTimeMillis() % 100000).toInt() + 100, b.build())
+        if (etiqueta != null) nm.notify(etiqueta, ETIQUETADA, b.build())
+        else nm.notify((System.currentTimeMillis() % 100000).toInt() + 100, b.build())
     }
+    private const val ETIQUETADA = 4242
 }
 
 /**
