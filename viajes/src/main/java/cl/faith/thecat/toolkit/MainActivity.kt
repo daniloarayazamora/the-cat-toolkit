@@ -251,33 +251,22 @@ class MainActivity : Activity() {
         cell("", alignEnd = false, weight = 0.8f)
         cell("Total", color = android.graphics.Color.GRAY, weight = 1.1f)
         cell("Últimos ${Finance.MONTHS} meses", color = android.graphics.Color.GRAY, weight = 1.1f)
-        cell("Ganancias", alignEnd = false, weight = 0.8f)
-        cell(Finance.pesos(b.total.income), color = green, weight = 1.1f); cell(Finance.pesos(b.recent.income), color = green, weight = 1.1f)
-        cell("Gastos", alignEnd = false, weight = 0.8f)
-        cell(Finance.pesos(b.total.spent), color = red, weight = 1.1f); cell(Finance.pesos(b.recent.spent), color = red, weight = 1.1f)
-        cell("Neto", alignEnd = false, bold = true, weight = 0.8f)
-        for (s in listOf(b.total, b.recent)) cell(Finance.pesos(s.net), bold = true, color = if (s.net >= 0) green else red, weight = 1.1f)
-        if (b.total.fuel > 0) {
-            cell("Ahorro vs bencina", alignEnd = false, weight = 0.8f)
-            for (s in listOf(b.total, b.recent)) cell((if (s.saving > 0) "+" else "") + Finance.pesos(s.saving), bold = true, color = if (s.saving >= 0) green else red, weight = 1.1f)
+        // 21-dic (pedido del usuario): capex, operación y la comparación con el Morning en la misma tabla (igual que el widget)
+        for (r in Finance.table(this) ?: emptyList()) {
+            cell(r.label, alignEnd = false, bold = r.kind == 2, weight = 0.8f)
+            for (v in listOf(r.total, r.recent)) when (r.kind) {
+                0 -> cell(Finance.pesos(v), color = green, weight = 1.1f)
+                1 -> cell(Finance.pesos(v), color = red, weight = 1.1f)
+                else -> cell((if (v > 0 && r.label != "Neto") "+" else "") + Finance.pesos(v), bold = true, color = if (v >= 0) green else red, weight = 1.1f)
+            }
         }
         list.addView(grid, LinearLayout.LayoutParams(-1, -2))
-        // 21-dic (pedido del usuario): capex (créditos) y opex (operación), y la comparación con un Kia Morning
-        Finance.costs(this)?.let { k ->
-            val df = java.text.SimpleDateFormat("MMM yyyy", java.util.Locale("es", "CL"))
-            list.addView(TextView(this).apply {
-                textSize = 15f; setPadding(0, (10 * d).toInt(), 0, 0)
-                text = "🏦 Capex (créditos): ${Finance.pesos(k.capexPaid)} pagado de ${Finance.pesos(k.capexTotal)}\n" +
-                    "   falta ${Finance.pesos(k.capexLeft)} · ${Finance.pesos(k.monthly)}/mes" +
-                    (k.nextFinal?.let { (ms, v) -> " · cuota final ${Finance.pesos(v)} en ${df.format(java.util.Date(ms))}" } ?: "") + "\n" +
-                    "🔧 Opex: ${Finance.pesos(k.opexTotal)} total · ${Finance.pesos(k.opexRecent)} en ${Finance.MONTHS} meses\n   " +
-                    k.opexByCat.filter { it.value > 0 }.entries.joinToString(" · ") { "${it.key} ${Finance.pesos(it.value)}" } + "\n" +
-                    "🚗 vs Kia Morning: " + (if (k.vsMorning >= 0) "Miau-to adelante " else "Morning adelante ") + Finance.pesos(kotlin.math.abs(k.vsMorning))
-            })
-        }
+        Finance.capexLeft(this)?.let { t -> list.addView(TextView(this).apply { textSize = 14f; setPadding(0, (6 * d).toInt(), 0, 0); text = "🏦 $t" }) }
         list.addView(TextView(this).apply {
             textSize = 12f; alpha = 0.6f
-            text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)." +
+            text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Energía: boletas de carga y luz de la casa. Operación: seguro, " +
+                "mantención, peajes, estacionamientos y accesorios. Capex: cuotas de los créditos vencidas. vs Kia Morning: ahorro en " +
+                "bencina menos la diferencia de cuotas con el mismo crédito a su precio." +
                 if (b.total.fuel > 0) " Ahorro: lo que habría gastado en bencina 93 un Kia Morning 1.0 en tus mismos viajes (uso real: ficha + 20 %) " +
                     "(${Finance.pesos(b.total.fuel)} en total) menos lo que gastaste en energía." else ""
         })
