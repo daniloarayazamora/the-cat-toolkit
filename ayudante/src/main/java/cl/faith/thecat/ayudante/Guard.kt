@@ -118,10 +118,12 @@ class Guard(
                 val pct = b?.let { it.getIntExtra("level", 0) * 100 / maxOf(1, it.getIntExtra("scale", 100)) } ?: 100
                 val plugged = (b?.getIntExtra("plugged", 0) ?: 0) != 0
                 publishStatus(pct, plugged)
-                if (plugged) warned = 101
+                // 20-dic (pedido del usuario): el aviso lleva etiqueta (el nuevo reemplaza al anterior en el Moto) y se anula
+                // solo apenas el teléfono vuelve a cargar
+                if (plugged) { if (warned <= 20) runCatching { notifyMoto("info", JSONObject().put("anular", "bateria_sidekick")) }; warned = 101 }
                 else for (t in intArrayOf(20, 10, 5)) if (pct <= t && warned > t) {
                     warned = t
-                    notifyMoto("info", JSONObject().put("texto", "Batería del teléfono del auto: $pct % y no está cargando." +
+                    notifyMoto("info", JSONObject().put("etiqueta", "bateria_sidekick").put("texto", "Batería del teléfono del auto: $pct % y no está cargando." +
                         if (t <= 5) " Se va a apagar pronto: la vigilancia se detiene." else " Revisa la batería externa o el panel."))
                     break
                 }
