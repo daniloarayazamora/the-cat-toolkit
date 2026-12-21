@@ -233,6 +233,7 @@ object CloudSync {
         putTab(token, id, TABS[1], chargeRows(c, receipts, homeSince))
         saveBalance(c, receipts, runCatching { readTab(token, id, "Ingresos") }.getOrDefault(emptyList()),
             runCatching { readTab(token, id, "Bencina equivalente") }.getOrDefault(emptyList()), homeSince)
+        runCatching { saveCosts(c, readTab(token, id, "Créditos"), readTab(token, id, "Movimientos auto")) }
         if (prefs(c).getInt("formato", 0) < FORMAT_VERSION) {
             formatSheet(token, id, props)
             prefs(c).edit().putInt("formato", FORMAT_VERSION).apply()
@@ -362,6 +363,33 @@ object CloudSync {
             }
         }
         Finance.save(c, entries(ingresos, "Monto"), spent, entries(bencina, "Costo"))
+    }
+
+    /** 21-dic: capex (pestaña Créditos, privada) y opex (Movimientos auto) para el balance y el widget de costos. */
+    private fun saveCosts(c: Context, cred: List<List<String>>, movs: List<List<String>>) {
+        val day = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = java.util.TimeZone.getTimeZone("America/Santiago") }
+        fun num(s: String?) = s?.replace(Regex("[^0-9.,-]"), "")?.replace(".", "")?.replace(",", ".")?.toDoubleOrNull()
+        fun date(s: String?) = s?.trim()?.trimStart('\'')?.takeIf { it.isNotEmpty() }?.let { runCatching { day.parse(it)!!.time + 12 * 3_600_000L }.getOrNull() }
+        val h = cred.firstOrNull() ?: return
+        fun col(r: List<String>, name: String) = h.indexOf(name).takeIf { it >= 0 }?.let { r.getOrNull(it) }
+        val arr = org.json.JSONArray(); var price = 0L; var morning = 0L
+        for (r in cred.drop(1)) {
+            val name = r.getOrNull(0) ?: continue
+            if (name.startsWith("Precio Kia")) { morning = num(col(r, "Monto"))?.toLong() ?: 0; continue }
+            if (name.startsWith("Precio")) { price = num(col(r, "Monto"))?.toLong() ?: 0; continue }
+            val n = num(col(r, "Cuotas"))?.toInt() ?: continue; val first = date(col(r, "Primera cuota")) ?: continue
+            arr.put(JSONObject().put("nombre", name).put("cuotas", n).put("cuota", num(col(r, "Cuota"))?.toLong() ?: 0)
+                .put("final", num(col(r, "Cuota final"))?.toLong() ?: 0).put("final_ms", date(col(r, "Fecha cuota final")) ?: 0L)
+                .put("primera", first).put("total", num(col(r, "Costo total"))?.toLong() ?: 0))
+        }
+        val mh = movs.firstOrNull() ?: emptyList()
+        val fi = mh.indexOf("Fecha"); val mi = mh.indexOf("Monto"); val ci = mh.indexOf("Categoría")
+        val opex = if (fi < 0 || mi < 0 || ci < 0) emptyList() else movs.drop(1).mapNotNull { r ->
+            val cat = r.getOrNull(ci) ?: return@mapNotNull null
+            if (cat !in Finance.OPEX) return@mapNotNull null
+            Triple(date(r.getOrNull(fi)) ?: return@mapNotNull null, num(r.getOrNull(mi))?.toLong() ?: return@mapNotNull null, cat)
+        }
+        Finance.saveCosts(c, arr, opex, price, morning)
     }
 
     /** Valores de una pestaña como texto (vacío si no existe). */

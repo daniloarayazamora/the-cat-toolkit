@@ -262,6 +262,19 @@ class MainActivity : Activity() {
             for (s in listOf(b.total, b.recent)) cell((if (s.saving > 0) "+" else "") + Finance.pesos(s.saving), bold = true, color = if (s.saving >= 0) green else red, weight = 1.1f)
         }
         list.addView(grid, LinearLayout.LayoutParams(-1, -2))
+        // 21-dic (pedido del usuario): capex (créditos) y opex (operación), y la comparación con un Kia Morning
+        Finance.costs(this)?.let { k ->
+            val df = java.text.SimpleDateFormat("MMM yyyy", java.util.Locale("es", "CL"))
+            list.addView(TextView(this).apply {
+                textSize = 15f; setPadding(0, (10 * d).toInt(), 0, 0)
+                text = "🏦 Capex (créditos): ${Finance.pesos(k.capexPaid)} pagado de ${Finance.pesos(k.capexTotal)}\n" +
+                    "   falta ${Finance.pesos(k.capexLeft)} · ${Finance.pesos(k.monthly)}/mes" +
+                    (k.nextFinal?.let { (ms, v) -> " · cuota final ${Finance.pesos(v)} en ${df.format(java.util.Date(ms))}" } ?: "") + "\n" +
+                    "🔧 Opex: ${Finance.pesos(k.opexTotal)} total · ${Finance.pesos(k.opexRecent)} en ${Finance.MONTHS} meses\n   " +
+                    k.opexByCat.filter { it.value > 0 }.entries.joinToString(" · ") { "${it.key} ${Finance.pesos(it.value)}" } + "\n" +
+                    "🚗 vs Kia Morning: " + (if (k.vsMorning >= 0) "Miau-to adelante " else "Morning adelante ") + Finance.pesos(kotlin.math.abs(k.vsMorning))
+            })
+        }
         list.addView(TextView(this).apply {
             textSize = 12f; alpha = 0.6f
             text = "Ganancias: pagos de Uber y DiDi en tus cartolas. Gastos: energía (boletas de carga y luz de la casa)." +
