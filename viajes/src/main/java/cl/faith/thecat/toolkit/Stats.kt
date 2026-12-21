@@ -66,8 +66,8 @@ object TooShort {
     /** Viaje terminado que duró menos de 2 min. */
     fun trip(t: JSONObject) = t.optBoolean("terminado") && duration(t) < MIN_MS
 
-    /** Carga cerrada que duró menos de 2 min. */
-    fun charge(j: JSONObject) = !j.optBoolean("en_curso") && (duration(j) < MIN_MS || empty(j))
+    /** Carga cerrada sin energía, o de menos de 2 min sin energía (20-dic: las parciales cortas con kWh se guardan). */
+    fun charge(j: JSONObject) = !j.optBoolean("en_curso") && (empty(j) || (duration(j) < MIN_MS && j.optDouble("kwh", 0.0) < 0.05))
 
     /** Carga cerrada sin energía ni cambio de % (7-dic: quedó una de 100 % a 100 % con 0 kWh): no es una carga. */
     fun empty(j: JSONObject) = !j.optBoolean("en_curso") && j.optDouble("kwh", 0.0) < 0.05 && j.optDouble("pct_cargado", 0.0) < 0.5

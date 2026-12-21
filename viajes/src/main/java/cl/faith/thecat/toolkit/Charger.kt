@@ -633,7 +633,12 @@ object Charger {
         // Dónde: la del registro si ya la tiene; si no, la última ubicación conocida del teléfono
         val ll = old?.let { Places.latLon(it, "lat", "lon") } ?: home(c) ?: Places.lastKnown(c)?.let { it.latitude to it.longitude }
         val start = old?.optLong("inicio", id) ?: id
-        log.save(ChargeLog.record(id, start, now, "casa", sessionKwh(c), sessionPct(c), estimatedSoc, open, ll?.first, ll?.second))
+        // 20-dic (pedido del usuario: información de las cargas parciales): % final de la sonda si está; "parcial" si se
+        // cerró sin llenarse (pausa de los enchufes, corte, desenchufe antes de tiempo)
+        val fin = Sonda.reciente(c) ?: estimatedSoc
+        val j = ChargeLog.record(id, start, now, "casa", sessionKwh(c), sessionPct(c), fin, open, ll?.first, ll?.second)
+        if (!open && (fin ?: 100.0) < 93) j.put("parcial", true)
+        log.save(j)
     }
 
     private fun logExternal(c: Context, open: Boolean) = runCatching {
@@ -980,6 +985,11 @@ object Charger {
             }
         }
         if (!full) return
+        // 20-dic (pedido del usuario: "la pila quedó verde" en una carga parcial): si la sonda CAN dice que la batería no
+        // está llena (bajo 93 %; el auto corta cerca de 95), fue una pausa o un corte, no "lleno": se queda con el % real
+        Sonda.reciente(c)?.takeIf { it < 93 }?.let { s ->
+            Events.add("el cargador dejó de entregar con la batería en %.1f %% (sonda): carga parcial, no lleno".format(s))
+            estimatedSoc = s; return }
         Log.i(TAG, "auto lleno: carga terminada por el auto")
         markFull(c)
         Thread({
@@ -1024,10 +1034,11 @@ object Charger {
                 Log.i(TAG, "eficiencia aprendida al llenarse: %.3f (observada %.3f)".format(eff, observed))
             }
         }
-        prefs(c).edit().putInt("arrival_soc", 100).putBoolean("arrival_est", false).putInt("confirmed_soc", 100).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
+        val real = Sonda.reciente(c)
+        prefs(c).edit().putInt("arrival_soc", real?.let { Math.round(it).toInt() } ?: 100).putBoolean("arrival_est", false).putInt("confirmed_soc", 100).putFloat("kwh_live", 0f).putFloat("kwh_since_arrival", 0f)
             .putInt("done_from", if (arrival in 0..99 && delivered > 0.05) arrival else -1).putLong("done_ms", System.currentTimeMillis())
-            .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).putFloat("last_estimate", 100f).apply()
-        estimatedSoc = 100.0
+            .putFloat("baseline_total", st?.totalKwh?.toFloat() ?: -1f).putFloat("last_estimate", (real ?: 100.0).toFloat()).apply()
+        estimatedSoc = real ?: 100.0
     }
 
     // ------------------------------------------------------------ si cambia la IP del cargador

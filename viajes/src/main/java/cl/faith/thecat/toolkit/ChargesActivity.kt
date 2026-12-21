@@ -106,7 +106,8 @@ class ChargesActivity : Activity() {
                     textSize = 17f; setTypeface(typeface, Typeface.BOLD)
                     text = day.format(Date(start)).replaceFirstChar { it.uppercase() } + "  " + hour.format(Date(start)) + " – " +
                         (if (open) "en curso" else (if (sameDay) "" else day.format(Date(end)) + " ") + hour.format(Date(end))) +
-                        (if (outside) "  · fuera" else "")
+                        (if (outside) "  · fuera" else "") + (if (c.optBoolean("parcial")) "  · parcial" else "") +
+                        (c.optString("gratis").takeIf { it.isNotEmpty() }?.let { "  · gratis" } ?: "")
                 })
                 val a = pct(c, "pct_inicio"); val b = pct(c, "pct_fin")
                 addView(TextView(context).apply {
@@ -116,7 +117,7 @@ class ChargesActivity : Activity() {
                         (if (a != null && b != null) " · $a % → $b %" else " · sin % del auto") +
                         (c.opt("kw")?.takeIf { it != JSONObject.NULL }?.let { kw ->
                             String.format(es, "\n≈ %.1f kW a la batería", (kw as Number).toDouble()) + when (c.optString("fuente")) {
-                                "medida" -> " (medido, ${c.optInt("lecturas")} lecturas)"; "este_cargador" -> " (este cargador)"; else -> " (según el auto)" }
+                                "medida" -> " (medido, ${c.optInt("lecturas")} lecturas)"; "este_cargador" -> " (este cargador)"; "sonda" -> " (medido por la sonda CAN)"; else -> " (según el auto)" }
                         } ?: "")
                 })
                 Places.latLon(c, "lat", "lon")?.let { (lat, lon) ->
