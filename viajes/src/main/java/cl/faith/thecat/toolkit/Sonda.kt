@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.ParcelUuid
 import android.os.PowerManager
 import android.util.Log
+import org.json.JSONObject
 import java.io.File
 import java.io.OutputStreamWriter
 import java.nio.ByteBuffer
@@ -191,6 +192,36 @@ object Sonda {
         if (fin) { Events.add("carga fuera terminada: %.1f → %.1f %%, %.2f kWh".format(cargaSoc0, socFin, cargaKwh)); cargaIni = 0L }
     }
 
+    /**
+     * Carga que el Sidekick vio terminar sin el Moto (22-dic): la sonda midió toda la sesión (kWh, minutos, % de entrada).
+     * Si el Moto ya registró parte de esa carga (se fue a mitad), se completa la misma en vez de duplicarla. En la casa
+     * no se registra (la anota el cargador).
+     */
+    fun cargaDelSidekick(c: Context, j: JSONObject) {
+        Events.init(c)
+        val ini = j.optLong("inicio"); val fin = j.optLong("fin"); val kwh = j.optDouble("kwh", 0.0)
+        val lat = j.optDouble("lat").takeUnless { it.isNaN() }; val lon = j.optDouble("lon").takeUnless { it.isNaN() }
+        val soc0 = j.optDouble("soc0").takeUnless { it.isNaN() }; val soc1 = j.optDouble("soc1").takeUnless { it.isNaN() }
+        if (ini <= 0 || fin <= ini) return
+        val casa = Charger.home(c)?.let { h -> lat != null && lon != null && Charger.distanceM(h.first, h.second, lat, lon) < 300 } ?: false
+        if (casa) { Events.add("carga del Sidekick en la casa: la registra el cargador"); return }
+        val log = ChargeLog(c)
+        val previa = log.all().firstOrNull { it.optString("fuente") == "sonda" && kotlin.math.abs(it.optLong("inicio") - ini) < 20 * 60_000L }
+        val id = previa?.optLong("id") ?: ini
+        val inicio = minOf(ini, previa?.optLong("inicio") ?: ini)
+        val k = maxOf(kwh, previa?.optDouble("kwh", 0.0) ?: 0.0)
+        val p0 = soc0 ?: previa?.optDouble("pct_inicio")?.takeUnless { it.isNaN() }
+        val p1 = soc1 ?: previa?.optDouble("pct_fin")?.takeUnless { it.isNaN() }
+        val la = lat ?: previa?.optDouble("lat")?.takeUnless { it.isNaN() }; val lo = lon ?: previa?.optDouble("lon")?.takeUnless { it.isNaN() }
+        val r = ChargeLog.record(id, inicio, maxOf(fin, previa?.optLong("fin") ?: fin), "fuera", k, if (p0 != null && p1 != null) p1 - p0 else 0.0, p1, false, la, lo)
+            .put("fuente", "sonda").put("via", "sidekick")
+            .put("kw", ((k / maxOf(1.0 / 60, (fin - inicio) / 3_600_000.0)) * 100).toLong() / 100.0)
+        GRATIS.firstOrNull { g -> la != null && lo != null && Charger.distanceM(g.first, g.second, la, lo) < 300 }?.let { r.put("gratis", it.third) }
+        runCatching { log.save(r) }
+        if (cargaIni > 0 && kotlin.math.abs(cargaIni - inicio) < 20 * 60_000L) cargaIni = 0L   // la propia queda cerrada
+        Events.add("carga registrada por el Sidekick: %.2f kWh, %s → %s %%".format(k, p0, p1) + if (previa != null) " (completa la que empezó el Moto)" else "")
+    }
+
     /** Detenido o cargando (sin manejo activo), ABRP recibe el % y la potencia del CAN cada 2 min. */
     private fun enviarDetenido() {
         if (Drive.active || !Abrp.configured()) return
@@ -236,11 +267,15 @@ object Sonda {
             override fun onScanResult(t: Int, r: ScanResult) {
                 val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
                 val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
-                if (SVC in uuids || nombre == "JAC-CAN") { dev = r.device; visto.countDown() }
+                val anuncio = r.scanRecord?.getManufacturerSpecificData(0xFFFF)?.let { it.size >= 2 && it[0] == 'J'.code.toByte() } == true
+                if (SVC in uuids || nombre == "JAC-CAN" || anuncio) { dev = r.device; visto.countDown() }
             }
             override fun onScanFailed(code: Int) { visto.countDown() }
         }
-        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build()),
+        // 22-dic: el firmware nuevo anuncia su resumen (datos de fabricante 0xFFFF 'J' 1) y deja nombre y servicio en la
+        // respuesta al escaneo: se busca por cualquiera de los tres
+        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build(),
+            ScanFilter.Builder().setManufacturerData(0xFFFF, byteArrayOf('J'.code.toByte(), 1), byteArrayOf(-1, -1)).build()),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scb)
         visto.await(20, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }
         val d = dev ?: error("no está a la vista")

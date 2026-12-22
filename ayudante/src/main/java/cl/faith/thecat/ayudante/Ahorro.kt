@@ -36,7 +36,7 @@ class Ahorro(private val ctx: Context, private val log: (String) -> Unit) {
     /** Prueba (orden "estacionar <min>"): estacionado ya, aunque esté enchufado; una orden lo despierta igual. */
     fun forcePark(min: Int) {
         forcedUntil = System.currentTimeMillis() + min * 60_000L
-        parked = true; log("ahorro: estacionado a la fuerza por $min min (prueba)"); btOff()
+        parked = true; log("ahorro: estacionado a la fuerza por $min min (prueba)")
     }
 
     /**
@@ -78,10 +78,12 @@ class Ahorro(private val ctx: Context, private val log: (String) -> Unit) {
         val still = now - motionAt > 15 * 60_000L
         val shouldPark = still && !plugged && !robbery && !recording && !linked &&
             now - wokeAt > 10 * 60_000L && now - linkedAt > 15 * 60_000L
+        // 22-dic: estacionado ya no apaga el Bluetooth: queda solo el escaneo filtrado de la sonda CAN (en el chip, casi
+        // no gasta) para que el Sidekick tome su lugar sin el Moto; el servidor de la cámara del tablero sí se cierra.
+        // Hibernado sí lo apaga.
         if (shouldPark && !parked) {
             parked = true
-            log("ahorro: estacionado (cámara cerrada, Bluetooth apagado)")
-            btOff()
+            log("ahorro: estacionado (cámara cerrada; Bluetooth solo para escuchar la sonda)")
         } else if (!shouldPark && parked) {
             parked = false
             log("ahorro: despierto (" + when { !still -> "movimiento"; plugged -> "enchufado"; robbery -> "modo robo"; else -> "actividad" } + ")")

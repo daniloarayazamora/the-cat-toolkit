@@ -149,6 +149,8 @@ class MainActivity : Activity() {
     /** Hibernado por orden (22-dic, ver [Ahorro.hibernar]): ni grabador, ni cámara, ni voz. */
     private val hibernado get() = getSharedPreferences("ahorro", 0).getBoolean("hibernado", false)
     private var wasHibernado = false
+    private var parkedAntes = false
+    private lateinit var sonda: SondaEscucha
 
     private fun pause() {
         prefs.edit().putLong("pausa_hasta", System.currentTimeMillis() + 12 * 3600_000L).apply()
@@ -583,6 +585,8 @@ class MainActivity : Activity() {
                 wasHibernado = hibernado
                 // Estacionado: sin Bluetooth (jac.ensure lo prendería)
                 if (!parked) startJac().also { jac.ensure() }
+                else if (!parkedAntes) runCatching { jac.stop() }   // 22-dic: estacionado con Bluetooth (sonda): sin servidor de la cámara
+                parkedAntes = parked
                 // Cámara solo cuando hace falta (4-dic, pedido del usuario): en viaje, en pruebas/calibración o al pedir
                 // una foto (takePhoto la abre); quieta 2 min sin fotos, se cierra
                 val now = System.currentTimeMillis()
@@ -773,6 +777,9 @@ class MainActivity : Activity() {
         guard.cheapNet = { runCatching { ahorro.unmetered() }.getOrDefault(false) }
         guard.onWake = { why -> runCatching { ahorro.wake(why) } }
         guard.onPark = { min -> runCatching { ahorro.forcePark(min) } }
+        // 22-dic: escucha el anuncio de la sonda CAN y toma su lugar (ABRP, cargas) cuando el Moto no está
+        sonda = SondaEscucha(this, ::log) { t, f -> guard.toMoto(t, f) }.also { it.start() }
+        guard.sondaTexto = { sonda.texto() }
         guard.onHibernate = { on ->
             if (on) {
                 ahorro.hibernar(); wasHibernado = true
@@ -818,7 +825,7 @@ class MainActivity : Activity() {
     override fun onResume() { super.onResume(); resumed = true; Kiosk.pin(this); lastShotAt = System.currentTimeMillis(); if (checkSelfPermission(android.Manifest.permission.CAMERA) == 0) cam.open() }
     // Con la pantalla apagada la cámara sigue abierta (graba y lee el tablero igual)
     override fun onPause() { super.onPause(); resumed = false; leftAt = System.currentTimeMillis(); if (!screenOffMode) cam.close() }
-    override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); rec.stopAuto(); guard.stop(); if (prueba.active) prueba.stop(); super.onDestroy() }
+    override fun onDestroy() { if (instance === this) instance = null; resumed = false; unregisterReceiver(cmd); tts?.shutdown(); ble.stop(); jac.stop(); if (::sonda.isInitialized) sonda.stop(); rec.stopAuto(); guard.stop(); if (prueba.active) prueba.stop(); super.onDestroy() }
 
     private val cmd = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {

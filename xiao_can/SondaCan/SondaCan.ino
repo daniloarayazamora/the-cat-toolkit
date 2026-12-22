@@ -25,6 +25,7 @@
 #include <WiFi.h>
 #include <WebServer.h>
 #include <BLE.h>
+#include <Wire.h>
 
 // 18-dic: en la protoboard quedaron D7→CTX y D6→CRX (lo encontró "buscar"); se cambian aquí en vez de recablear
 static const gpio_num_t CAN_TX = GPIO_NUM_44, CAN_RX = GPIO_NUM_43;
@@ -35,12 +36,17 @@ int encontrada = -1;
 // Modo dormido (19-dic, pedido del usuario: alimentar la sonda desde el pin 16 del auto sin bajar la batería de 12 V):
 // con el bus en silencio 10 min, duerme y despierta cada 30 s a escuchar 1,5 s en la última velocidad; con tráfico,
 // arranca normal. Con el USB conectado a un PC no duerme (para poder programarla y ver lo que imprime).
+// 22-dic (pedido del usuario: "¿y si estoy una semana sin usar el auto?"): siestas cada vez más largas: 30 s la primera
+// hora, 2 min hasta las 24 h y 10 min después. Prender o enchufar el auto se nota a lo más en esos minutos.
 RTC_DATA_ATTR int velDormida = -1;
+RTC_DATA_ATTR uint32_t dormidoS = 0;   // segundos durmiendo seguidos (se reinicia al despertar con tráfico)
 static volatile uint32_t ultimaRx = 0;
-static const uint32_t SILENCIO_MS = 10 * 60 * 1000UL, SIESTA_S = 30;
+static const uint32_t SILENCIO_MS = 10 * 60 * 1000UL;
 static void dormir(int vel) {
   velDormida = vel; digitalWrite(21, HIGH);
-  esp_sleep_enable_timer_wakeup((uint64_t)SIESTA_S * 1000000ULL);
+  uint32_t siesta = dormidoS < 3600 ? 30 : dormidoS < 86400 ? 120 : 600;
+  dormidoS += siesta + 2;
+  esp_sleep_enable_timer_wakeup((uint64_t)siesta * 1000000ULL);
   esp_deep_sleep_start();
 }
 uint32_t tramas = 0;
@@ -67,6 +73,58 @@ static BLEServer servidor;
 static volatile bool pedirEnlace = false;
 uint32_t leidoBle = 0;
 
+// Resumen para el anuncio Bluetooth (22-dic, coordinación con el Sidekick): la sonda descifra lo básico y lo pone en
+// el anuncio (datos de fabricante 0xFFFF, 'J', versión 1), que cualquiera lee sin conectarse. Así el Sidekick sabe el %,
+// si carga, la potencia, los 12 V, la carga en curso (o la última, 30 min) y si el Moto está conectado (entonces él no
+// hace nada). Señales: 0x44A b0 ÷2 = %; 0x236 V b4-5 ÷10, A (b6-7 − 3000) ÷10 (negativa = carga); 0x013 b6-7 ×0,01 A
+// del cargador AC; 0x212 b5-6 ×0,00289 km/h; 0x210 b7 ÷10 = 12 V.
+static volatile float rSoc = -1, rV = 0, rA = 0, rAc = 0, rVel = 0, r12 = 0;
+static volatile uint32_t rDato = 0, rBatMs = 0, rAcMs = 0;
+static volatile bool rCargando = false, rCargaFin = false;
+static volatile float cKwh = 0, cSoc0 = -1; static volatile uint32_t cIni = 0, cFin = 0, cNoCarga = 0;
+static void descifrar(uint32_t id, const uint8_t* d) {
+  uint32_t ahora = millis(); rDato = ahora;
+  switch (id) {
+    case 0x44A: rSoc = d[0] / 2.0f; break;
+    case 0x212: rVel = (d[5] * 256 + d[6]) * 0.00289f; break;
+    case 0x210: if (d[7] > 50) r12 = d[7] / 10.0f; break;
+    case 0x013: rAc = (d[6] * 256 + d[7]) * 0.01f; rAcMs = ahora; break;
+    case 0x236: {
+      float v = (d[4] * 256 + d[5]) / 10.0f, a = (d[6] * 256 + d[7] - 3000) / 10.0f;
+      bool carga = (ahora - rAcMs < 5000 && rAc > 0.5f) || (a < -3 && rVel < 1);
+      if (carga) {
+        if (!rCargando && (cIni == 0 || rCargaFin)) { cIni = ahora; cKwh = 0; cSoc0 = rSoc; rCargaFin = false; }
+        if (rBatMs && ahora - rBatMs < 5000 && a < 0) cKwh += -v * a / 1000.0f * (ahora - rBatMs) / 3600000.0f;
+        cNoCarga = 0; cFin = ahora;
+      } else if (rCargando || cNoCarga) {
+        if (!cNoCarga) cNoCarga = ahora;
+        if (ahora - cNoCarga > 120000 && cIni && !rCargaFin) rCargaFin = true;   // 2 min sin cargar: terminó
+      }
+      rCargando = carga; rV = v; rA = a; rBatMs = ahora;
+      break;
+    }
+  }
+}
+
+static bool bleOk = false;
+static void anunciar() {
+  if (!bleOk) return;
+  static uint8_t seq = 0;
+  uint32_t ahora = millis();
+  bool fresco = rDato && ahora - rDato < 10000;
+  bool finReciente = rCargaFin && ahora - cFin < 30UL * 60000;
+  uint8_t f = (encontrada >= 0 ? 1 : 0) | (fresco && rCargando ? 2 : 0) | (servidor.getConnectedCount() > 0 ? 4 : 0) | (finReciente ? 8 : 0) | (fresco ? 16 : 0);
+  int16_t kw = (int16_t)(rV * rA / 100.0f), a10 = (int16_t)(rA * 10);
+  uint16_t v10 = (uint16_t)(rV * 10), kwh = (uint16_t)(cKwh * 100), mins = cIni ? (uint16_t)(((rCargaFin ? cFin : ahora) - cIni) / 60000) : 0;
+  uint8_t p[18] = {'J', 1, f, (uint8_t)(rSoc < 0 ? 255 : rSoc * 2), (uint8_t)kw, (uint8_t)(kw >> 8), (uint8_t)v10, (uint8_t)(v10 >> 8),
+                   (uint8_t)a10, (uint8_t)(a10 >> 8), (uint8_t)(r12 * 10), (uint8_t)kwh, (uint8_t)(kwh >> 8), (uint8_t)mins, (uint8_t)(mins >> 8),
+                   (uint8_t)(cSoc0 < 0 ? 255 : cSoc0 * 2), seq++, (uint8_t)(rDato ? min(255UL, (unsigned long)(ahora - rDato) / 1000) : 255)};
+  BLEAdvertisementData ad; ad.setFlags(BLEAdvFlag::GeneralDisc | BLEAdvFlag::BrEdrNotSupported); ad.setManufacturerData(0xFFFF, p, sizeof p);
+  BLEAdvertisementData sr; sr.addServiceUUID(SVC); sr.setName("JAC-CAN");
+  BLEAdvertising adv = BLE.getAdvertising();
+  adv.stop(); adv.setAdvertisementData(ad); adv.setScanResponseData(sr); adv.start();
+}
+
 static void iniciarBle() {
   BLE.setMTU(247);
   BTStatus st = BLE.begin("JAC-CAN");
@@ -91,8 +149,8 @@ static void iniciarBle() {
     Serial.printf("BLE: suscrito=%d mtu=%u\n", (int)suscrito, (unsigned)mtu);
   });
   server.start();
-  BLEAdvertising adv = BLE.getAdvertising();
-  adv.addServiceUUID(SVC); adv.setName("JAC-CAN"); adv.start();
+  server.advertiseOnDisconnect(true);
+  bleOk = true; anunciar();
   Serial.println("BLE listo: JAC-CAN");
 }
 
@@ -198,6 +256,7 @@ static void recibir(void*) {
   for (;;) {
     if (twai_receive(&m, pdMS_TO_TICKS(100)) != ESP_OK) { vTaskDelay(1); continue; }
     tramas++; ultimaRx = millis(); int k = anotar(m.identifier);
+    if (m.data_length_code == 8) descifrar(m.identifier, m.data);
     uint8_t dlc = m.data_length_code > 8 ? 8 : m.data_length_code; uint32_t ahora = millis();
     if (k >= 0) {
       if (ultMs[k] && ultDlc[k] == dlc && !memcmp(ultDatos[k], m.data, dlc) && ahora - ultMs[k] < 1000) continue;
@@ -229,6 +288,7 @@ void setup() {
     if (iniciar(velDormida)) { uint32_t t0 = millis(); twai_message_t m; while (millis() - t0 < 1500) if (twai_receive(&m, pdMS_TO_TICKS(50)) == ESP_OK) ok++; parar(); }
     if (ok < 5) dormir(velDormida);
   }
+  dormidoS = 0;
   if (psramFound()) { ANILLO = 450000; anillo = (Trama*)ps_malloc(ANILLO * sizeof(Trama)); }
   if (!anillo) { ANILLO = 4096; anillo = (Trama*)malloc(ANILLO * sizeof(Trama)); }
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
@@ -292,10 +352,32 @@ static void buscar() {
   Serial.println("Buscar: fin");
 }
 
+// Prueba de los sensores de la protoboard 2 (21-dic, "i2c" por USB): busca en el bus I2C (D4 = SDA, D5 = SCL) y lee
+// el identificador de cada uno: ADXL345 0x53 (reg 0x00 = 0xE5), BMP280 0x76/0x77 (reg 0xD0 = 0x58; 0x60 = BME280),
+// MPU6050/GY-521 0x68/0x69 (reg 0x75 = 0x68). Solo lee.
+static int leeReg(uint8_t dir, uint8_t reg) {
+  Wire.beginTransmission(dir); Wire.write(reg); if (Wire.endTransmission(false)) return -1;
+  if (Wire.requestFrom((int)dir, 1) != 1) return -1; return Wire.read();
+}
+static void pruebaI2C() {
+  Wire.begin(5, 6, 100000);
+  int n = 0;
+  for (uint8_t a = 1; a < 127; a++) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { Serial.printf("I2C: responde 0x%02X\n", a); n++; } }
+  Serial.printf("I2C: %d dispositivos\n", n);
+  int v;
+  v = leeReg(0x53, 0x00); Serial.printf("ADXL345 (0x53): id 0x%02X %s\n", v & 0xFF, v == 0xE5 ? "OK" : (v < 0 ? "no responde" : "id inesperado"));
+  for (uint8_t a : {0x76, 0x77}) { v = leeReg(a, 0xD0); if (v >= 0) Serial.printf("BMP280 (0x%02X): id 0x%02X %s\n", a, v, v == 0x58 ? "OK (BMP280)" : v == 0x60 ? "OK (es BME280)" : "id inesperado"); }
+  if (leeReg(0x76, 0xD0) < 0 && leeReg(0x77, 0xD0) < 0) Serial.println("BMP280: no responde");
+  for (uint8_t a : {0x68, 0x69}) { v = leeReg(a, 0x75); if (v >= 0) Serial.printf("GY-521 (0x%02X): WHO_AM_I 0x%02X %s\n", a, v, v == 0x68 ? "OK" : "clon (id distinto, puede andar igual)"); }
+  if (leeReg(0x68, 0x75) < 0 && leeReg(0x69, 0x75) < 0) Serial.println("GY-521: no responde");
+  Serial.println("I2C: fin");
+}
+
 void loop() {
   web.handleClient();
+  { static uint32_t ultAnuncio = 0; if (millis() - ultAnuncio > 2000) { ultAnuncio = millis(); anunciar(); } }
   if (Serial.available() && Serial.peek() == 'b') { Serial.readStringUntil('\n'); buscar(); }
-  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); }
+  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); else if (c == "i2c") pruebaI2C(); }
   if (encontrada < 0) {
     for (int i = 0; i < 4 && encontrada < 0; i++) {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);

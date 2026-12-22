@@ -609,8 +609,13 @@ class Guard(
             " · mensaje a ladrones ${if (messageOn) "activo" else "apagado"}" +
             // 10-dic: diagnóstico del enlace con el Moto y de lo que ve en el tablero
             " · enlace en vivo: " + (live?.diag() ?: "apagado") + " · Bluetooth ${if (ctx.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled == true) "encendido" else "APAGADO"}" +
-            " · tablero: banderas ${Vision.flags} (16 lo ve, 32 lee, 64 anda)"
+            " · tablero: banderas ${Vision.flags} (16 lo ve, 32 lee, 64 anda)" +
+            (sondaTexto?.let { " · sonda CAN: " + runCatching { it() }.getOrDefault("?") } ?: "")
     }
+    /** Resumen de la sonda CAN para "estado" (22-dic). */
+    @Volatile var sondaTexto: (() -> String)? = null
+    /** Mensaje al Moto con su cola (22-dic: resumen de carga de la sonda). */
+    fun toMoto(type: String, fields: JSONObject) { notifyMoto(type, fields) }
 
     // ---------- Modo robo ----------
     private var robberyThread: Thread? = null
