@@ -100,11 +100,61 @@ object Sonda {
             }
         }
         thread(name = "sonda-carga", isDaemon = true) {
-            while (activo) { runCatching { Thread.sleep(30_000) }; runCatching { revisarCarga() } }
+            while (activo) { runCatching { Thread.sleep(30_000) }; runCatching { revisarCarga() }; runCatching { revisar12V() } }
         }
         thread(name = "sonda-drive", isDaemon = true) {
             while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() }; runCatching { enviarDetenido() } }
         }
+    }
+
+    // ------------------------------------------------------------ batería de 12 V (22-dic, pedido del usuario)
+    // 0x210 b7 ÷10 = voltaje de la batería de 12 V (0x618 b3 lo repite; en las capturas 12,7–13,4 V con el auto despierto,
+    // el DC-DC la carga). Bajo 12,2 V en promedio por 1 min con el auto despierto = el DC-DC no la está cargando y está
+    // baja: aviso insistente (no se puede descartar, vuelve a sonar cada 5 min) hasta que pase de 12,8 V por 2 min.
+    // Manejando suena una sola vez (nada que distraiga); al detenerse vuelve a insistir.
+    // Con el auto apagado la sonda duerme y no ve nada: para eso falta el divisor de 12 V en D0 de la sonda.
+    @Volatile var v12 = 0.0; private set
+    @Volatile private var v12At = 0L
+    @Volatile private var v12Suma = 0.0; @Volatile private var v12N = 0
+    private var bajaDesde = 0L; private var okDesde = 0L; private var avisadoMs = 0L; private var avisando = false
+    private const val CH_12V = "bateria12v"; private const val TAG_12V = "bateria_12v"
+
+    private fun revisar12V() {
+        val c = ctx ?: return
+        val ahora = System.currentTimeMillis()
+        val n = v12N; val prom = if (n > 0) v12Suma / n else 0.0
+        v12Suma = 0.0; v12N = 0
+        if (n == 0 || !fresco(v12At)) { bajaDesde = 0L; okDesde = 0L; return }
+        c.getSharedPreferences("sonda", 0).edit().putFloat("v12", prom.toFloat()).putLong("v12_ms", ahora).apply()
+        if (prom < 12.2) { okDesde = 0L; if (bajaDesde == 0L) bajaDesde = ahora } else bajaDesde = 0L
+        if (prom >= 12.8) { if (okDesde == 0L) okDesde = ahora } else okDesde = 0L
+        if (bajaDesde > 0 && ahora - bajaDesde >= 60_000) {
+            val repetir = !avisando || (!Drive.active && ahora - avisadoMs >= 5 * 60_000L)
+            if (repetir) {
+                aviso12V(c, prom, sonar = !avisando || !Drive.active)
+                if (!avisando) runCatching { Events.init(c); Events.add("batería de 12 V baja: %.1f V".format(prom)) }
+                avisando = true; avisadoMs = ahora
+            }
+        }
+        if (avisando && okDesde > 0 && ahora - okDesde >= 120_000) {
+            avisando = false
+            c.getSystemService(android.app.NotificationManager::class.java).cancel(TAG_12V, 4243)
+            runCatching { Events.init(c); Events.add("batería de 12 V recuperada: %.1f V".format(prom)) }
+        }
+    }
+
+    private fun aviso12V(c: Context, v: Double, sonar: Boolean) {
+        val nm = c.getSystemService(android.app.NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_12V) == null) nm.createNotificationChannel(
+            android.app.NotificationChannel(CH_12V, "Batería de 12 V baja", android.app.NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true); vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 600) })
+        val t = "🔋 Batería de 12 V baja: %.1f V".format(v)
+        val txt = "El auto no la está cargando. Déjalo encendido (READY) o enchúfalo para que el DC-DC la cargue; " +
+            "si sigue bajando, revisa la batería de 12 V. El aviso se borra solo cuando pase de 12,8 V."
+        val n = android.app.Notification.Builder(c, CH_12V).setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle(t).setContentText(txt).setStyle(android.app.Notification.BigTextStyle().bigText(txt))
+            .setOngoing(true).setOnlyAlertOnce(!sonar).setCategory(android.app.Notification.CATEGORY_ALARM).build()
+        nm.notify(TAG_12V, 4243, n)
     }
 
     // ------------------------------------------------------------ cargas (20-dic, pedido del usuario)
@@ -278,6 +328,7 @@ object Sonda {
                     0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0
                         if (cargaIni > 0 && batAt > 0 && ahora - batAt < 5_000 && ampV < 0) cargaKwh += -voltV * ampV / 1000 * (ahora - batAt) / 3_600_000.0
                         batAt = ahora }
+                    0x210 -> { val x = u(7) / 10.0; if (x > 5) { v12 = x; v12At = ahora; v12Suma += x; v12N++ } }
                     0x013 -> { cargaA = (u(6) * 256 + u(7)) * 0.01; cargaAt = ahora }
                 }
                 ultimaSec = sec
