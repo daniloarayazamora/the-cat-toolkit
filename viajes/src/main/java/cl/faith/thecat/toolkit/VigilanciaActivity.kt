@@ -252,7 +252,7 @@ class VigilanciaActivity : Activity() {
         }
 
         // Mantenimiento: plegado
-        btn(if (more) "▲ Menos" else "▼ Más… (actualizar, pantalla, táctil, calibrar cámara)") { more = !more; render() }
+        btn(if (more) "▲ Menos" else "▼ Más… (actualizar, hibernar, pantalla, táctil, calibrar cámara)") { more = !more; render() }
         if (more) {
             btn("⬇ Buscar versión nueva del Sidekick en Drive") { send("camactualizar", done = "Pedido: el resultado llega como aviso") }
             btn("💡 Ver la pantalla del Sidekick 5 min (cámara)") { send("campantalla", JSONObject().put("arg", "ver 5"), "Pantalla del Sidekick encendida 5 min") }
@@ -291,6 +291,15 @@ class VigilanciaActivity : Activity() {
                     .setNeutralButton("Solo la app") { _, _ -> go("app") }
                     .setNegativeButton("Cancelar", null).show()
             }
+            // 22-dic (pedido del usuario): "para una emergencia, apagar el Sidekick desde internet" (Android no deja apagarlo:
+            // hiberna con todo apagado menos los datos para órdenes; despierta con la orden o al enchufarlo)
+            btn("💤 Hibernar el Sidekick (emergencia)…") {
+                android.app.AlertDialog.Builder(this).setTitle("Hibernar el Sidekick")
+                    .setMessage("Apaga Bluetooth, Wi-Fi, cámara, GPS, sensores y voz: no graba ni vigila con movimiento. Solo quedan los datos móviles para recibir órdenes.\n\nDespierta con «Despertar el Sidekick» o al enchufarlo.")
+                    .setPositiveButton("Hibernar") { _, _ -> send("hibernar", done = "Pedido: la confirmación llega como aviso.") }
+                    .setNegativeButton("Cancelar", null).show()
+            }
+            btn("☀ Despertar el Sidekick") { send("despertar", done = "Pedido: la confirmación llega como aviso.") }
             btn("🔋 Batería según el Sidekick") { Toast.makeText(this, Vigilancia.syncFromSidekick(this), Toast.LENGTH_LONG).show() }
         }
 

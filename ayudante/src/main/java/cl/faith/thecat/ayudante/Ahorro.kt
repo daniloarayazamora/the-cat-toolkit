@@ -39,8 +39,30 @@ class Ahorro(private val ctx: Context, private val log: (String) -> Unit) {
         parked = true; log("ahorro: estacionado a la fuerza por $min min (prueba)"); btOff()
     }
 
+    /**
+     * Hibernar (22-dic, pedido del usuario: "para una emergencia, apagar el Sidekick desde internet"; Android no deja
+     * apagarlo): Bluetooth, Wi-Fi, cámara, GPS, sensores y voz apagados; solo quedan los datos móviles para recibir
+     * órdenes. No despierta con movimiento ni con otras órdenes: solo con la orden "despertar" o al enchufarlo.
+     * Queda guardado: sigue hibernado aunque se reinicie.
+     */
+    val hibernado get() = prefs.getBoolean("hibernado", false)
+    fun hibernar() {
+        prefs.edit().putBoolean("hibernado", true).apply()
+        parked = true; btOff()
+        @Suppress("DEPRECATION") runCatching { wifi?.setWifiEnabled(false) }
+        log("ahorro: HIBERNADO (solo datos móviles; despierta con la orden despertar o al enchufarlo)")
+    }
+    fun despertar(why: String) {
+        if (!hibernado) return
+        prefs.edit().putBoolean("hibernado", false).apply()
+        log("ahorro: sale de la hibernación ($why)")
+        wokeAt = 0L; wake(why)
+        wifiOn(why)
+    }
+
     /** Orden, foto pedida, alarma: todo despierto por 10 min. */
     fun wake(why: String) {
+        if (hibernado) return
         wokeAt = System.currentTimeMillis(); forcedUntil = 0L
         if (parked) { parked = false; log("ahorro: despierto ($why)"); btOn() }
         if (prefs.getBoolean("wifi_apagado", false)) wifiOn(why)
@@ -49,6 +71,7 @@ class Ahorro(private val ctx: Context, private val log: (String) -> Unit) {
     /** Cada ~15 s desde la pantalla. */
     fun tick(motionAt: Long, plugged: Boolean, linked: Boolean, recording: Boolean, robbery: Boolean) {
         val now = System.currentTimeMillis()
+        if (hibernado) { if (plugged) despertar("enchufado") else { parked = true; btOff(); return } }
         if (now < forcedUntil) return
         if (linked) linkedAt = now
         if (plugged || robbery || recording) wokeAt = maxOf(wokeAt, now - 9 * 60_000L)   // nada de ahorro mientras tanto

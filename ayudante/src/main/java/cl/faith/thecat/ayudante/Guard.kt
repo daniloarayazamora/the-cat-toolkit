@@ -59,6 +59,8 @@ class Guard(
     @Volatile var onWake: ((String) -> Unit)? = null
     /** Prueba del modo estacionado (orden "estacionar <min>"). */
     @Volatile var onPark: ((Int) -> Unit)? = null
+    /** Hibernar (true) / despertar (false) por orden (22-dic); devuelve el texto para el Moto. */
+    @Volatile var onHibernate: ((Boolean) -> String)? = null
     /** Hay red sin cobro (Wi-Fi): los informes esperan a tenerla. */
     @Volatile var cheapNet: () -> Boolean = { true }
     /** Medir luz y foco sobre esta zona (la cámara). */
@@ -530,6 +532,10 @@ class Guard(
                 ?: notifyMoto("info", JSONObject().put("texto", "No pude obtener la ubicación (sin GPS)."))
             "audio" -> evidence("Audio pedido", withAudio = true, photos = false)
             "consola" -> consola(j.optString("arg"), j.optString("id"))
+            "hibernar", "despertar" -> {
+                val txt = runCatching { onHibernate?.invoke(j.optString("t") == "hibernar") }.getOrNull() ?: "no pude"
+                notifyMoto("info", JSONObject().put("texto", txt))
+            }
             "estacionar" -> runCatching { onPark?.invoke(j.optString("arg").toIntOrNull() ?: 5) }
             "autohold" -> log(AutoHold.setCal(ctx, j.optString("arg")))
             "zona" -> { videoZone(j.optString("arg")); log("zona del tablero: " + (Tablero.pinned(ctx)?.toString() ?: "automática")) }

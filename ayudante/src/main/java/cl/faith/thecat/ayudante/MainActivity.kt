@@ -146,6 +146,9 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     /** En pausa (en la casa, por ejemplo): no graba ni habla; vuelve sola a las 12 h. La alarma sigue vigilando. */
     private val paused get() = System.currentTimeMillis() < prefs.getLong("pausa_hasta", 0)
+    /** Hibernado por orden (22-dic, ver [Ahorro.hibernar]): ni grabador, ni cámara, ni voz. */
+    private val hibernado get() = getSharedPreferences("ahorro", 0).getBoolean("hibernado", false)
+    private var wasHibernado = false
 
     private fun pause() {
         prefs.edit().putLong("pausa_hasta", System.currentTimeMillis() + 12 * 3600_000L).apply()
@@ -157,7 +160,7 @@ class MainActivity : Activity() {
 
     private fun resume() {
         prefs.edit().putLong("pausa_hasta", 0).apply()
-        rec.startAuto()
+        if (!hibernado) rec.startAuto()
         log("pausa: reanudado")
         updatePauseUi()
     }
@@ -575,6 +578,9 @@ class MainActivity : Activity() {
                 // Un error del ahorro nunca debe botar la app (4-dic: sin permiso de Wi-Fi la cerraba y quedaba sin órdenes)
                 if (::ahorro.isInitialized) runCatching { ahorro.tick(rec.lastMotionAt, battery().second, jac.connected || guard.live?.connected == true, rec.active, guard.robbery) }
                     .onFailure { log("ahorro: $it") }
+                // Salió de la hibernación al enchufarlo: vuelve el grabador
+                if (wasHibernado && !hibernado && !paused) rec.startAuto()
+                wasHibernado = hibernado
                 // Estacionado: sin Bluetooth (jac.ensure lo prendería)
                 if (!parked) startJac().also { jac.ensure() }
                 // Cámara solo cuando hace falta (4-dic, pedido del usuario): en viaje, en pruebas/calibración o al pedir
@@ -727,7 +733,7 @@ class MainActivity : Activity() {
         if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
         startJac()
         startForegroundService(Intent(this, KeepAlive::class.java))
-        if (!paused) rec.startAuto()   // graba solo cuando el auto se mueve (salvo en pausa)
+        if (!paused && !hibernado) rec.startAuto()   // graba solo cuando el auto se mueve (salvo en pausa o hibernado)
         updatePauseUi()
         guard.statusSink = { jac.setStatus(it) }
         // Se abre después (hilo "vivo" de Guard, a los 8 s): dos servidores Bluetooth abiertos a la vez se pisan y quedaba
@@ -767,6 +773,18 @@ class MainActivity : Activity() {
         guard.cheapNet = { runCatching { ahorro.unmetered() }.getOrDefault(false) }
         guard.onWake = { why -> runCatching { ahorro.wake(why) } }
         guard.onPark = { min -> runCatching { ahorro.forcePark(min) } }
+        guard.onHibernate = { on ->
+            if (on) {
+                ahorro.hibernar(); wasHibernado = true
+                runOnUiThread { rec.stopAuto(); tts?.stop(); if (prueba.active) stopTest(); runCatching { cam.close() }; Kiosk.screenOff(this) }
+                "Sidekick hibernado: Bluetooth, Wi-Fi, cámara, GPS, sensores y voz apagados; solo datos para órdenes. Despierta con «Despertar» o al enchufarlo."
+            } else if (!hibernado) "El Sidekick no estaba hibernado."
+            else {
+                ahorro.despertar("orden despertar"); wasHibernado = false
+                runOnUiThread { if (!paused) rec.startAuto() }
+                "Sidekick despierto: vuelve todo (Bluetooth, Wi-Fi, grabador)."
+            }
+        }
         Thread { runCatching { ahorro.trimApps() }.onFailure { log("ahorro: apps ($it)") } }.start()
         runCatching { Portero.vibrateOnly(this, ::log) }
         // 7-dic (pedido del usuario): sin confirmación: apenas baja y se verifica (sha256), se instala sola, ande o no el
@@ -951,7 +969,7 @@ class MainActivity : Activity() {
 
     private fun closeUpdate() = runOnUiThread {
         updatePanel?.let { root.removeView(it) }; updatePanel = null
-        if (!paused) rec.startAuto()
+        if (!paused && !hibernado) rec.startAuto()
     }
 
     private fun installUpdate(r: Updater.Ready) {
