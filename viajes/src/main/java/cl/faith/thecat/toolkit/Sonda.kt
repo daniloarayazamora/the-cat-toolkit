@@ -104,7 +104,7 @@ object Sonda {
             while (activo) { runCatching { Thread.sleep(30_000) }; runCatching { revisarCarga() }; runCatching { revisar12V() } }
         }
         thread(name = "sonda-drive", isDaemon = true) {
-            while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() }; runCatching { enviarDetenido() } }
+            while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() } }
         }
     }
 
@@ -222,14 +222,7 @@ object Sonda {
         Events.add("carga registrada por el Sidekick: %.2f kWh, %s → %s %%".format(k, p0, p1) + if (previa != null) " (completa la que empezó el Moto)" else "")
     }
 
-    /** Detenido o cargando (sin manejo activo), ABRP recibe el % y la potencia del CAN cada 2 min. */
-    private fun enviarDetenido() {
-        if (Drive.active || !Abrp.configured()) return
-        val s = soc ?: return
-        val r = Abrp.send(Abrp.buildTlm(System.currentTimeMillis() / 1000, null, null, null, null, null, soc = s,
-            charging = cargando == true, powerKw = potenciaKw, voltage = voltaje, current = corriente))
-        if (r != "ok") Log.w(TAG, "ABRP: $r")
-    }
+    // 22-dic (pedido del usuario): a ABRP solo manejando (Drive); detenido o cargando ya no se manda nada.
 
     @Synchronized private fun escribir(l: String) {
         val ahora = System.currentTimeMillis()

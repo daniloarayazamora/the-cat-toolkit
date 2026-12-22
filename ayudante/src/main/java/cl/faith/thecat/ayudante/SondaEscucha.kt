@@ -9,9 +9,6 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.location.LocationManager
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
 import kotlin.concurrent.thread
 
 /**
@@ -22,10 +19,10 @@ import kotlin.concurrent.thread
  * Bluetooth y que solo despierta a la app cuando aparece la sonda (con el auto apagado la sonda duerme y no anuncia:
  * el Sidekick no gasta nada esperando).
  *
- * Si el anuncio dice que el Moto está conectado, el Toolkit hace todo y aquí no se hace nada. Si no:
- *  - cada 2 min, el %, la potencia, V, A y si carga van a ABRP por los datos móviles;
- *  - al terminar una carga, el resumen (inicio, fin, kWh, % de entrada y salida, lugar) va al Moto, que la registra
+ * Si el anuncio dice que el Moto está conectado, el Toolkit hace todo y aquí no se hace nada. Si no, al terminar una
+ * carga, el resumen (inicio, fin, kWh, % de entrada y salida, lugar) va al Moto, que la registra
  *    (evita duplicados si él también vio parte de la carga).
+ * A ABRP no se manda nada (22-dic, pedido del usuario: solo manejando, lo hace el Toolkit).
  * Hibernado: nada (el ahorro apaga el Bluetooth).
  */
 class SondaEscucha(
@@ -42,7 +39,6 @@ class SondaEscucha(
     @Volatile var ultimo: Resumen? = null; private set
     @Volatile private var escaneando = false
     @Volatile private var activo = false
-    private var ultimoAbrp = 0L
     private val prefs = ctx.getSharedPreferences("sonda", 0)
 
     private val cb = object : ScanCallback() {
@@ -118,12 +114,6 @@ class SondaEscucha(
         val r = ultimo ?: return
         val ahora = System.currentTimeMillis()
         if (ahora - r.ms > 90_000 || r.moto) return            // sin anuncio reciente, o el Moto está a cargo
-        // ABRP cada 2 min
-        if (r.fresco && r.soc != null && ahora - ultimoAbrp >= 120_000) {
-            ultimoAbrp = ahora
-            val res = abrp(r)
-            if (res != "ok") log("sonda: ABRP $res")
-        }
         // Fin de carga: el resumen al Moto (una vez por carga)
         if (r.cargaFin && r.min > 0) {
             val fin = r.ms - 120_000L                           // la sonda la da por terminada a los 2 min sin cargar
@@ -148,20 +138,4 @@ class SondaEscucha(
             .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
             ?.let { it.latitude to it.longitude }
     }.getOrNull()
-
-    private fun abrp(r: Resumen): String {
-        val key = BuildConfig.ABRP_API_KEY; val token = BuildConfig.ABRP_TOKEN
-        if (key.isEmpty() || token.isEmpty()) return "sin clave o token"
-        val t = JSONObject().put("utc", System.currentTimeMillis() / 1000).put("soc", r.soc)
-            .put("is_charging", if (r.cargando) 1 else 0).put("power", Math.round(r.kw * 10) / 10.0)
-            .put("voltage", Math.round(r.v * 10) / 10.0).put("current", Math.round(r.a * 10) / 10.0)
-        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
-        val c = URL("https://api.iternio.com/1/tlm/send?api_key=${enc(key)}&token=${enc(token)}&tlm=${enc(t.toString())}").openConnection() as HttpURLConnection
-        return try {
-            c.connectTimeout = 10_000; c.readTimeout = 10_000; c.requestMethod = "POST"
-            val code = c.responseCode
-            val body = (if (code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.readText().orEmpty()
-            if (code in 200..299 && runCatching { JSONObject(body).optString("status") }.getOrNull() == "ok") "ok" else "HTTP $code ${body.take(80)}"
-        } catch (e: Exception) { "sin conexión: ${e.message}" } finally { c.disconnect() }
-    }
 }

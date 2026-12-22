@@ -591,7 +591,7 @@ object Drive {
         saveCalibration()
         engine = null
         state = null
-        horizon = null; hints = emptyList(); hintLock.clear(); horizonOdoM = 0.0; horizonGapM = null; horizonReason = "esperando GPS"; lastAhead = emptyList(); recent.clear(); abrpOk = null
+        horizon = null; hints = emptyList(); hintLock.clear(); horizonOdoM = 0.0; horizonGapM = null; horizonReason = "esperando GPS"; lastAhead = emptyList(); recent.clear(); abrpOk = null; abrpSocEnviado = false
         lastStopWall = System.currentTimeMillis()
         Log.i(TAG, "fin")
         Events.add("viaje terminó")
@@ -997,10 +997,14 @@ object Drive {
     private val abrpWorker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private var lastAbrpMs = 0L
     @Volatile private var abrpBusy = false
+    @Volatile private var abrpSocEnviado = false
 
     /** Cada 10 s con GPS reciente: ubicación, velocidad, altura y rumbo (y el % cuando exista) a ABRP. */
     private fun sendAbrp(e: DriveEngine, loc: Location?, wall: Long) {
-        if (loc == null || !Abrp.configured() || abrpBusy || wall - lastAbrpMs < Abrp.EVERY_MS) return
+        // 22-dic (pedido del usuario): al empezar el viaje, apenas la sonda da su primer %, se manda todo de inmediato
+        val primero = !abrpSocEnviado && Sonda.soc != null
+        if (loc == null || !Abrp.configured() || abrpBusy || (!primero && wall - lastAbrpMs < Abrp.EVERY_MS)) return
+        if (primero) abrpSocEnviado = true
         lastAbrpMs = wall
         val tlm = Abrp.buildTlm(loc.time / 1000, loc.latitude, loc.longitude,
             loc.takeIf { it.hasSpeed() }?.let { it.speed * 3.6 },

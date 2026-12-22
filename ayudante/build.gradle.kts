@@ -47,8 +47,6 @@ android {
         buildConfigField("String", "FCM_API_KEY", localProp("firebase.apiKey"))
         buildConfigField("String", "FCM_SENDER", localProp("firebase.senderId"))
         buildConfigField("String", "FCM_APP_ID", localProp("firebase.appId.ayudante"))
-        buildConfigField("String", "ABRP_API_KEY", localProp("abrp.apiKey"))   // 22-dic: el Sidekick manda a ABRP sin el Moto
-        buildConfigField("String", "ABRP_TOKEN", localProp("abrp.token"))
         buildConfigField("String", "FCM_SA_EMAIL", "\"$saEmail\"")
         buildConfigField("String", "FCM_SA_KEY", "\"$saKey\"")
         buildConfigField("String", "WEBAPP_URL", "\"${webapp("url")}\"")

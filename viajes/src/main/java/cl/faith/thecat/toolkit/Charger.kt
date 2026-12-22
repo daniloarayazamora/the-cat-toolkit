@@ -785,14 +785,10 @@ object Charger {
         Log.i(TAG, "cargador recordado: %.2f kW".format(r * BATTERY_KWH / 100))
     }
 
-    private fun sendSoc(soc: Int, charging: Boolean, label: String) = Thread({
-        repeat(3) { i ->
-            val r = Abrp.send(Abrp.buildTlm(System.currentTimeMillis() / 1000, null, null, null, null, null, soc = soc, charging = charging))
-            Log.i(TAG, "ABRP $label $soc %: $r")
-            if (r == "ok") return@Thread
-            Thread.sleep(30_000L * (i + 1))
-        }
-    }, "abrp-soc").apply { isDaemon = true; start() }
+    // 22-dic (pedido del usuario): a ABRP solo manejando; el % de la casa y del cargador ya no se manda (al partir el viaje
+    // la sonda da el % real y Drive lo manda de inmediato)
+    private fun sendSoc(soc: Int, charging: Boolean, label: String) { Log.i(TAG, "ABRP: $label $soc % no se manda (solo manejando)") }
+
 
     /**
      * Carga no registrada, deducida (7-dic: el 6-dic llegó al Copec Voltex con 21 % y salió con 73 %, y no quedó en Cargas):
@@ -992,16 +988,7 @@ object Charger {
             estimatedSoc = s; return }
         Log.i(TAG, "auto lleno: carga terminada por el auto")
         markFull(c)
-        Thread({
-            // Hasta 5 intentos (sin internet un rato, por ejemplo)
-            repeat(5) { i ->
-                val r = Abrp.send(Abrp.buildTlm(System.currentTimeMillis() / 1000, null, null, null, null, null, soc = 100))
-                Log.i(TAG, "ABRP 100 %: $r")
-                if (r == "ok") { onFull?.invoke(); return@Thread }
-                Thread.sleep(60_000L * (i + 1))
-            }
-            onAlert?.invoke("ABRP sin el 100 %", "El auto se llenó pero no se pudo avisar a ABRP (sin internet o error).")
-        }, "abrp-lleno").apply { isDaemon = true; start() }
+        onFull?.invoke()   // 22-dic (pedido del usuario): a ABRP solo manejando, el lleno ya no se manda
     }
 
     /** Vuelve a iniciar la carga para comprobar el llenado: apagar y encender el interruptor (DP 18). */
