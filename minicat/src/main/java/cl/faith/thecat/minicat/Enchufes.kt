@@ -192,6 +192,7 @@ fun Enchufes.askToggle(a: android.app.Activity, pl: Enchufes.Plug, done: () -> U
     val on = pl.relay == false
     val what = pl.short.lowercase()
     val msg = if (on) "¿Encender el enchufe de la $what?"
+        else if (pl.inUse && what == "secadora") "La secadora está andando (${pl.watts?.toInt()} W): si le cortas el enchufe pierde el programa y no sigue (para pausarla usa su botón Inicio/Pausa). ¿Apagar igual?"
         else if (pl.inUse) "La $what está en uso (${pl.watts?.toInt()} W). ¿Apagar el enchufe igual?" else "¿Apagar el enchufe de la $what?"
     android.app.AlertDialog.Builder(a).setMessage(msg).setNegativeButton("No", null)
         .setPositiveButton(if (on) "Encender" else "Apagar") { _, _ ->

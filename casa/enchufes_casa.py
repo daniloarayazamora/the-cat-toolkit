@@ -66,8 +66,11 @@ def guardar_estado(e):
 def nube_dispositivos():
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     from tuya_nube import req, CFG   # copia de tools/tuya_nube.py
-    uid = req("GET", "/v1.0/devices/" + CFG["cargador"])["result"]["uid"]
-    return req("GET", f"/v1.0/users/{uid}/devices")["result"]
+    def res(r):   # 25-dic: el error de Tuya con su mensaje (antes salía solo "'result'")
+        if not r.get("success", "result" in r): raise RuntimeError(r.get("msg") or f"código {r.get('code')}")
+        return r["result"]
+    uid = res(req("GET", "/v1.0/devices/" + CFG["cargador"]))["uid"]
+    return res(req("GET", f"/v1.0/users/{uid}/devices"))
 
 def descubrir(e):
     devs = {}
@@ -111,6 +114,7 @@ def ciclo(e):
         return bool(v) and v.get("1", True) and v.get("19", 0) / 10 >= UMBRAL_W
     def w(k): return int((lect.get(k) or {}).get("19", 0) / 10)
     ahora = time.time()
+    informar(e, lect, ahora)
 
     # Secadora y cocina (18-dic, pedido del usuario: "es prioridad la secadora"). La secadora NUNCA se apaga. Si está
     # andando y enchufan la cocina, se apaga la COCINA y se avisa al Toolkit (Firebase) y a los Mini Cat que estén en la
@@ -173,6 +177,42 @@ def ciclo(e):
         avisar("Carga reanudada", "La secadora y la cocina están libres: volví a encender el cargador.")
     except Exception as x: log(f"enchufes libres, no pude reanudar la carga ({x})")
 
+# 25-dic (pedido del usuario, Domótica): cada 10 min se informa al Toolkit (Firebase "casa_enchufes", sin aviso) y a los
+# Mini Cat de la casa (UDP firmado, "enchufes") que esta regla está viva, cómo está la nube de Tuya y los kWh de hoy de la
+# secadora y la cocina (potencia × tiempo entre lecturas; huecos de más de 2 min no se cuentan).
+INFORME_S = 600
+
+def informar(e, lect, ahora):
+    hoy = time.strftime("%Y-%m-%d", time.localtime(ahora))
+    k = e.setdefault("kwh", {})
+    if k.get("dia") != hoy: e["kwh"] = k = {"dia": hoy}
+    dt = ahora - e.get("lectura_t", ahora); e["lectura_t"] = ahora
+    if 0 < dt <= 120:
+        for n in (SECADORA, COCINA):
+            v = lect.get(n)
+            if v and v.get("1", True): k[n] = round(k.get(n, 0) + v.get("19", 0) / 10 * dt / 3.6e6, 4)
+    e["ok_t"] = ahora
+    if ahora - e.get("informado_t", 0) < INFORME_S: return
+    e["informado_t"] = ahora
+    datos = {"ok": int(ahora * 1000), "nube": e.get("nube", "ok"), "dia": hoy,
+             "kwh": {n: round(k.get(n, 0), 3) for n in (SECADORA, COCINA)}}
+    try:
+        sys.path.insert(0, os.path.join(HOME, "autoinfo/tools"))
+        import orden_sidekick as o
+        o.send("avisos", *o.pack("casa_enchufes", datos))
+    except Exception as x: log(f"informe al Moto: {x}")
+    try:
+        import base64, hashlib, hmac, socket
+        props = dict(l.strip().split("=", 1) for l in open(os.path.join(HOME, "autoinfo/local.properties")) if "=" in l and not l.startswith("#"))
+        clave = base64.b64decode(props["minicat.shareKey"])
+        m = json.dumps({"t": "enchufes", **datos, "ts": int(ahora * 1000)}, ensure_ascii=False)
+        cuerpo = json.dumps({"m": m, "s": hmac.new(clave, m.encode(), hashlib.sha256).digest()[:12].hex()}).encode()
+        try: ips = list(json.load(open(os.path.join(HOME, "casa/vigilancia.json"))).get("presentes", {}))
+        except Exception: ips = []
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+            for ip in ips: u.sendto(cuerpo, (ip, MINICAT_PUERTO))
+    except Exception as x: log(f"informe a Mini Cat: {x}")
+
 def main():
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     e = leer_estado()
@@ -187,6 +227,15 @@ def main():
                 except Exception as x:
                     log(f"nube de Tuya: {x} (sigo por la red local con las llaves guardadas)")
                     e["descubierto"] = time.time() - 86400 + 6 * 3600
+                    vencida = "expired" in str(x).lower()
+                    e["nube"] = "vencida" if vencida else "error"
+                    # 25-dic (pedido del usuario): si vence la suscripción, aviso una vez al día
+                    if vencida and time.time() - e.get("aviso_nube_t", 0) > 86400:
+                        e["aviso_nube_t"] = time.time()
+                        avisar_todos("⚠ Venció la nube de Tuya", "En la casa todo sigue por la red local, pero fuera de casa no se ven "
+                                     "ni controlan los enchufes ni el cargador. Renuévala gratis en iot.tuya.com → Cloud → tu proyecto → "
+                                     "IoT Core → Extend Trial Period.")
+                else: e["nube"] = "ok"
             ciclo(e)
         except Exception as x: log(f"error: {x}")
         guardar_estado(e)

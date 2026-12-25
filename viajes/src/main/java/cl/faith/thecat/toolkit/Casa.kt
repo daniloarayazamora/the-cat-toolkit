@@ -38,12 +38,15 @@ object Casa {
     fun modo(c: Context) = p(c).getString("modo", "auto")!!
     fun setModo(c: Context, m: String) { p(c).edit().putString("modo", m).apply(); kotlin.concurrent.thread { latido(c) } }
     fun estado(c: Context): JSONObject? = p(c).getString("estado", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
+    fun enchufes(c: Context): JSONObject? = p(c).getString("enchufes", null)?.let { runCatching { JSONObject(it) }.getOrNull() }
     fun fotos(c: Context): JSONArray = runCatching { JSONArray(p(c).getString("fotos", "[]")) }.getOrDefault(JSONArray())
 
     /** Mensaje de la casa por Firebase; true si era de la casa. */
     fun onMessage(c: Context, j: JSONObject): Boolean {
         when (j.optString("t")) {
             "casa_estado" -> { p(c).edit().putString("estado", j.put("recibido", System.currentTimeMillis()).toString()).apply(); return true }
+            // 25-dic: informe de la regla de enchufes de la casa cada 10 min (vivo, nube de Tuya, kWh de hoy) → Domótica
+            "casa_enchufes" -> { p(c).edit().putString("enchufes", j.put("recibido", System.currentTimeMillis()).toString()).apply(); return true }
             "casa_foto", "casa_mov" -> {
                 val a = fotos(c); a.put(JSONObject().put("url", j.optString("url")).put("hora", j.optString("hora_txt"))
                     .put("ts", j.optLong("ts")).put("mov", j.optString("t") == "casa_mov"))

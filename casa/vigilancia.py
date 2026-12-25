@@ -99,13 +99,16 @@ def revisar_ordenes(e, log):
                 try: _post({"papelera": {"id": i}})
                 except Exception: pass
             return
-        if orden in ("llamar", "colgar"):
+        if orden in ("llamar", "colgar", "teleon", "teleoff"):   # 25-dic: prender/apagar la tele desde Domótica
             ts2 = str(int(time.time() * 1000))
             req = urllib.request.Request("http://127.0.0.1:8093/" + orden, data=b"", method="POST", headers={
                 "X-Ts": ts2, "X-Firma": hmac.new(CLAVE, f"tele.{ts2}".encode(), hashlib.sha256).digest()[:12].hex()})
             try: r = urllib.request.urlopen(req, timeout=15).read().decode()
             except Exception as x: r = str(x)
             log(f"orden del Toolkit: {orden} → {r[:80]}")
+            if orden.startswith("tele"):
+                try: moto("casa", {"texto": "📺 " + json.loads(r).get("msg", r)})
+                except Exception: pass
             for i in hechas:
                 try: _post({"papelera": {"id": i}})
                 except Exception: pass

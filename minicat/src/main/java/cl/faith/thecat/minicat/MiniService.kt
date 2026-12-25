@@ -106,7 +106,13 @@ class MiniService : Service() {
                         val m = j.getString("m")
                         if (ShareCrypto.sign(m) != j.optString("s")) return@runCatching
                         val a = org.json.JSONObject(m)
-                        if (a.optString("t") != "aviso" || kotlin.math.abs(System.currentTimeMillis() - a.optLong("ts")) > 10 * 60_000) return@runCatching
+                        if (kotlin.math.abs(System.currentTimeMillis() - a.optLong("ts")) > 10 * 60_000) return@runCatching
+                        // 25-dic: informe de la regla de enchufes de la casa (vivo, nube, kWh de hoy), sin notificación
+                        if (a.optString("t") == "enchufes") {
+                            getSharedPreferences("casa", MODE_PRIVATE).edit().putString("enchufes", a.put("recibido", System.currentTimeMillis()).toString()).apply()
+                            return@runCatching
+                        }
+                        if (a.optString("t") != "aviso") return@runCatching
                         nm.notify(ID_EVENT + 500, Notification.Builder(this, CH_EVENTS).setSmallIcon(R.drawable.ic_stat_cat)
                             .setContentTitle(a.optString("titulo")).setContentText(a.optString("texto"))
                             .setStyle(Notification.BigTextStyle().bigText(a.optString("texto"))).setAutoCancel(true).build())

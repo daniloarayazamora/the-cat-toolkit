@@ -212,5 +212,7 @@ class ChargerActivity : Activity() {
             isAllCaps = false; textSize = 17f; text = "📋 Cargas"
             setOnClickListener { startActivity(android.content.Intent(this@ChargerActivity, ChargesActivity::class.java)) }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (24 * resources.displayMetrics.density).toInt() })
+        // 25-dic: respaldo de la casa, nube de Tuya, consumo de hoy y tele
+        Domotica.bloque(this, list)
     }
 }

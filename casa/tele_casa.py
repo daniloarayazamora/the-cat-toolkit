@@ -5,6 +5,7 @@ siempre está prendido, puerto 8093:
 
   POST /video   (cuerpo = el video; X-Ts, X-Firma)   → lo guarda, prende la tele si hace falta y lo abre en ella
   POST /enlace  (cuerpo = URL;      X-Ts, X-Firma)   → YouTube en su app de la tele; otro enlace, en su navegador
+  POST /teleon, /teleoff                            → prender (Wake-on-LAN) o apagar la tele (Domótica, 25-dic)
   GET  /t/<token>/video.html, /t/<token>/v          → la página y el video para la tele (con rangos, para adelantar)
 
 Firma: HMAC-SHA256 con minicat.shareKey de "tele.<ts>" (12 bytes en hex), como las órdenes del Toolkit; ts en ms y
@@ -318,6 +319,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 msg = "recibido"
             elif self.path.startswith("/llamar"): msg = llamar()
             elif self.path.startswith("/colgar"): msg = colgar()
+            # 25-dic (Domótica del Toolkit): prender o apagar la tele
+            elif self.path.startswith("/teleon"): msg = "La tele se prendió" if despertar() else "La tele ya estaba prendida"
+            elif self.path.startswith("/teleoff"):
+                ws = tele.conectar(espera_enlace=10)
+                try: tele.pedir(ws, "ssap://system/turnOff")
+                finally: ws.close()
+                msg = "Tele apagada"; log("tele apagada (orden del Toolkit)")
             elif self.path.startswith("/enlace"):
                 url = self.rfile.read(n).decode().strip(); log(f"enlace: {url[:80]}")
                 msg = abrir_enlace(url)

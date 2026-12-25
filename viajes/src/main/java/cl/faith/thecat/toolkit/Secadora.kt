@@ -78,7 +78,7 @@ object Secadora {
                 // Le cortaron el enchufe andando (25-dic: apareció apagada sin saber quién fue)
                 e.putBoolean("corre", false).putLong("andando", 0L).putBoolean("avisado", true)
                 aviso("⚠ Se apagó el enchufe de la secadora", "Estaba andando y su enchufe quedó apagado a las ${hhmm.format(Date(parada))}. " +
-                    "Préndelo y reanúdala con Inicio/Pausa.")
+                    "Sin corriente pierde el programa: préndelo y vuelve a partirla.")
             } else if (now - parada >= PARADA_MS) {
                 val anduvo = parada - p.getLong("andando", parada)
                 e.putBoolean("corre", false).putLong("andando", 0L)

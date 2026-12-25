@@ -110,6 +110,20 @@ class MainActivity : Activity() {
             .apply { topMargin = (12 * d).toInt() })
         // 25-dic: reloj de la secadora (lectura de su pantalla o a mano), como en Domótica del Toolkit
         if (Secadora.plug() != null && Mini.onWifi(this)) Secadora.bloque(this, list, { touching = it }) { render() }
+        // 25-dic: respaldo de la casa y consumo de hoy (informe del teléfono de la casa cada 10 min, por el Wi-Fi)
+        getSharedPreferences("casa", MODE_PRIVATE).getString("enchufes", null)?.let { runCatching { org.json.JSONObject(it) }.getOrNull() }?.let { e ->
+            val mudo = (now - e.optLong("recibido")) / 60_000L
+            list.addView(TextView(this).apply {
+                textSize = 14f; alpha = 0.8f
+                text = buildString {
+                    append(if (mudo < 30) "🏠 Respaldo de la casa funcionando" else "⚠ Sin noticias del teléfono de la casa hace $mudo min")
+                    if (e.optString("nube") == "vencida") append(" · ☁ nube de Tuya vencida")
+                    e.optJSONObject("kwh")?.takeIf { e.optString("dia") == java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }?.let { k ->
+                        append(String.format(java.util.Locale("es", "CL"), "\n⚡ Hoy: secadora %.2f kWh · cocina %.2f kWh", k.optDouble("secadora", 0.0), k.optDouble("cocina", 0.0)))
+                    }
+                }
+            })
+        }
         list.addView(BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true
