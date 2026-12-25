@@ -179,7 +179,14 @@ def main():
     log("inicio")
     while True:
         try:
-            if time.time() - e.get("descubierto", 0) > 86400 or not e.get("devs"): descubrir(e)
+            # 25-dic: la nube de Tuya solo sirve para descubrir llaves; si falla (p. ej. "IoT Core service subscription
+            # has expired", desde el 19-dic) se sigue con las llaves guardadas por la red local y se reintenta en 6 h.
+            # Antes el error cortaba el ciclo entero y la regla de la secadora quedó muerta 6 días.
+            if time.time() - e.get("descubierto", 0) > 86400 or not e.get("devs"):
+                try: descubrir(e)
+                except Exception as x:
+                    log(f"nube de Tuya: {x} (sigo por la red local con las llaves guardadas)")
+                    e["descubierto"] = time.time() - 86400 + 6 * 3600
             ciclo(e)
         except Exception as x: log(f"error: {x}")
         guardar_estado(e)
