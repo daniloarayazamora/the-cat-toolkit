@@ -33,7 +33,7 @@ import kotlin.concurrent.thread
 
 /**
  * Sonda CAN del auto (19-dic, pedido del usuario: "The Cat CAN fue solo para encontrar los valores; esto lo debe manejar
- * el Toolkit"). Se conecta por Bluetooth LE a la sonda "JAC-CAN" (XIAO ESP32-S3 en el bus 6/14, solo escucha), decodifica
+ * el Toolkit"). Se conecta por Bluetooth LE a la sonda "CAT-CAN" (antes "JAC-CAN") (XIAO ESP32-S3 en el bus 6/14, solo escucha), decodifica
  * las señales ya descifradas y las deja para ABRP y el resto de la app. Además guarda todas las tramas
  * (files/can/can_*.csv.gz, mismo formato que The Cat CAN) y sube a Drive los archivos terminados, para seguir aprendiendo.
  *
@@ -261,13 +261,13 @@ object Sonda {
                 val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
                 val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
                 val anuncio = r.scanRecord?.getManufacturerSpecificData(0xFFFF)?.let { it.size >= 2 && it[0] == 'J'.code.toByte() } == true
-                if (SVC in uuids || nombre == "JAC-CAN" || anuncio) { dev = r.device; visto.countDown() }
+                if (SVC in uuids || (nombre == "CAT-CAN" || nombre == "JAC-CAN") || anuncio) { dev = r.device; visto.countDown() }
             }
             override fun onScanFailed(code: Int) { visto.countDown() }
         }
         // 22-dic: el firmware nuevo anuncia su resumen (datos de fabricante 0xFFFF 'J' 1) y deja nombre y servicio en la
         // respuesta al escaneo: se busca por cualquiera de los tres
-        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build(),
+        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("CAT-CAN").build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build(),
             ScanFilter.Builder().setManufacturerData(0xFFFF, byteArrayOf('J'.code.toByte(), 1), byteArrayOf(-1, -1)).build()),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scb)
         visto.await(20, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }

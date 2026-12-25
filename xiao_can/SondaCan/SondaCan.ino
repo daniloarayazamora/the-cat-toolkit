@@ -11,7 +11,7 @@
  * cada velocidad probada, tramas, errores e IDs (con cuántas veces se vio cada uno). Solo lectura.
  * App The Cat CAN (18-dic, pedido del usuario): TCP 3333 en la misma red; con el bus encontrado transmite cada trama
  * como línea "ms,ID,dlc,bytes_hex\n". La recepción corre en su propia tarea (cola de 1024) para no perder tramas.
- * Bluetooth (18-dic, pedido del usuario: manejando, el wifi del Moto lo usa Android Auto): "JAC-CAN", servicio
+ * Bluetooth (18-dic, pedido del usuario: manejando, el wifi del Moto lo usa Android Auto): "CAT-CAN" (hasta 25-dic "JAC-CAN"), servicio
  * 6a1c0201-…, notificaciones en 6a1c0202-…. Paquete 'T': [0]='T', [1..4] ms base (uint32 LE), y tramas de 12 bytes:
  * dt ms (uint16 LE), id|dlc<<11 (uint16 LE), 8 bytes de datos. Desde el resguardo: [1..4] secuencia de la primera trama
  * y [5..8] ms base; las tramas desde [9]. Paquete 'E': [0]='E' + texto de estado (buscando…).
@@ -120,14 +120,14 @@ static void anunciar() {
                    (uint8_t)a10, (uint8_t)(a10 >> 8), (uint8_t)(r12 * 10), (uint8_t)kwh, (uint8_t)(kwh >> 8), (uint8_t)mins, (uint8_t)(mins >> 8),
                    (uint8_t)(cSoc0 < 0 ? 255 : cSoc0 * 2), seq++, (uint8_t)(rDato ? min(255UL, (unsigned long)(ahora - rDato) / 1000) : 255)};
   BLEAdvertisementData ad; ad.setFlags(BLEAdvFlag::GeneralDisc | BLEAdvFlag::BrEdrNotSupported); ad.setManufacturerData(0xFFFF, p, sizeof p);
-  BLEAdvertisementData sr; sr.addServiceUUID(SVC); sr.setName("JAC-CAN");
+  BLEAdvertisementData sr; sr.addServiceUUID(SVC); sr.setName("CAT-CAN");
   BLEAdvertising adv = BLE.getAdvertising();
   adv.stop(); adv.setAdvertisementData(ad); adv.setScanResponseData(sr); adv.start();
 }
 
 static void iniciarBle() {
   BLE.setMTU(247);
-  BTStatus st = BLE.begin("JAC-CAN");
+  BTStatus st = BLE.begin("CAT-CAN");   // 25-dic: antes JAC-CAN (pedido del usuario)
   if (!st) { Serial.printf("BLE no arranca: %s\n", st.toString()); return; }
   BLEServer server = BLE.createServer(); servidor = server;
   server.onDisconnect([](BLEServer, const BLEConnInfo&, uint8_t) { suscrito = false; BLE.startAdvertising(); Serial.println("BLE: desconectado"); });
@@ -294,6 +294,7 @@ void setup() {
   pinMode(LED, OUTPUT); digitalWrite(LED, HIGH);
   Serial.begin(115200); delay(1500);
   imprimirGuardado();
+  Serial.printf("Motivo del reinicio: %d (1 encendido, 3 software, 4 excepción, 5/6/7 watchdog, 9 bajo voltaje)\n", (int)esp_reset_reason());
   WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN");
   web.on("/", pagina); web.begin(); tcp.begin(); tcp.setNoDelay(true);
   Serial.println("Wifi JAC-CAN listo: http://192.168.4.1");
@@ -430,7 +431,9 @@ void loop() {
   if (!tareaRx) xTaskCreatePinnedToCore(recibir, "rx", 4096, nullptr, 5, &tareaRx, 0);
   if (simFin) {
     if ((int32_t)(millis() - simFin) < 0) simularPaso();
-    else { simFin = 0; parar(); encontrada = -1; nIds = 0; Serial.println("Simular: fin"); return; }
+    else {   // reinicio limpio: apagar el controlador con la tarea rx esperando la dejaba colgada (la 2.ª simulación no recibía)
+      Serial.println("Simular: fin (la sonda se reinicia)"); Serial.flush(); delay(100); ESP.restart();
+    }
   }
   atenderApp();
   atenderBle();

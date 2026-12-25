@@ -43,7 +43,7 @@ import java.util.zip.GZIPOutputStream
 import kotlin.concurrent.thread
 
 /**
- * Grabación (18-dic, pedido del usuario): por Bluetooth LE con la sonda "JAC-CAN" (manejando, el wifi del Moto lo usa
+ * Grabación (18-dic, pedido del usuario): por Bluetooth LE con la sonda "CAT-CAN" (antes "JAC-CAN") (manejando, el wifi del Moto lo usa
  * Android Auto). Guarda las tramas con el GPS en files/can/can_AAAAMMDD_HHMMSS.csv.gz:
  *   C,ms_teléfono,ms_sonda,ID,dlc,bytes_hex      (cada trama)
  *   G,ms_teléfono,lat,lon,km/h,alt_m,precisión_m (cada segundo)
@@ -220,11 +220,11 @@ class Grabador : Service() {
             override fun onScanResult(t: Int, r: ScanResult) {
                 val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
                 val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
-                if (SVC in uuids || nombre == "JAC-CAN") { if (dev == null) anotar("vista: $nombre ${r.rssi} dBm"); dev = r.device; visto.countDown() }
+                if (SVC in uuids || (nombre == "CAT-CAN" || nombre == "JAC-CAN")) { if (dev == null) anotar("vista: $nombre ${r.rssi} dBm"); dev = r.device; visto.countDown() }
             }
             override fun onScanFailed(code: Int) { anotar("el escaneo falló (código $code)"); visto.countDown() }
         }
-        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build()),
+        sc.startScan(listOf(ScanFilter.Builder().setServiceUuid(ParcelUuid.fromString(SVC)).build(), ScanFilter.Builder().setDeviceName("CAT-CAN").build(), ScanFilter.Builder().setDeviceName("JAC-CAN").build()),
             ScanSettings.Builder().setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scb)
         visto.await(20, TimeUnit.SECONDS); runCatching { sc.stopScan(scb) }
         val d = dev ?: error("no encuentro la sonda (¿prendida? ¿LED parpadeando?)")
