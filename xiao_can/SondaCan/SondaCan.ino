@@ -322,6 +322,32 @@ static void autoprueba() {
   parar();
 }
 
+// Simulación (25-dic, pedido del usuario: probar todo antes de ir al auto). SOLO a pedido por USB ("simular"), nunca en
+// el auto: transmite. Durante 2 min manda por el SN65HVD230 tramas con autorrecepción (batería 350,0 V y 10,0 A de
+// descarga = 3,5 kW; 12 V = 12,8) que vuelven por CRX y siguen el camino normal: tarea rx → Bluetooth → Toolkit (barrita).
+// Sin SOC ni velocidad a propósito: el Toolkit guarda el último SOC como lectura real y la velocidad haría partir un viaje.
+static volatile uint32_t simFin = 0;
+static void simular() {
+  if (encontrada >= 0) { parar(); encontrada = -1; }
+  twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX, CAN_RX, TWAI_MODE_NO_ACK);
+  g.rx_queue_len = 1024;
+  twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
+  twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
+  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { Serial.println("Simular: el controlador no inicia"); return; }
+  encontrada = 0; simFin = millis() + 120000; ultimaRx = millis();
+  Serial.println("Simular: 2 min de tramas de prueba (3,5 kW, 12,8 V) por el SN65HVD230 -> Bluetooth");
+}
+static void simularPaso() {
+  static uint32_t ult = 0;
+  if (millis() - ult < 100) return;
+  ult = millis();
+  twai_message_t m = {}; m.data_length_code = 8; m.self = 1;
+  m.identifier = 0x236; m.data[4] = 3500 >> 8; m.data[5] = 3500 & 0xFF; m.data[6] = 3100 >> 8; m.data[7] = 3100 & 0xFF;
+  twai_transmit(&m, pdMS_TO_TICKS(20));
+  twai_message_t v = {}; v.data_length_code = 8; v.self = 1; v.identifier = 0x210; v.data[7] = 128;
+  twai_transmit(&v, pdMS_TO_TICKS(20));
+}
+
 // Diagnóstico sin CAN (a pedido, "diagnostico"): CTX alto/bajo a mano y se lee CRX (con pulldown: suelto = 0).
 // Transceptor sano y alimentado: CTX 1 → CRX 1 (recesivo); CTX 0 → CRX 0 (dominante, vuelve el eco).
 static void diagnostico() {
@@ -377,7 +403,7 @@ void loop() {
   web.handleClient();
   { static uint32_t ultAnuncio = 0; if (millis() - ultAnuncio > 2000) { ultAnuncio = millis(); anunciar(); } }
   if (Serial.available() && Serial.peek() == 'b') { Serial.readStringUntil('\n'); buscar(); }
-  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); else if (c == "i2c") pruebaI2C(); }
+  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); else if (c == "i2c") pruebaI2C(); else if (c == "simular") simular(); }
   if (encontrada < 0) {
     for (int i = 0; i < 4 && encontrada < 0; i++) {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);
@@ -402,6 +428,10 @@ void loop() {
   }
   // Bus encontrado: la tarea recibe; aquí la app, la página y el LED (sin bloquear)
   if (!tareaRx) xTaskCreatePinnedToCore(recibir, "rx", 4096, nullptr, 5, &tareaRx, 0);
+  if (simFin) {
+    if ((int32_t)(millis() - simFin) < 0) simularPaso();
+    else { simFin = 0; parar(); encontrada = -1; nIds = 0; Serial.println("Simular: fin"); return; }
+  }
   atenderApp();
   atenderBle();
   static uint32_t ultimoLed = 0, ultimoGuardado = 0; static int fase = 0;
