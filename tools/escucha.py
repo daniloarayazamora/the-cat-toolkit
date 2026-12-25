@@ -19,7 +19,7 @@ import periodos as P
 
 PUERTO = 8344
 CONF = os.path.expanduser("~/.config/thecat/escucha.json")
-PY = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
+PY = C.VENV_PY
 AQUI = os.path.dirname(os.path.abspath(__file__))
 UA = {"User-Agent": "thecat-copiloto/1.0"}
 
@@ -147,6 +147,7 @@ def libre(texto, claude=False):
                "di que no tienes ese dato. Casi nunca en primera persona.")
     # "#" al inicio de la pregunta (17-dic, a elección del usuario): Claude Haiku por la API, ~2 s en vez de ~50 s de la IA
     # local; con el mismo control de cifras, y si falla (sin internet, etc.) sigue con la IA local
+    if C.CASA: claude = True                           # en la casa (PC apagado) no hay IA local: siempre Claude
     if claude:
         try:
             t = C.chilenizar(C.pedir_nota_claude(f"Datos:\n{ctx}\n\nPregunta: {texto}", sistema=sistema, ejemplos=False))
@@ -154,6 +155,7 @@ def libre(texto, claude=False):
             C.log("pregunta con Claude: cifras que no están en los datos, sigo con la IA local")
         except Exception as e:
             C.log(f"pregunta con Claude: {e}; sigo con la IA local")
+    if C.CASA: return dict(respuesta="El PC está apagado y la casa no pudo usar la IA. Las preguntas de «¿me alcanza…?» sí las respondo.")
     pr = None
     if not C.ia_viva():
         pr = subprocess.Popen([C.IA_INICIO], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -242,6 +244,7 @@ class H(http.server.BaseHTTPRequestHandler):
             subprocess.Popen(arg, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
             return self._json(200, {"respuesta": "El PC lo está preparando (unos minutos; si está ocupado con otros, espera su turno). Te llega un aviso cuando esté"
                                                  + (" y se abre en la tele." if j.get("tele") else ".")})
+        if self.path == "/video" and C.CASA: return self._json(200, {"respuesta": "El PC está apagado: el video espera a que se prenda."})
         if self.path == "/video":                       # 9-dic: botón 🎬 Video del resumen
             clave = re.sub(r"[^\w-]", "", j.get("clave", ""))
             personaje = j.get("personaje") if j.get("personaje") in ("visor", "gato", "luces") else "visor"

@@ -525,7 +525,9 @@ function tocar(i) {
   audio.onended = function () { if (g !== gen) return; hablando = false; setTimeout(siguiente, 700); };
   audio.onerror = function () { if (g !== gen) return; hablando = false; empezar(); setTimeout(siguiente, d); };
   var pr = audio.play();
-  if (pr && pr.then) pr.then(empezar, function () { if (g !== gen) return; gen++; pendiente = i; document.getElementById("inicio").style.display = "flex"; });
+  // sin voz (resumen abierto por el teléfono de la casa, que no tiene Piper): sigue con el reloj (onerror); el botón de
+  // inicio es solo para cuando la tele bloquea el sonido automático
+  if (pr && pr.then) pr.then(empezar, function (e) { if (g !== gen || (e && e.name !== "NotAllowedError")) return; gen++; pendiente = i; document.getElementById("inicio").style.display = "flex"; });
 }
 // 10-dic: pausa. La voz se detiene y el dibujo queda quieto (su avance va con la voz); sin voz, con el reloj
 var pausado = false, pausaT = 0;

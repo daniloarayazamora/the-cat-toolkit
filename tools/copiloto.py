@@ -34,6 +34,11 @@ TZ = dt.timezone(dt.timedelta(hours=-3))      # Chile (verano)
 # 15-dic: modo sombra (teléfono de la casa, en paralelo con el PC): baja y analiza igual, pero no escribe notas, no sube a
 # Drive, no manda nada a los teléfonos ni borra nada de ellos. Para comparar sus análisis con los del PC antes del cambio.
 SOMBRA = os.environ.get("THECAT_SOMBRA") == "1"
+# 25-dic (pedido del usuario): con el PC apagado, el teléfono de la casa hace su trabajo (casa/pc_respaldo.py): baja los
+# viajes, escribe las notas con Claude (allá no hay IA local) y responde al Moto. Lo que haga vuelve al PC (casa_respaldo.py).
+CASA = os.environ.get("THECAT_CASA") == "1"
+VENV_PY = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
+if not os.path.exists(VENV_PY): VENV_PY = sys.executable
 DIAS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
 
 for _d in (NOTAS, ANALISIS, RESUMENES, os.path.join(A, "moto")): os.makedirs(_d, exist_ok=True)
@@ -821,6 +826,7 @@ def nota_ia(hechos):
     return nota_gemma(hechos)
 
 def nota_gemma(hechos):
+    if CASA: raise RuntimeError("en la casa no hay IA local: la nota queda para el PC")
     prendida_por_mi = None
     if not ia_viva():
         prendida_por_mi = subprocess.Popen([IA_INICIO], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -874,7 +880,8 @@ def notas(solo=None, maximo=3):
         if SOMBRA:
             estado["notas"][fn] = "sombra"; guardar(); hechas += 1; log(f"análisis (sombra) de {fn}"); continue
         dias.add(fn[6:14])
-        texto = nota_ia(h)
+        try: texto = nota_ia(h)
+        except Exception as e: log(f"nota de {fn}: {e}"); break          # queda pendiente (la casa sin Claude: la escribe el PC)
         cab = f"=== {h['fecha']} · {h['desde']} → {h['hasta']} · {h['km']} km, {h['minutos']} min ==="
         open(os.path.join(NOTAS, fn.replace(".csv", ".txt")), "w").write(cab + "\n" + texto + "\n\nDatos: " + json.dumps(publico(h), ensure_ascii=False) + "\n")
         try: a_drive()
@@ -1164,6 +1171,7 @@ def tele_al_moto(moto):
 
 def avisar_pc(moto):
     """Deja en el Moto cómo hablarle al PC por el Wi-Fi (IP, puerto, la llave de escucha.py y la huella de su certificado), si cambió."""
+    if CASA: return                                    # el Moto encuentra la casa por su informe (Pc.kt)
     import escucha
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.connect(("192.0.2.1", 9)); ip = s.getsockname()[0]; s.close()
     d = dict(ip=ip, puerto=escucha.PUERTO, llave=escucha.llave(), huella=escucha.huella())
@@ -1423,7 +1431,7 @@ def generar(inicio_ms, moto, tele=None, datos=None):
         try: avisar_pendientes(moto)
         except Exception as e: log(f"pendientes al Moto: {e}")
     if tele:
-        subprocess.run([os.path.expanduser("~/.local/share/thecat-venv/bin/python"), os.path.join(os.path.dirname(os.path.abspath(__file__)), "tele_resumen.py"), clave, tele],
+        subprocess.run([VENV_PY, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tele_resumen.py"), clave, tele],
                        capture_output=True, timeout=900)
 
 def main():

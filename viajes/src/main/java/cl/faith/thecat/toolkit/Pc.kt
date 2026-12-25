@@ -40,15 +40,22 @@ object Pc {
     fun pedir(c: Context, ruta: String, datos: JSONObject, esperaS: Int = 15, listo: (JSONObject) -> Unit) {
         val main = android.os.Handler(android.os.Looper.getMainLooper())
         val k = conf(c) ?: return listo(JSONObject().put("respuesta", "El PC todavía no se ha presentado: conecta el Moto al Wi-Fi de la casa con la depuración inalámbrica activada."))
+        // 25-dic: con el PC apagado responde el teléfono de la casa (casa/pc_respaldo.py: misma escucha, certificado y
+        // llave); su IP llega en su informe de cada 10 min ([Casa.enchufes])
+        val ipCasa = Casa.enchufes(c)?.optString("ip")?.takeIf { it.isNotBlank() && it != k.optString("ip") }
         Thread {
-            val r = runCatching {
-                val con = abrir(k, ruta)
+            fun intentar(ip: String): JSONObject {
+                val con = abrir(JSONObject(k.toString()).put("ip", ip), ruta)
                 con.connectTimeout = 4000; con.readTimeout = esperaS * 1000; con.requestMethod = "POST"; con.doOutput = true
                 con.setRequestProperty("Content-Type", "application/json")
-                con.outputStream.use { it.write(datos.put("llave", k.getString("llave")).toString().toByteArray()) }
+                con.outputStream.use { it.write(JSONObject(datos.toString()).put("llave", k.getString("llave")).toString().toByteArray()) }
                 val txt = (if (con.responseCode < 400) con.inputStream else con.errorStream).bufferedReader().readText()
-                JSONObject(txt)
-            }.getOrElse { JSONObject().put("respuesta", "El PC no responde (solo funciona en el Wi-Fi de la casa, con el PC prendido).") }
+                return JSONObject(txt)
+            }
+            val r = runCatching { intentar(k.getString("ip")) }.recoverCatching { e ->
+                if (ipCasa == null || e !is java.net.ConnectException && e !is java.net.SocketTimeoutException && e !is java.net.NoRouteToHostException) throw e
+                intentar(ipCasa)
+            }.getOrElse { JSONObject().put("respuesta", "El PC no responde, ni la casa (solo funciona en el Wi-Fi de la casa).") }
             main.post { listo(r) }
         }.start()
     }

@@ -51,6 +51,11 @@ object Domotica {
                 e.optJSONObject("kwh")?.takeIf { e.optString("dia") == java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date()) }?.let { k ->
                     append(String.format(Locale("es", "CL"), "\n⚡ Hoy: secadora %.2f kWh · cocina %.2f kWh", k.optDouble("secadora", 0.0), k.optDouble("cocina", 0.0)))
                 }
+                // 25-dic: con el PC apagado, la casa hace su trabajo (preguntas, tele, bajar viajes y notas)
+                when (e.optString("pc")) {
+                    "apagado" -> append("\n🖥 PC apagado ${hace(now - e.optLong("pc_visto"))}: la casa responde las preguntas y baja los viajes")
+                    "ok" -> append("\n🖥 PC prendido")
+                }
             }
         })
         titulo("📺 Tele")

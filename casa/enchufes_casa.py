@@ -14,7 +14,7 @@ Todo por la red local (Tuya 3.5); las llaves e IPs se sacan de la nube de Tuya u
 tuya_nube.json y tools/tuya_nube.py, los mismos del PC) y se buscan por la red si cambian. Avisos con ~/bin/avisar (vibración + tono suave).
 Si el Toolkit del Moto hace lo mismo a la vez no pelean: apagar o prender dos veces da lo mismo.
 """
-import json, os, subprocess, sys, time
+import json, os, socket, subprocess, sys, time
 import tinytuya
 
 HOME = os.path.expanduser("~")
@@ -196,6 +196,14 @@ def informar(e, lect, ahora):
     e["informado_t"] = ahora
     datos = {"ok": int(ahora * 1000), "nube": e.get("nube", "ok"), "dia": hoy,
              "kwh": {n: round(k.get(n, 0), 3) for n in (SECADORA, COCINA)}}
+    # 25-dic: si el PC está apagado y la casa lo reemplaza (pc_respaldo.py), y la IP de la casa para que el Moto le hable
+    try:
+        pe = json.load(open(os.path.join(HOME, "casa/pc_estado.json")))
+        if ahora - pe.get("t", 0) < 300: datos["pc"] = pe["pc"]; datos["pc_visto"] = int(pe["visto"] * 1000)
+    except Exception: pass
+    try:
+        s_ = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s_.connect(("192.0.2.1", 9)); datos["ip"] = s_.getsockname()[0]; s_.close()
+    except Exception: pass
     try:
         sys.path.insert(0, os.path.join(HOME, "autoinfo/tools"))
         import orden_sidekick as o

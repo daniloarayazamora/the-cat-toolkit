@@ -118,6 +118,7 @@ class MainActivity : Activity() {
                 text = buildString {
                     append(if (mudo < 30) "🏠 Respaldo de la casa funcionando" else "⚠ Sin noticias del teléfono de la casa hace $mudo min")
                     if (e.optString("nube") == "vencida") append(" · ☁ nube de Tuya vencida")
+                    if (e.optString("pc") == "apagado") append("\n🖥 PC apagado: la casa hace su trabajo")
                     e.optJSONObject("kwh")?.takeIf { e.optString("dia") == java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()) }?.let { k ->
                         append(String.format(java.util.Locale("es", "CL"), "\n⚡ Hoy: secadora %.2f kWh · cocina %.2f kWh", k.optDouble("secadora", 0.0), k.optDouble("cocina", 0.0)))
                     }

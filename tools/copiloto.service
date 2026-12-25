@@ -3,6 +3,9 @@ Description=The Cat copiloto: baja datos de los teléfonos y escribe notas de ma
 
 [Service]
 Type=oneshot
+# 25-dic: antes, lo que hizo el teléfono de la casa con el PC apagado; después, dejarle al día el código y los datos
+ExecStart=-/usr/bin/python3 %h/autoinfo/tools/casa_respaldo.py traer
 ExecStart=/usr/bin/python3 %h/autoinfo/tools/copiloto.py
+ExecStart=-/usr/bin/python3 %h/autoinfo/tools/casa_respaldo.py llevar
 Nice=10
 TimeoutStartSec=3h

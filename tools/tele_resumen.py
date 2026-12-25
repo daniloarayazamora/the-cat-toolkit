@@ -15,6 +15,7 @@ A = os.path.expanduser("~/thecat-analisis")
 RESUMENES, SALIDA = os.path.join(A, "resumenes"), os.path.join(A, "tele")
 VOZ = os.path.expanduser("~/ia/voces/es_MX-claude-high.onnx")
 PY = os.path.expanduser("~/.local/share/thecat-venv/bin/python")
+if not os.path.exists(PY): PY = sys.executable   # teléfono de la casa
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PUERTO = 8342
 
@@ -52,6 +53,7 @@ def armar(dia):
         wav = os.path.join(d, f"voz_{i}.wav")
         marca = wav + ".txt"
         if os.path.exists(wav) and os.path.exists(marca) and open(marca).read() == e["texto"]: continue
+        if not os.path.exists(VOZ): continue          # teléfono de la casa: sin Piper, la página va sin voz
         subprocess.run([PY, "-m", "piper", "-m", VOZ, "-f", wav, "--length-scale", "1.05"], input=para_voz(e["texto"]).encode(),
                        check=True, capture_output=True)
         open(marca, "w").write(e["texto"])
