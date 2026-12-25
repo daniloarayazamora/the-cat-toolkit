@@ -296,7 +296,7 @@ class MainActivity : Activity() {
             // 4-dic (pedido del usuario): solo los conceptos principales; lo demás vive dentro de cada pantalla
             // (Cargas en Cargador; calibrar cámara y batería según el Sidekick en Sidekick; QR en Google y Mini Cat;
             // TAG y Registro en Configuración; Manejo ya tiene su botón en la pantalla principal)
-            if (Charger.configured(c)) menu.add(0, 8, 0, "Cargador")
+            if (Charger.configured(c)) menu.add(0, 8, 0, "Domótica")
             menu.add(0, 1, 1, "Viajes")
             if (!Edition.amigos) menu.add(0, 16, 2, "Sidekick")
             if (!Edition.amigos) menu.add(0, 17, 2, "Casa")

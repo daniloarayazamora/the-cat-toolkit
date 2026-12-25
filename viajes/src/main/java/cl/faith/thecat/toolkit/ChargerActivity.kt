@@ -11,7 +11,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-/** Menú ☰ → Cargador: estado completo, Iniciar/Detener, corriente y "Detener al X %" (antes en la pantalla principal). */
+/** Menú ☰ → Domótica (25-dic, antes "Cargador"): enchufes, reloj de la secadora ([Secadora]) y el cargador: estado completo, Iniciar/Detener, corriente y "Detener al X %" (antes en la pantalla principal). */
 class ChargerActivity : Activity() {
     private lateinit var list: LinearLayout
 
@@ -116,6 +116,8 @@ class ChargerActivity : Activity() {
         Enchufes.load(this)
         if (Enchufes.plugs.isNotEmpty() && Charger.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.plugs) { Enchufes.askToggle(this, it) { render() } }, LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * resources.displayMetrics.density).toInt() })
+        // 25-dic: reloj de la secadora (lectura de su pantalla o a mano)
+        if (Secadora.plug() != null) Secadora.bloque(this, list, { typing = it }) { render() }
         // La misma pila de la pantalla principal; tocarla vuelve a la principal
         list.addView(BatteryView(this).apply {
             PilaImagen.configure(this@ChargerActivity, this, live = true)

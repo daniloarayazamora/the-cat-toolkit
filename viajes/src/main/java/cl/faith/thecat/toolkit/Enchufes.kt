@@ -91,7 +91,7 @@ object Enchufes {
 
     /** Para la notificación: "Secadora 1912 W · Cocina 0 W". */
     fun summary(): String? = plugs.filter { it.watts != null }.takeIf { it.isNotEmpty() }
-        ?.joinToString(" · ") { "${it.short} ${it.watts!!.toInt()} W" }
+        ?.joinToString(" · ") { "${it.short} ${it.watts!!.toInt()} W" + (if (it.name.contains("secadora", true)) Secadora.cola?.let { c -> " ($c)" }.orEmpty() else "") }
 
     fun load(c: Context) {
         if (plugs.isNotEmpty()) return
@@ -189,6 +189,8 @@ object Enchufes {
             lastCloudMs = now
             plugs.forEach { pl -> runCatching { cloud.status(pl.id)?.let { take(pl, JSONObject(it)) } } }
         }
+        // 25-dic: reloj y aviso de término de la secadora
+        Secadora.plug()?.let { sec -> runCatching { Secadora.update(c, sec, plugs.any { it !== sec && it.inUse && it.short.equals("cocina", true) }) { t, x -> Charger.onAlert?.invoke(t, x) } } }
         runCatching {
             dryerRule(c, { pl, on -> relay(c, pl, on, onWifi, cloud) }, { Events.add(it) },
                 { t, x -> Charger.onAlert?.invoke(t, x) })

@@ -55,7 +55,7 @@
         <activity android:name=".AmigosActivity" android:exported="false" android:label="${appLabel}" />
         <activity android:name=".HistoryActivity" android:exported="false" android:label="Viajes" android:launchMode="singleTop" />
         <activity android:name=".ChargesActivity" android:exported="false" android:label="Cargas" android:launchMode="singleTop" />
-        <activity android:name=".ChargerActivity" android:exported="false" android:label="Cargador" android:launchMode="singleTop" />
+        <activity android:name=".ChargerActivity" android:exported="false" android:label="Domótica" android:launchMode="singleTop" />
         <activity android:name=".CloudActivity" android:exported="false" android:label="Google y Mini Cat" android:launchMode="singleTop" />
         <activity android:name=".WizardActivity" android:exported="false" android:label="Configuración"
             android:windowSoftInputMode="adjustResize" android:launchMode="singleTop" />
@@ -90,6 +90,9 @@
         <meta-data android:name="com.google.mlkit.vision.DEPENDENCIES" android:value="ocr" />
         <activity android:name=".ReadDashActivity" android:exported="false"
             android:label="Leer tablero" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity android:name=".LeerSecadoraActivity" android:exported="false"
+            android:label="Leer secadora" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name=".DriveActivity" android:exported="false"
             android:label="Manejo" android:launchMode="singleTask" />
