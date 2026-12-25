@@ -42,6 +42,12 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
     // Viajes en vehículo (reconocimiento de actividad + GPS) para estimar con cuánto llega el auto
     implementation("com.google.android.gms:play-services-location:21.3.0")
+    // Leer la pantalla de la secadora con la cámara (25-dic)
+    val camerax = "1.4.2"
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    implementation("androidx.activity:activity:1.9.3")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

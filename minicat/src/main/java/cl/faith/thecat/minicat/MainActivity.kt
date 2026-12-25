@@ -108,6 +108,8 @@ class MainActivity : Activity() {
         // Un círculo por enchufe medidor, con su nombre (verde: en uso)
         if (Enchufes.plugs.isNotEmpty() && Mini.onWifi(this)) list.addView(EnchufesDot(this, Enchufes.plugs) { Enchufes.askToggle(this, it) { render() } }, LinearLayout.LayoutParams(-1, -2)
             .apply { topMargin = (12 * d).toInt() })
+        // 25-dic: reloj de la secadora (lectura de su pantalla o a mano), como en Domótica del Toolkit
+        if (Secadora.plug() != null && Mini.onWifi(this)) Secadora.bloque(this, list, { touching = it }) { render() }
         list.addView(BatteryView(this).apply {
             this.soc = soc
             charging = st?.charging == true

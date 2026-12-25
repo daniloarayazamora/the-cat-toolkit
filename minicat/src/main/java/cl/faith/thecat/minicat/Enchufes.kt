@@ -91,6 +91,9 @@ object Enchufes {
              alert: (String, String) -> Unit) {
         if (plugs.isEmpty()) return
         plugs.forEach { runCatching { read(it, scan) } }
+        // 25-dic: reloj y aviso de término de la secadora (como en The Cat Toolkit)
+        Secadora.log = log
+        Secadora.plug()?.let { sec -> runCatching { Secadora.update(c, sec, plugs.any { it !== sec && it.inUse && it.short.equals("cocina", true) }, alert) } }
         val wasOn = lastSwitchOn; st?.let { lastSwitchOn = it.switchOn }
         val now = System.currentTimeMillis()
         runCatching {

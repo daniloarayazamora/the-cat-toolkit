@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -35,6 +37,9 @@
                 android:value="Vigila el cargador del auto por el Wi-Fi de la casa y avisa del estado de la carga" />
         </service>
         <receiver android:name=".TripReceiver" android:exported="false" />
+        <activity android:name=".LeerSecadoraActivity" android:exported="false"
+            android:label="Leer secadora" android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
         <activity android:name=".UpdateActivity" android:exported="false" android:label="Actualizar Mini Cat" />
         <receiver android:name=".InstallResult" android:exported="false" />
         <receiver android:name=".UpdateNo" android:exported="false" />
