@@ -244,6 +244,45 @@ object Sonda {
      * Si el Moto ya registró parte de esa carga (se fue a mitad), se completa la misma en vez de duplicarla. En la casa
      * no se registra (la anota el cargador).
      */
+    /** 25-dic (pedido del usuario: "ver el SOC en línea transmitiéndolo por Sidekick"): el Sidekick lee el anuncio de la
+     *  sonda sin conectarse y, si el Moto no está conectado a ella, manda el % al cambiar o cada 5 min (auto andando o
+     *  cargando). Es lectura real del CAN: entra como el último % de la sonda (vale 30 min, ver [reciente]). */
+    fun socDelSidekick(c: Context, j: JSONObject) {
+        val s = j.optDouble("soc").takeIf { !it.isNaN() && it in 0.0..100.0 } ?: return
+        val ms = j.optLong("ms").takeIf { it > 0 } ?: return
+        val p = c.getSharedPreferences("sonda", 0)
+        if (soc != null || ms <= p.getLong("soc_ms", 0L)) return          // el Moto tiene su propia lectura, o esta es más vieja
+        llena(c, s)
+        p.edit().putFloat("soc", s.toFloat()).putLong("soc_ms", ms).putBoolean("soc_sk", true)
+            .putFloat("sk_kw", j.optDouble("kw", 0.0).toFloat()).putBoolean("sk_cargando", j.optBoolean("cargando")).apply()
+    }
+
+    /** 25-dic (pedido del usuario): aviso cuando la batería llega a 100 % (lectura de la sonda, propia o vía Sidekick).
+     *  Una vez por carga: vuelve a avisar solo después de haber bajado de 97 %. */
+    private fun llena(c: Context, s: Double) {
+        val p = c.getSharedPreferences("sonda", 0)
+        if (s < 97) { if (p.getBoolean("llena_avisada", false)) p.edit().putBoolean("llena_avisada", false).apply(); return }
+        if (s < 100 || p.getBoolean("llena_avisada", false)) return
+        p.edit().putBoolean("llena_avisada", true).apply()
+        Events.init(c); Events.add("sonda: batería al 100 %")
+        val nm = c.getSystemService(android.app.NotificationManager::class.java)
+        if (nm.getNotificationChannel("bateria_llena") == null)
+            nm.createNotificationChannel(android.app.NotificationChannel("bateria_llena", "Batería del auto llena", android.app.NotificationManager.IMPORTANCE_HIGH))
+        val abrir = android.app.PendingIntent.getActivity(c, 0, android.content.Intent(c, MainActivity::class.java).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
+        nm.notify(4244, android.app.Notification.Builder(c, "bateria_llena").setSmallIcon(R.drawable.ic_stat_cat)
+            .setContentTitle("🔋 Batería al 100 %").setContentText("El auto terminó de cargar (lectura del CAN).")
+            .setContentIntent(abrir).setAutoCancel(true).build())
+    }
+
+    /** "sonda vía Sidekick · 21:10 · cargando 3,4 kW" si el % que se muestra llegó por el Sidekick; null si no. */
+    fun etiquetaSidekick(c: Context): String? {
+        val p = c.getSharedPreferences("sonda", 0)
+        if (soc != null || !p.getBoolean("soc_sk", false) || reciente(c) == null) return null
+        val h = java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date(p.getLong("soc_ms", 0L)))
+        return "sonda vía Sidekick · $h" + if (p.getBoolean("sk_cargando", false)) String.format(java.util.Locale("es", "CL"), " · cargando %.1f kW", -p.getFloat("sk_kw", 0f)) else ""
+    }
+
     fun cargaDelSidekick(c: Context, j: JSONObject) {
         Events.init(c)
         val ini = j.optLong("inicio"); val fin = j.optLong("fin"); val kwh = j.optDouble("kwh", 0.0)
@@ -399,8 +438,8 @@ object Sonda {
                 if (dlc == 8) when (id) {
                     0x44A -> { val nuevo = u(0) / 2.0
                         if (nuevo != socV || ahora - socGuardado > 60_000) { socGuardado = ahora   // el último % queda guardado
-                            ctx?.getSharedPreferences("sonda", 0)?.edit()?.putFloat("soc", nuevo.toFloat())?.putLong("soc_ms", ahora)?.apply() }
-                        socV = nuevo; socAt = ahora }
+                            ctx?.getSharedPreferences("sonda", 0)?.edit()?.putFloat("soc", nuevo.toFloat())?.putLong("soc_ms", ahora)?.putBoolean("soc_sk", false)?.apply() }
+                        socV = nuevo; socAt = ahora; ctx?.let { llena(it, nuevo) } }
                     0x212 -> velV = (u(5) * 256 + u(6)) * 0.00289
                     0x236 -> { voltV = (u(4) * 256 + u(5)) / 10.0; ampV = (u(6) * 256 + u(7) - 3000) / 10.0
                         if (cargaIni > 0 && batAt > 0 && ahora - batAt < 5_000 && ampV < 0) cargaKwh += -voltV * ampV / 1000 * (ahora - batAt) / 3_600_000.0

@@ -114,6 +114,14 @@ class SondaEscucha(
         val r = ultimo ?: return
         val ahora = System.currentTimeMillis()
         if (ahora - r.ms > 90_000 || r.moto) return            // sin anuncio reciente, o el Moto está a cargo
+        // 25-dic (pedido del usuario: "ver el SOC en línea transmitiéndolo por Sidekick"): el % al Moto al cambiar o cada 5 min
+        r.soc?.let { s ->
+            if (Math.abs(s - prefs.getFloat("soc_enviado", -10f)) >= 0.5 || ahora - prefs.getLong("soc_enviado_ms", 0L) > 5 * 60_000L) {
+                prefs.edit().putFloat("soc_enviado", s.toFloat()).putLong("soc_enviado_ms", ahora).apply()
+                toMoto("sonda_soc", JSONObject().put("soc", s).put("kw", r.kw).put("cargando", r.cargando)
+                    .put("v12", r.v12 ?: JSONObject.NULL).put("ms", r.ms - r.edadS * 1000L))
+            }
+        }
         // Fin de carga: el resumen al Moto (una vez por carga)
         if (r.cargaFin && r.min > 0) {
             val fin = r.ms - 120_000L                           // la sonda la da por terminada a los 2 min sin cargar

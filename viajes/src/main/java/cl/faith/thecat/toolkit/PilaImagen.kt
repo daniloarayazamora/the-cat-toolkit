@@ -53,6 +53,7 @@ object PilaImagen {
         if (!compact) { kwhPerPct = Charger.BATTERY_KWH / 100; ChargeSummary.from(c).let { fullAt = it.fullAtText(); fullAtPct = it.goal } }
         // La última lectura del tablero arriba, solo si el % grande no es ella misma (estimado después: carga o viaje)
         if (!compact && !slim && !exact) lectura = ultimaLectura(c)
+        if (!compact && !slim && exact) Sonda.etiquetaSidekick(c)?.let { lectura = it }   // 25-dic: de dónde viene el % en línea
         pauseUntil = ChargePause.until(c)
         liveCountdown = live
         link = if (!hasCharger) null else when {

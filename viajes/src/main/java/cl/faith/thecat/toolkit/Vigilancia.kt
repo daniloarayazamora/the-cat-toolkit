@@ -75,6 +75,7 @@ object Vigilancia {
         if (j.optString("anular").isNotBlank()) { info(c, j); return }      // 20-dic: solo borra un aviso anterior
         if (j.optString("t") == "bateria") { tripBattery(c, j); return }
         if (j.optString("t") == "sonda_carga") { runCatching { Sonda.cargaDelSidekick(c, j) }; return }   // 22-dic: carga vista por el Sidekick
+        if (j.optString("t") == "sonda_soc") { runCatching { Sonda.socDelSidekick(c, j) }; return }      // 25-dic: % en línea vía Sidekick
         if (j.optString("t") == "bateria_viaje") {
             // Lectura del tablero durante el viaje (o "--": bajo 10 %), para la batería en vivo. Una lectura que llegó
             // tarde (guardada en el Sidekick sin internet) de antes de este viaje no sirve.
