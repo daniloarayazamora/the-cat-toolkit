@@ -26,6 +26,8 @@
 #include <WebServer.h>
 #include <BLE.h>
 #include <Wire.h>
+#include <Update.h>
+#include <stdarg.h>
 
 // 18-dic: en la protoboard quedaron D7→CTX y D6→CRX (lo encontró "buscar"); se cambian aquí en vez de recablear
 static const gpio_num_t CAN_TX = GPIO_NUM_44, CAN_RX = GPIO_NUM_43;
@@ -125,6 +127,7 @@ static void anunciar() {
   adv.stop(); adv.setAdvertisementData(ad); adv.setScanResponseData(sr); adv.start();
 }
 
+static volatile char ordenBle[24] = {0};
 static void iniciarBle() {
   BLE.setMTU(247);
   BTStatus st = BLE.begin("CAT-CAN");   // 25-dic: antes JAC-CAN (pedido del usuario)
@@ -136,6 +139,8 @@ static void iniciarBle() {
   cmdChr = svc.createCharacteristic(CMD, BLEProperty::Write | BLEProperty::WriteNR, BLEPermission::WriteOpen);
   cmdChr.onWrite([](BLECharacteristic& c, const BLEConnInfo&) {
     size_t n = 0; const uint8_t* v = c.getValue(&n);
+    // 26-dic: órdenes de texto "#…" desde el Toolkit (el retomar son 4 bytes justos); se atienden en loop()
+    if (n > 4 && v[0] == '#') { size_t k = n - 1 < sizeof(ordenBle) - 1 ? n - 1 : sizeof(ordenBle) - 1; memcpy((void*)ordenBle, v + 1, k); ordenBle[k] = 0; return; }
     if (n < 4) return;
     uint32_t ult; memcpy(&ult, v, 4);
     uint32_t desde = ult + 1;
@@ -151,7 +156,7 @@ static void iniciarBle() {
   server.start();
   server.advertiseOnDisconnect(true);
   bleOk = true; anunciar();
-  Serial.println("BLE listo: JAC-CAN");
+  Serial.println("BLE listo: CAT-CAN");
 }
 
 static void estadoBle(const char* txt) {
@@ -160,9 +165,33 @@ static void estadoBle(const char* txt) {
   datChr.notify(conn, b, n + 1);
 }
 
+// 26-dic: actualización por Wi-Fi (sin USB). Solo con la ventana abierta (orden "ota" por Bluetooth o USB, 10 min):
+// prende el AP JAC-CAN y acepta POST /ota con el .bin (tools/sonda_ota.py desde el PC).
+static uint32_t otaHasta = 0;
+static bool otaAbierta() { return otaHasta && (int32_t)(otaHasta - millis()) > 0; }
+static void decir(const char* fmt, ...);
+static void abrirOta() {
+  otaHasta = millis() + 600000UL;
+  if (wifiApagado) { WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN"); wifiApagado = false; }
+  decir("Actualizacion abierta 10 min: wifi JAC-CAN, http://192.168.4.1/ota");
+}
+static void finOta() {
+  bool ok = !Update.hasError();
+  web.send(200, "text/plain", ok ? "OK: la sonda se reinicia con el firmware nuevo" : "FALLA al grabar");
+  decir(ok ? "Actualizacion: OK, reinicio" : "Actualizacion: FALLA");
+  if (ok) { delay(500); ESP.restart(); }
+}
+static void subidaOta() {
+  HTTPUpload& u = web.upload();
+  if (!otaAbierta()) return;
+  if (u.status == UPLOAD_FILE_START) { Serial.printf("OTA: %s\n", u.filename.c_str()); Update.begin(UPDATE_SIZE_UNKNOWN); }
+  else if (u.status == UPLOAD_FILE_WRITE) Update.write(u.buf, u.currentSize);
+  else if (u.status == UPLOAD_FILE_END) Update.end(true);
+}
+
 static void atenderBle() {
   if (!suscrito) { leidoBle = escrito; return; }
-  if (!wifiApagado) { wifiApagado = true; WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); Serial.println("wifi apagado (app por Bluetooth)"); }
+  if (!wifiApagado && !otaAbierta()) { wifiApagado = true; WiFi.softAPdisconnect(true); WiFi.mode(WIFI_OFF); Serial.println("wifi apagado (app por Bluetooth)"); }
   if (pedirEnlace) {   // 2 Mbps e intervalo de 7,5–15 ms: más tramas por segundo
     pedirEnlace = false;
     servidor.setPhy(conn, BLEPhy::PHY_2M, BLEPhy::PHY_2M);
@@ -296,19 +325,25 @@ void setup() {
   imprimirGuardado();
   Serial.printf("Motivo del reinicio: %d (1 encendido, 3 software, 4 excepción, 5/6/7 watchdog, 9 bajo voltaje)\n", (int)esp_reset_reason());
   WiFi.mode(WIFI_AP); WiFi.softAP("JAC-CAN");
-  web.on("/", pagina); web.begin(); tcp.begin(); tcp.setNoDelay(true);
+  web.on("/", pagina); web.on("/ota", HTTP_POST, [] { if (!otaAbierta()) { web.send(403, "text/plain", "cerrada: manda la orden ota"); return; } finOta(); }, subidaOta); web.begin(); tcp.begin(); tcp.setNoDelay(true);
   Serial.println("Wifi JAC-CAN listo: http://192.168.4.1");
   iniciarBle();
   Serial.printf("Resguardo: %u tramas (%s)\n", (unsigned)ANILLO, ANILLO > 4096 ? "PSRAM" : "sin PSRAM");
 }
 
+// Mensaje por USB y, si el Toolkit está conectado, como aviso 'E' (respuesta a las órdenes por Bluetooth)
+static void decir(const char* fmt, ...) {
+  char b[160]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
+  Serial.println(b); estadoBle(b);
+}
+
 static void autoprueba() {
-  Serial.println("Autoprueba: mandando 10 tramas por el SN65HVD230 (sin conectar al auto)...");
+  decir("Autoprueba: mandando 10 tramas por el SN65HVD230 (sin conectar al auto)...");
   if (encontrada >= 0) { parar(); encontrada = -1; }
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX, CAN_RX, TWAI_MODE_NO_ACK);
   twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
   twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { Serial.println("Autoprueba: el controlador no inicia"); return; }
+  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { decir("Autoprueba: el controlador no inicia"); return; }
   int env = 0, rec = 0;
   for (int k = 0; k < 10; k++) {
     twai_message_t m = {}; m.identifier = 0x7A0 + k; m.data_length_code = 2; m.data[0] = 0xCA; m.data[1] = k; m.self = 1;
@@ -316,10 +351,10 @@ static void autoprueba() {
     twai_message_t r; if (twai_receive(&r, pdMS_TO_TICKS(100)) == ESP_OK && r.identifier == m.identifier) rec++;
   }
   twai_status_info_t st; twai_get_status_info(&st);
-  Serial.printf("Autoprueba: enviadas %d, recibidas de vuelta %d, errores tx %u rx %u, estado %d\n", env, rec, st.tx_error_counter, st.rx_error_counter, (int)st.state);
-  if (rec >= 9) Serial.println("Autoprueba: OK, el cableado XIAO <-> SN65HVD230 está bien.");
-  else if (env == 0 || st.tx_error_counter > 100) Serial.println("Autoprueba: FALLA al transmitir: revisa D6->CTX, 3V3 y GND del SN65HVD230.");
-  else Serial.println("Autoprueba: FALLA al recibir: revisa D7->CRX (¿CTX y CRX invertidos?).");
+  decir("Autoprueba: enviadas %d, recibidas de vuelta %d, errores tx %u rx %u, estado %d", env, rec, st.tx_error_counter, st.rx_error_counter, (int)st.state);
+  if (rec >= 9) decir("Autoprueba: OK, el cableado XIAO <-> SN65HVD230 está bien.");
+  else if (env == 0 || st.tx_error_counter > 100) decir("Autoprueba: FALLA al transmitir: revisa D6->CTX, 3V3 y GND del SN65HVD230.");
+  else decir("Autoprueba: FALLA al recibir: revisa D7->CRX (¿CTX y CRX invertidos?).");
   parar();
 }
 
@@ -334,9 +369,9 @@ static void simular() {
   g.rx_queue_len = 1024;
   twai_timing_config_t t = TWAI_TIMING_CONFIG_500KBITS();
   twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
-  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { Serial.println("Simular: el controlador no inicia"); return; }
+  if (twai_driver_install(&g, &t, &f) != ESP_OK || twai_start() != ESP_OK) { decir("Simular: el controlador no inicia"); return; }
   encontrada = 0; simFin = millis() + 120000; ultimaRx = millis();
-  Serial.println("Simular: 2 min de tramas de prueba (3,5 kW, 12,8 V) por el SN65HVD230 -> Bluetooth");
+  decir("Simular: 2 min de tramas de prueba (3,5 kW, 12,8 V) por el SN65HVD230 -> Bluetooth");
 }
 static void simularPaso() {
   static uint32_t ult = 0;
@@ -354,8 +389,8 @@ static void simularPaso() {
 static void diagnostico() {
   if (encontrada >= 0) { parar(); encontrada = -1; }
   pinMode(CAN_TX, OUTPUT); pinMode(CAN_RX, INPUT_PULLDOWN);
-  for (int v : {1, 0, 1, 0}) { digitalWrite(CAN_TX, v); delay(20); Serial.printf("Diagnóstico: CTX=%d → CRX=%d\n", v, digitalRead(CAN_RX)); }
-  pinMode(CAN_RX, INPUT_PULLUP); digitalWrite(CAN_TX, 1); delay(20); Serial.printf("Diagnóstico: CRX con pullup (CTX=1) = %d\n", digitalRead(CAN_RX));
+  for (int v : {1, 0, 1, 0}) { digitalWrite(CAN_TX, v); delay(20); decir("Diagnóstico: CTX=%d → CRX=%d", v, digitalRead(CAN_RX)); }
+  pinMode(CAN_RX, INPUT_PULLUP); digitalWrite(CAN_TX, 1); delay(20); decir("Diagnóstico: CRX con pullup (CTX=1) = %d", digitalRead(CAN_RX));
   pinMode(CAN_TX, INPUT); pinMode(CAN_RX, INPUT);
 }
 
@@ -370,13 +405,41 @@ static void buscar() {
     for (int k = 0; k < 7; k++) if (k != i) {
       digitalWrite(g[i], 1); delay(5); int a = digitalRead(g[k]);
       digitalWrite(g[i], 0); delay(5); int b = digitalRead(g[k]);
-      if (a == 1 && b == 0) Serial.printf("Buscar: %s sigue a %s (eco: ese par es CTX→CRX)\n", n[k], n[i]);
+      if (a == 1 && b == 0) decir("Buscar: %s sigue a %s (eco: ese par es CTX→CRX)", n[k], n[i]);
     }
   }
   for (int k = 0; k < 7; k++) { pinMode(g[k], INPUT_PULLUP); delay(2); int u = digitalRead(g[k]); pinMode(g[k], INPUT_PULLDOWN); delay(2); int d = digitalRead(g[k]);
-    Serial.printf("Buscar: %s %s\n", n[k], u == d ? (u ? "con señal ALTA (algo lo maneja)" : "con señal BAJA (algo lo maneja)") : "suelto"); }
+    decir("Buscar: %s %s", n[k], u == d ? (u ? "con señal ALTA (algo lo maneja)" : "con señal BAJA (algo lo maneja)") : "suelto"); }
   for (int k = 0; k < 7; k++) pinMode(g[k], INPUT);
-  Serial.println("Buscar: fin");
+  decir("Buscar: fin");
+}
+
+// 26-dic: órdenes por Bluetooth desde el Toolkit. Las que transmiten o mueven CTX solo sin bus: antes se escucha
+// 1,6 s (500k y 250k); con cualquier trama o error de bus se rechazan (en el auto la sonda solo escucha).
+static bool hayTrafico() {
+  for (int i = 0; i < 2; i++) {
+    if (!iniciar(i)) continue;
+    uint32_t ok = 0, t0 = millis(); twai_message_t m;
+    while (millis() - t0 < 800) if (twai_receive(&m, pdMS_TO_TICKS(50)) == ESP_OK) ok++;
+    twai_status_info_t st; twai_get_status_info(&st); parar();
+    if (ok || st.rx_error_counter) return true;
+  }
+  return false;
+}
+static void pruebaI2C();
+static void ordenRemota(const char* o) {
+  if (!strcmp(o, "ota")) { abrirOta(); return; }
+  if (!strcmp(o, "estado")) { decir("Sonda: bus %s, wifi %s, motivo reinicio %d", encontrada >= 0 ? NOMBRES[encontrada] : "no", wifiApagado ? "apagado" : "JAC-CAN", (int)esp_reset_reason()); return; }
+  bool conocida = !strcmp(o, "autoprueba") || !strcmp(o, "simular") || !strcmp(o, "diagnostico") || !strcmp(o, "buscar") || !strcmp(o, "i2c");
+  if (!conocida) { decir("Orden desconocida: %s", o); return; }
+  if (strcmp(o, "i2c")) {
+    if (encontrada >= 0 && !simFin) { decir("Orden %s rechazada: hay bus CAN (la sonda solo escucha en el auto)", o); return; }
+    if (simFin) { decir("Orden %s rechazada: simulacion en curso", o); return; }
+    decir("Orden %s: escuchando 2 s que no haya bus...", o);
+    if (hayTrafico()) { decir("Orden %s rechazada: hay trafico CAN (la sonda solo escucha en el auto)", o); return; }
+  }
+  if (!strcmp(o, "autoprueba")) autoprueba(); else if (!strcmp(o, "simular")) simular();
+  else if (!strcmp(o, "diagnostico")) diagnostico(); else if (!strcmp(o, "buscar")) buscar(); else pruebaI2C();
 }
 
 // Prueba de los sensores de la protoboard 2 (21-dic, "i2c" por USB): busca en el bus I2C (D4 = SDA, D5 = SCL) y lee
@@ -403,8 +466,9 @@ static void pruebaI2C() {
 void loop() {
   web.handleClient();
   { static uint32_t ultAnuncio = 0; if (millis() - ultAnuncio > 2000) { ultAnuncio = millis(); anunciar(); } }
+  if (ordenBle[0]) { char o[24]; strncpy(o, (const char*)ordenBle, 23); o[23] = 0; ordenBle[0] = 0; ordenRemota(o); }
   if (Serial.available() && Serial.peek() == 'b') { Serial.readStringUntil('\n'); buscar(); }
-  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); else if (c == "i2c") pruebaI2C(); else if (c == "simular") simular(); }
+  if (Serial.available()) { String c = Serial.readStringUntil('\n'); c.trim(); if (c == "autoprueba") autoprueba(); else if (c == "diagnostico") diagnostico(); else if (c == "i2c") pruebaI2C(); else if (c == "simular") simular(); else if (c == "ota") abrirOta(); }
   if (encontrada < 0) {
     for (int i = 0; i < 4 && encontrada < 0; i++) {
       digitalWrite(LED, LOW); delay(60); digitalWrite(LED, HIGH);
@@ -424,7 +488,7 @@ void loop() {
     }
     vueltas++;
     if (encontrada >= 0) { guardar(); ultimaRx = millis(); }
-    else if (millis() > SILENCIO_MS && !Serial) dormir(0);   // auto apagado desde el comienzo: a dormir (despierta a 500k)
+    else if (millis() > SILENCIO_MS && !Serial && !suscrito && !otaAbierta()) dormir(0);   // auto apagado desde el comienzo: a dormir (despierta a 500k)
     return;
   }
   // Bus encontrado: la tarea recibe; aquí la app, la página y el LED (sin bloquear)
@@ -446,5 +510,5 @@ void loop() {
     else digitalWrite(LED, dentro < 150 ? LOW : HIGH);
   }
   if (millis() - ultimoGuardado > 10000) { ultimoGuardado = millis(); guardar(); }
-  if (millis() - ultimaRx > SILENCIO_MS && !Serial) { guardar(); Serial.println("bus en silencio: a dormir"); dormir(encontrada); }
+  if (millis() - ultimaRx > SILENCIO_MS && !Serial && !otaAbierta()) { guardar(); Serial.println("bus en silencio: a dormir"); dormir(encontrada); }
 }

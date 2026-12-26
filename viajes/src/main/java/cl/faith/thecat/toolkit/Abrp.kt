@@ -39,6 +39,26 @@ object Abrp {
     @Volatile var token = ""
     fun configured() = apiKey.isNotEmpty() && token.isNotEmpty()
 
+    /** 25-dic (pedido del usuario): un envío a pedido, detenido, con el % real del CAN (sonda en vivo, o su último % de
+     *  hace < 30 min, propio o vía Sidekick), para planificar en ABRP antes de salir. Sin % real no se manda nada. */
+    fun enviarAhora(c: android.content.Context, listo: (String) -> Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        val soc = Sonda.soc ?: Sonda.reciente(c) ?: return listo("No hay un % real reciente de la sonda (auto despierto en los últimos 30 min): no mando nada.")
+        kotlin.concurrent.thread {
+            @Suppress("MissingPermission")
+            val loc = runCatching {
+                val lm = c.getSystemService(android.location.LocationManager::class.java)
+                listOf(android.location.LocationManager.GPS_PROVIDER, android.location.LocationManager.NETWORK_PROVIDER)
+                    .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
+            }.getOrNull()
+            val tlm = buildTlm(System.currentTimeMillis() / 1000, loc?.latitude, loc?.longitude, 0.0, null, null, soc,
+                charging = Sonda.cargando == true, powerKw = Sonda.potenciaKw)
+            val r = send(tlm)
+            Events.init(c); Events.add("ABRP a pedido: $soc % → $r")
+            main.post { listo(if (r == "ok") "✔ ABRP actualizado: ${if (soc % 1.0 == 0.0) soc.toInt() else soc} %" else "⚠ ABRP: $r") }
+        }
+    }
+
     /** Devuelve "ok" o un mensaje de error legible. Bloqueante: llamar fuera del hilo principal. */
     fun send(tlm: JSONObject): String {
         if (!configured()) return "falta la clave o el token"

@@ -122,6 +122,21 @@ object Sonda {
         }
     }
 
+    // 26-dic (sin USB a la sonda): órdenes de texto "#…" por Bluetooth; la sonda responde con avisos 'E'
+    val respuestas = java.util.ArrayDeque<String>()
+    /** Manda una orden a la sonda (autoprueba, simular, diagnostico, buscar, i2c, ota, estado). false si no está conectada. */
+    fun orden(txt: String): Boolean {
+        val g = gatt ?: return false
+        if (!conectada) return false
+        val k = g.getService(UUID.fromString(SVC))?.getCharacteristic(UUID.fromString(CMD)) ?: return false
+        val v = ("#" + txt).toByteArray()
+        nota("orden: $txt")
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= 33) g.writeCharacteristic(k, v, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) == 0
+            else @Suppress("DEPRECATION") { k.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT; k.value = v; g.writeCharacteristic(k) }
+        }.getOrDefault(false)
+    }
+
     /** Diagnóstico (25-dic): mira la sonda [segundos] s y deja un informe en files/diag y en Drive. [listo] en el hilo principal. */
     fun diagnostico(c: Context, segundos: Int = 90, listo: (String) -> Unit) {
         val app = c.applicationContext
@@ -416,7 +431,11 @@ object Sonda {
     /** Paquete 'T': [T][sec u32][base ms u32] y tramas de 12 bytes (dt u16, id+dlc u16, 8 datos). 'E': estado de la sonda. */
     private fun paquete(v: ByteArray) {
         if (v.isEmpty()) return
-        if (v[0] == 'E'.code.toByte()) { ultimo = System.currentTimeMillis(); estado = "sonda: " + String(v, 1, v.size - 1); return }
+        if (v[0] == 'E'.code.toByte()) {
+            ultimo = System.currentTimeMillis(); val t = String(v, 1, v.size - 1); estado = "sonda: $t"
+            synchronized(respuestas) { respuestas.addLast(hora.format(java.util.Date()) + " " + t); while (respuestas.size > 60) respuestas.removeFirst() }
+            return
+        }
         if (v[0] != 'T'.code.toByte() || v.size < 9) return
         val ahora = System.currentTimeMillis(); ultimo = ahora; paqT++
         val b = ByteBuffer.wrap(v).order(ByteOrder.LITTLE_ENDIAN)

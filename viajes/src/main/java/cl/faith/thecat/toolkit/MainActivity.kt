@@ -82,6 +82,26 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------ tarjeta del cargador
 
+    // 26-dic: órdenes a la sonda por Bluetooth y sus respuestas en vivo (la sonda rechaza las que transmiten si hay bus)
+    private fun ordenesSonda(c: android.content.Context) {
+        val nombres = arrayOf("Autoprueba (solo en la mesa)", "Simular 2 min (solo en la mesa)", "Diagnóstico de pines", "Buscar CTX/CRX", "Estado", "Abrir actualización (wifi 10 min)")
+        val ordenes = arrayOf("autoprueba", "simular", "diagnostico", "buscar", "estado", "ota")
+        android.app.AlertDialog.Builder(c).setTitle("Órdenes a la sonda").setItems(nombres) { _, i ->
+            synchronized(Sonda.respuestas) { Sonda.respuestas.clear() }
+            if (!Sonda.orden(ordenes[i])) { android.widget.Toast.makeText(c, "La sonda no está conectada (${Sonda.estado})", android.widget.Toast.LENGTH_LONG).show(); return@setItems }
+            val tv = android.widget.TextView(c).apply { setPadding(40, 20, 40, 20); textSize = 13f; text = "Orden enviada…" }
+            val sv = android.widget.ScrollView(c).apply { addView(tv) }
+            val dlg = android.app.AlertDialog.Builder(c).setTitle(nombres[i]).setView(sv).setPositiveButton("Cerrar", null).show()
+            val h = android.os.Handler(android.os.Looper.getMainLooper())
+            val r = object : Runnable { override fun run() {
+                if (!dlg.isShowing) return
+                val l = synchronized(Sonda.respuestas) { Sonda.respuestas.filterNot { it.contains("buscando el bus") }.joinToString("\n") }
+                tv.text = l.ifEmpty { "Orden enviada, esperando respuesta…" }; h.postDelayed(this, 1000)
+            } }
+            h.post(r)
+        }.show()
+    }
+
     private fun chargerCard() {
         // La pila aparece con cargador o si hay algún % conocido (indicado a mano, leído o de una carga registrada)
         val hasCharger = Charger.configured(this)
@@ -302,12 +322,16 @@ class MainActivity : Activity() {
             if (!Edition.amigos) menu.add(0, 17, 2, "Casa")
             if (!Edition.amigos) menu.add(0, 18, 2, "Teléfonos")
             if (!Edition.amigos) menu.add(0, 19, 6, "Diagnóstico de la sonda")
+            if (!Edition.amigos && Abrp.configured()) menu.add(0, 20, 6, "Enviar % a ABRP ahora")
+            if (!Edition.amigos) menu.add(0, 21, 6, "Órdenes a la sonda")
             menu.add(0, 5, 3, "Fotos")
             menu.add(0, 9, 4, "Google y Mini Cat")
             menu.add(0, 10, 5, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     8 -> startActivity(Intent(this@MainActivity, ChargerActivity::class.java))
+                    21 -> ordenesSonda(c)   // 26-dic: sin USB a la sonda
+                    20 -> Abrp.enviarAhora(c) { r -> android.widget.Toast.makeText(c, r, android.widget.Toast.LENGTH_LONG).show() }   // 25-dic
                     19 -> {   // 25-dic: informe de la sonda CAN a Drive (pedido del usuario)
                         val dlg = android.app.AlertDialog.Builder(c).setTitle("Diagnóstico de la sonda")
                             .setMessage("Mirando la sonda 90 s… (deja el auto en READY y la app abierta)").setPositiveButton("Cerrar", null).show()
