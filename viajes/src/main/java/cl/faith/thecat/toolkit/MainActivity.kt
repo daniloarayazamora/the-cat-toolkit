@@ -301,12 +301,18 @@ class MainActivity : Activity() {
             if (!Edition.amigos) menu.add(0, 16, 2, "Sidekick")
             if (!Edition.amigos) menu.add(0, 17, 2, "Casa")
             if (!Edition.amigos) menu.add(0, 18, 2, "Teléfonos")
+            if (!Edition.amigos) menu.add(0, 19, 6, "Diagnóstico de la sonda")
             menu.add(0, 5, 3, "Fotos")
             menu.add(0, 9, 4, "Google y Mini Cat")
             menu.add(0, 10, 5, "Configuración")
             setOnMenuItemClickListener {
                 when (it.itemId) {
                     8 -> startActivity(Intent(this@MainActivity, ChargerActivity::class.java))
+                    19 -> {   // 25-dic: informe de la sonda CAN a Drive (pedido del usuario)
+                        val dlg = android.app.AlertDialog.Builder(c).setTitle("Diagnóstico de la sonda")
+                            .setMessage("Mirando la sonda 90 s… (deja el auto en READY y la app abierta)").setPositiveButton("Cerrar", null).show()
+                        Sonda.diagnostico(c) { r -> if (dlg.isShowing) dlg.setMessage(r) else android.widget.Toast.makeText(c, r.lineSequence().first(), android.widget.Toast.LENGTH_LONG).show() }
+                    }
                     1 -> startActivity(Intent(this@MainActivity, HistoryActivity::class.java))
                     16 -> startActivity(Intent(this@MainActivity, VigilanciaActivity::class.java))
                     17 -> startActivity(Intent(this@MainActivity, CasaActivity::class.java))

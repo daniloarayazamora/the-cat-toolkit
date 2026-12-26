@@ -47,7 +47,21 @@ object Sonda {
     private const val CMD = "6a1c0203-5c2e-4a8e-9d1f-0e5f2a7c3b10"
     private const val FRESCO_MS = 120_000L     // un dato vale si llegó hace menos de 2 min (regla de la batería)
 
-    @Volatile var estado = "detenida"; private set
+    @Volatile var estado = "detenida"
+        private set(v) { if (field != v) nota("estado: $v"); field = v }
+
+    // 25-dic (pedido del usuario: "no veo los datos", diagnóstico que corra en el Moto y llegue a Drive): bitácora de lo
+    // que pasa con la sonda (estados, avisos 'E' de la sonda, escaneo) y contadores de paquetes/tramas por ID
+    private val bitacora = java.util.ArrayDeque<String>()
+    private val hora = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    fun nota(t: String) = synchronized(bitacora) {
+        val l = hora.format(java.util.Date()) + " " + t
+        if (bitacora.peekLast()?.substring(9) == t) return
+        bitacora.addLast(l); while (bitacora.size > 400) bitacora.removeFirst()
+    }
+    @Volatile private var paqT = 0L
+    @Volatile private var tramasN = 0L
+    private val porId = java.util.concurrent.ConcurrentHashMap<Int, Long>()
     @Volatile private var activo = false
     @Volatile private var ultimo = 0L
     @Volatile private var socV = 0.0; @Volatile private var socAt = 0L; private var socGuardado = 0L
@@ -105,6 +119,39 @@ object Sonda {
         }
         thread(name = "sonda-drive", isDaemon = true) {
             while (activo) { runCatching { Thread.sleep(120_000) }; runCatching { subir() } }
+        }
+    }
+
+    /** Diagnóstico (25-dic): mira la sonda [segundos] s y deja un informe en files/diag y en Drive. [listo] en el hilo principal. */
+    fun diagnostico(c: Context, segundos: Int = 90, listo: (String) -> Unit) {
+        val app = c.applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        thread(name = "sonda-diag") {
+            val t0 = System.currentTimeMillis(); val p0 = paqT; val n0 = tramasN; val ids0 = HashMap(porId)
+            nota("diagnóstico: inicio")
+            Thread.sleep(segundos * 1000L)
+            val sb = StringBuilder()
+            val f = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+            sb.append("Diagnóstico de la sonda CAN · ${f.format(java.util.Date(t0))} · $segundos s\n")
+            sb.append("Teléfono: ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, Toolkit ${runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()}\n")
+            val bt = runCatching { app.getSystemService(BluetoothManager::class.java).adapter }.getOrNull()
+            sb.append("Bluetooth: ${if (bt == null) "no hay" else if (bt.isEnabled) "prendido" else "APAGADO"}\n")
+            for (perm in listOf("android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT", "android.permission.ACCESS_FINE_LOCATION"))
+                sb.append("Permiso ${perm.substringAfterLast('.')}: ${if (app.checkSelfPermission(perm) == android.content.pm.PackageManager.PERMISSION_GRANTED) "sí" else "NO"}\n")
+            sb.append("Servicio de la sonda activo: $activo · estado ahora: $estado · conectada: $conectada\n")
+            sb.append("En estos $segundos s: ${paqT - p0} paquetes T, ${tramasN - n0} tramas\n")
+            sb.append("Valores: SOC ${soc ?: "--"} · kW ${potenciaKw?.let { "%.1f".format(it) } ?: "--"} · V ${if (fresco(batAt)) voltV else "--"} · A ${if (fresco(batAt)) ampV else "--"} · 12 V ${v12} · vel ${velV}\n")
+            val ids = porId.entries.map { it.key to (it.value - (ids0[it.key] ?: 0L)) }.filter { it.second > 0 }.sortedByDescending { it.second }
+            sb.append("IDs vistos (${ids.size}): " + ids.take(40).joinToString(" ") { "%03X:%d".format(it.first, it.second) } + "\n")
+            sb.append("\nBitácora:\n")
+            synchronized(bitacora) { bitacora.forEach { sb.append(it).append('\n') } }
+            val txt = sb.toString()
+            val dir = File(app.getExternalFilesDir(null), "diag").apply { mkdirs() }
+            val nombre = "diag_sonda_" + java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US).format(java.util.Date(t0)) + ".txt"
+            val arch = File(dir, nombre).apply { writeText(txt) }
+            val err = runCatching { CloudSync.uploadNow(app, nombre, arch, "text/plain") }.getOrElse { it.message }
+            val res = (if (err == null) "✔ Subido a Drive como $nombre\n\n" else "⚠ No se pudo subir a Drive ($err); queda en el teléfono: diag/$nombre\n\n") + txt
+            main.post { listo(res) }
         }
     }
 
@@ -261,6 +308,7 @@ object Sonda {
                 val uuids = r.scanRecord?.serviceUuids.orEmpty().map { it.toString() }
                 val nombre = r.scanRecord?.deviceName ?: runCatching { r.device.name }.getOrNull()
                 val anuncio = r.scanRecord?.getManufacturerSpecificData(0xFFFF)?.let { it.size >= 2 && it[0] == 'J'.code.toByte() } == true
+                if (SVC in uuids || nombre == "CAT-CAN" || nombre == "JAC-CAN") nota("escaneo: vista $nombre")
                 if (SVC in uuids || (nombre == "CAT-CAN" || nombre == "JAC-CAN") || anuncio) { dev = r.device; visto.countDown() }
             }
             override fun onScanFailed(code: Int) { visto.countDown() }
@@ -331,7 +379,7 @@ object Sonda {
         if (v.isEmpty()) return
         if (v[0] == 'E'.code.toByte()) { ultimo = System.currentTimeMillis(); estado = "sonda: " + String(v, 1, v.size - 1); return }
         if (v[0] != 'T'.code.toByte() || v.size < 9) return
-        val ahora = System.currentTimeMillis(); ultimo = ahora
+        val ahora = System.currentTimeMillis(); ultimo = ahora; paqT++
         val b = ByteBuffer.wrap(v).order(ByteOrder.LITTLE_ENDIAN)
         val sec0 = b.getInt(1).toLong() and 0xFFFFFFFFL
         val base = b.getInt(5).toLong() and 0xFFFFFFFFL
@@ -344,6 +392,7 @@ object Sonda {
                 val dt = b.getShort(i).toInt() and 0xFFFF
                 val idd = b.getShort(i + 2).toInt() and 0xFFFF
                 val id = idd and 0x7FF; val dlc = (idd shr 11).coerceAtMost(8)
+                tramasN++; porId.merge(id, 1L, Long::plus)
                 fun u(k: Int) = v[i + 4 + k].toInt() and 0xFF
                 sb.setLength(0); for (k in 0 until dlc) sb.append("%02X".format(u(k)))
                 escribir("C,$ahora,${base + dt},${"%03X".format(id)},$dlc,$sb")
