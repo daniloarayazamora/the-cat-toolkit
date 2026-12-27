@@ -40,8 +40,10 @@ class MiniService : Service() {
                 PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_ASK_SOC, true)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
-            nm.notify(ID_EVENT + (System.currentTimeMillis() % 1000).toInt(), b.build())
+            // 27-dic: el de "se apagó el enchufe de la secadora" con id fijo para borrarlo al volver a prenderse
+            nm.notify(if (title.startsWith("⚠ Se apagó el enchufe")) ID_EVENT + 501 else ID_EVENT + (System.currentTimeMillis() % 1000).toInt(), b.build())
         }
+        Secadora.anularEnchufe = { nm.cancel(ID_EVENT + 501) }
         escucharCasa(nm)
         Mini.serviceListener = {
             val now = System.currentTimeMillis()
@@ -63,6 +65,7 @@ class MiniService : Service() {
         // ¿Se acaba de actualizar? Avisa una vez con la versión nueva
         val vp = getSharedPreferences("version", MODE_PRIVATE)
         val seen = vp.getInt("instalada", 0)
+        if (seen in 1 until BuildConfig.VERSION_CODE) nm.cancel(ID_UPDATE)   // 27-dic: ya quedó en la versión ofrecida
         if (seen in 1 until BuildConfig.VERSION_CODE) nm.notify(ID_UPDATE + 1, Notification.Builder(this, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_cat).setContentTitle("Mini Cat se actualizó a la ${BuildConfig.VERSION_NAME}")
             .setContentText(vp.getString("novedades", null)?.ifEmpty { null } ?: "Ya tienes la versión nueva")
@@ -113,7 +116,10 @@ class MiniService : Service() {
                             return@runCatching
                         }
                         if (a.optString("t") != "aviso") return@runCatching
-                        nm.notify(ID_EVENT + 500, Notification.Builder(this, CH_EVENTS).setSmallIcon(R.drawable.ic_stat_cat)
+                        // 27-dic: avisos con etiqueta (se reemplazan) y "anular" (se borran cuando ya se cumplió)
+                        val tag = a.optString("etiqueta").ifBlank { a.optString("anular").ifBlank { null } }
+                        if (a.optString("anular").isNotBlank()) { nm.cancel(tag, ID_EVENT + 500); return@runCatching }
+                        nm.notify(tag, ID_EVENT + 500, Notification.Builder(this, CH_EVENTS).setSmallIcon(R.drawable.ic_stat_cat)
                             .setContentTitle(a.optString("titulo")).setContentText(a.optString("texto"))
                             .setStyle(Notification.BigTextStyle().bigText(a.optString("texto"))).setAutoCancel(true).build())
                     }

@@ -197,6 +197,13 @@ object Enchufes {
                 { t, x -> Charger.onAlert?.invoke(t, x) })
         }
         val busy = plugs.filter { it.inUse }
+        // 27-dic (pedido del usuario): "¿Cargar el auto?" se borra solo si el cargador ya se prendió o los enchufes vuelven
+        // a usarse; "Batería al 100 %" se borra al desenchufar el auto
+        runCatching {
+            val nm = c.getSystemService(android.app.NotificationManager::class.java)
+            if (busy.isNotEmpty() || st?.switchOn == true) nm.cancel(EnchufesOfferAction.NOTIF)
+            if (st != null && st.state in NO_CAR) Sonda.anularLlena(c)
+        }
         if (busy.isNotEmpty()) {
             freeSinceMs = 0L
             // 13-dic: la automatización de Tuya (en la nube, sin el teléfono) apaga el cargador si la secadora o la cocina

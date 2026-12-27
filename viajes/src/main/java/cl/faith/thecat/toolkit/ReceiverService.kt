@@ -62,6 +62,7 @@ class ReceiverService : Service() {
         // Sin aviso de carga terminada (4-dic, pedido del usuario): la pila ya lo muestra
         Charger.onTargetReached = null
         Charger.onFull = null
+        Secadora.anularEnchufe = { nm.cancel(ID_ALERT) }   // 27-dic
         Charger.onAlert = { title, text ->
             nm.notify(ID_ALERT, Notification.Builder(this, CH_TRIP)
                 .setSmallIcon(R.drawable.ic_stat_cat)

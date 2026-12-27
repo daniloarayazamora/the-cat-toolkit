@@ -24,6 +24,8 @@ import java.util.Locale
  * casa se replica en Mini Cat); aquí sin modo manejo: los avisos salen al tiro.
  */
 object Secadora {
+    // 27-dic (pedido del usuario): el aviso "se apagó el enchufe" se borra solo cuando el enchufe vuelve a prenderse
+    @Volatile var anularEnchufe: (() -> Unit)? = null
     /** Registro (Mini.log). */
     var log: (String) -> Unit = {}
     private const val ANDANDO_W = 60.0
@@ -63,6 +65,10 @@ object Secadora {
         fun aviso(t: String, x: String) {
             avisar(t, x); log("secadora: $t")
         }
+        if (pl.relay == true && p.getBoolean("aviso_enchufe", false)) {
+            p.edit().putBoolean("aviso_enchufe", false).apply { if (p.getString("pendiente", null)?.startsWith("⚠ Se apagó") == true) remove("pendiente") }.apply()
+            runCatching { anularEnchufe?.invoke() }
+        }
         val w = pl.watts
         if (w == null || now - pl.atMs > 5 * 60_000L) { e.apply(); return }
         val corre = p.getBoolean("corre", false)
@@ -77,7 +83,7 @@ object Secadora {
             val parada = p.getLong("parada", 0L).takeIf { it > 0 } ?: now.also { e.putLong("parada", it); if (fin > 0 && p.getLong("congelada", 0L) == 0L) e.putLong("congelada", it) }
             if (pl.relay == false) {
                 // Le cortaron el enchufe andando (25-dic: apareció apagada sin saber quién fue)
-                e.putBoolean("corre", false).putLong("andando", 0L).putBoolean("avisado", true)
+                e.putBoolean("corre", false).putLong("andando", 0L).putBoolean("avisado", true).putBoolean("aviso_enchufe", true)
                 aviso("⚠ Se apagó el enchufe de la secadora", "Estaba andando y su enchufe quedó apagado a las ${hhmm.format(Date(parada))}. " +
                     "Sin corriente pierde el programa: préndelo y vuelve a partirla.")
             } else if (now - parada >= PARADA_MS) {

@@ -33,20 +33,23 @@ def log(m):
 def avisar(t, x, i="enchufes"):
     subprocess.run([os.path.join(HOME, "bin/avisar"), t, x, i], timeout=20)
 
-def avisar_todos(titulo, texto):
-    """Aviso en la casa, en el Toolkit (Firebase, tipo "casa") y en los Mini Cat que estén en el Wi-Fi (UDP firmado)."""
-    try: avisar(titulo, texto)
-    except Exception: pass
+def avisar_todos(titulo, texto, etiqueta=None, anular=None):
+    """Aviso en la casa, en el Toolkit (Firebase, tipo "casa") y en los Mini Cat que estén en el Wi-Fi (UDP firmado).
+    27-dic: con etiqueta el nuevo reemplaza al anterior; anular=etiqueta lo borra (ya se cumplió)."""
+    extra = {"etiqueta": etiqueta} if etiqueta else {"anular": anular} if anular else {}
+    if not anular:
+        try: avisar(titulo, texto)
+        except Exception: pass
     try:
         sys.path.insert(0, os.path.join(HOME, "autoinfo/tools"))
         import orden_sidekick as o
-        o.send("avisos", *o.pack("casa", {"texto": f"{titulo}\n{texto}"}))
+        o.send("avisos", *o.pack("casa", {"texto": f"{titulo}\n{texto}" if not anular else "", **extra}))
     except Exception as x: log(f"aviso al Moto: {x}")
     try:
         import base64, hashlib, hmac, socket
         props = dict(l.strip().split("=", 1) for l in open(os.path.join(HOME, "autoinfo/local.properties")) if "=" in l and not l.startswith("#"))
         clave = base64.b64decode(props["minicat.shareKey"])
-        m = json.dumps({"t": "aviso", "titulo": titulo, "texto": texto, "ts": int(time.time() * 1000)}, ensure_ascii=False)
+        m = json.dumps({"t": "aviso", "titulo": titulo, "texto": texto, **extra, "ts": int(time.time() * 1000)}, ensure_ascii=False)
         cuerpo = json.dumps({"m": m, "s": hmac.new(clave, m.encode(), hashlib.sha256).digest()[:12].hex()}).encode()
         try: ips = list(json.load(open(os.path.join(HOME, "casa/vigilancia.json"))).get("presentes", {}))
         except Exception: ips = []
@@ -133,17 +136,21 @@ def ciclo(e):
                     e["cocina_apagada"] = ahora
                     log(f"cocina apagada: secadora andando ({w(SECADORA)} W) y cocina {w(COCINA)} W")
                     avisar_todos("🧺 Secadora andando: apagué la cocina", "Para usar la cocina, vayan a poner la secadora en pausa y "
-                                 "después prendan el enchufe de la cocina a mano (les aviso cuando la secadora quede en pausa).")
+                                 "después prendan el enchufe de la cocina a mano (les aviso cuando la secadora quede en pausa).", etiqueta="cocina")
             except Exception as x: log(f"secadora andando y cocina en uso, no pude apagar la cocina ({x})")
         elif e.get("cocina_apagada"):
             # La cocina NO se prende sola (18-dic, el usuario: la sanguchera no tiene interruptor y quedaría calentando):
             # con la secadora en pausa se avisa que la prendan a mano
-            if lect[COCINA].get("1"): e.pop("cocina_apagada")          # ya la prendieron a mano
+            if lect[COCINA].get("1"): e.pop("cocina_apagada"); avisar_todos("", "", anular="cocina")   # ya la prendieron a mano
             elif not sec_andando:
                 e.pop("cocina_apagada")
                 log(f"secadora en pausa ({w(SECADORA)} W): aviso que prendan la cocina a mano")
                 avisar_todos("🍳 Ya pueden prender la cocina", f"La secadora quedó en pausa ({w(SECADORA)} W). Prendan el enchufe de la "
-                             "cocina a mano (botón del enchufe o la app). Al terminar, reanuden la secadora.")
+                             "cocina a mano (botón del enchufe o la app). Al terminar, reanuden la secadora.", etiqueta="cocina")
+                e["aviso_cocina"] = True
+        # 27-dic: "Ya pueden prender la cocina" se borra al prenderla o si la secadora vuelve a andar
+        if e.get("aviso_cocina") and not e.get("cocina_apagada") and (lect[COCINA].get("1") or sec_andando):
+            e.pop("aviso_cocina"); avisar_todos("", "", anular="cocina"); log("aviso de la cocina cumplido: anulado")
 
     # Cargador
     car, st = devs.get(CARGADOR), lect.get(CARGADOR)
@@ -242,8 +249,10 @@ def main():
                         e["aviso_nube_t"] = time.time()
                         avisar_todos("⚠ Venció la nube de Tuya", "En la casa todo sigue por la red local, pero fuera de casa no se ven "
                                      "ni controlan los enchufes ni el cargador. Renuévala gratis en iot.tuya.com → Cloud → tu proyecto → "
-                                     "IoT Core → Extend Trial Period.")
-                else: e["nube"] = "ok"
+                                     "IoT Core → Extend Trial Period.", etiqueta="tuya_nube")
+                else:
+                    if e.get("nube") == "vencida": avisar_todos("", "", anular="tuya_nube"); log("nube de Tuya de vuelta: aviso anulado")
+                    e["nube"] = "ok"
             ciclo(e)
         except Exception as x: log(f"error: {x}")
         guardar_estado(e)

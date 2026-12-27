@@ -23,6 +23,8 @@ import java.util.Locale
  * final del viaje (nada que distraiga).
  */
 object Secadora {
+    // 27-dic (pedido del usuario): el aviso "se apagó el enchufe" se borra solo cuando el enchufe vuelve a prenderse
+    @Volatile var anularEnchufe: (() -> Unit)? = null
     private const val ANDANDO_W = 60.0
     private const val PARADA_MS = 3 * 60_000L
     private const val MIN_ANDANDO_MS = 10 * 60_000L
@@ -61,6 +63,10 @@ object Secadora {
             if (Drive.active) { e.putString("pendiente", "$t\n$x"); Events.add("secadora: aviso guardado para el final del viaje ($t)") }
             else { avisar(t, x); Events.add("secadora: $t") }
         }
+        if (pl.relay == true && p.getBoolean("aviso_enchufe", false)) {
+            p.edit().putBoolean("aviso_enchufe", false).apply { if (p.getString("pendiente", null)?.startsWith("⚠ Se apagó") == true) remove("pendiente") }.apply()
+            runCatching { anularEnchufe?.invoke() }
+        }
         if (!Drive.active) p.getString("pendiente", null)?.let { s -> e.remove("pendiente"); avisar(s.substringBefore('\n'), s.substringAfter('\n')) }
         val w = pl.watts
         if (w == null || now - pl.atMs > 5 * 60_000L) { e.apply(); return }
@@ -76,7 +82,7 @@ object Secadora {
             val parada = p.getLong("parada", 0L).takeIf { it > 0 } ?: now.also { e.putLong("parada", it); if (fin > 0 && p.getLong("congelada", 0L) == 0L) e.putLong("congelada", it) }
             if (pl.relay == false) {
                 // Le cortaron el enchufe andando (25-dic: apareció apagada sin saber quién fue)
-                e.putBoolean("corre", false).putLong("andando", 0L).putBoolean("avisado", true)
+                e.putBoolean("corre", false).putLong("andando", 0L).putBoolean("avisado", true).putBoolean("aviso_enchufe", true)
                 aviso("⚠ Se apagó el enchufe de la secadora", "Estaba andando y su enchufe quedó apagado a las ${hhmm.format(Date(parada))}. " +
                     "Sin corriente pierde el programa: préndelo y vuelve a partirla.")
             } else if (now - parada >= PARADA_MS) {

@@ -306,7 +306,12 @@ object Vigilancia {
         // reemplazan en vez de amontonarse (p. ej. "Conéctame" de la pila de la casa se borra solo al enchufarla)
         val nm = c.getSystemService(NotificationManager::class.java)
         j.optString("anular").takeIf { it.isNotBlank() }?.let { nm.cancel(it, ETIQUETADA); return }
+        val txt0 = j.optString("texto")
+        // 27-dic (pedido del usuario): los avisos de versión del Sidekick se reemplazan entre sí y, al llegar "Sidekick
+        // actualizado", se borra también el "⬇ Versión nueva del Sidekick"
         val etiqueta = j.optString("etiqueta").takeIf { it.isNotBlank() }
+            ?: "sidekick_version".takeIf { Regex("^Sidekick( actualizado|: instalando|: sigue con|, actualización)|^Android pide confirmar la instalación").containsMatchIn(txt0) }
+        if (txt0.startsWith("Sidekick actualizado")) nm.cancel(UPDATE_NOTIF)
         val (text, links) = split(j)
         // Sin texto no hay nada que decir (4-dic: órdenes internas llegaban como "Auto" vacío)
         if (text.isBlank() && links.isEmpty()) return

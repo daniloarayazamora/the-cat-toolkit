@@ -234,6 +234,7 @@ object Sonda {
         val c = ctx ?: return
         val ahora = System.currentTimeMillis()
         val carga = cargando == true
+        if (cargando == false || Drive.active || (velocidadKmh ?: 0.0) > 5) anularLlena(c)   // 27-dic
         if (carga && cargaIni == 0L) {
             val l = Places.lastKnown(c)
             val casa = Charger.home(c)?.let { h -> l != null && Charger.distanceM(h.first, h.second, l.latitude, l.longitude) < 300 } ?: false
@@ -274,9 +275,14 @@ object Sonda {
 
     /** 25-dic (pedido del usuario): aviso cuando la batería llega a 100 % (lectura de la sonda, propia o vía Sidekick).
      *  Una vez por carga: vuelve a avisar solo después de haber bajado de 97 %. */
+    /** 27-dic: borra "Batería al 100 %" (desenchufado, viaje o el % ya bajó). */
+    fun anularLlena(c: Context) {
+        if (!c.getSharedPreferences("sonda", 0).getBoolean("llena_avisada", false)) return
+        runCatching { c.getSystemService(android.app.NotificationManager::class.java).cancel(4244) }
+    }
     private fun llena(c: Context, s: Double) {
         val p = c.getSharedPreferences("sonda", 0)
-        if (s < 97) { if (p.getBoolean("llena_avisada", false)) p.edit().putBoolean("llena_avisada", false).apply(); return }
+        if (s < 97) { if (p.getBoolean("llena_avisada", false)) { anularLlena(c); p.edit().putBoolean("llena_avisada", false).apply() }; return }
         if (s < 100 || p.getBoolean("llena_avisada", false)) return
         p.edit().putBoolean("llena_avisada", true).apply()
         Events.init(c); Events.add("sonda: batería al 100 %")

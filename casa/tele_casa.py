@@ -202,7 +202,7 @@ def llamar():
             _adb("shell", "media", "volume", "--stream", "3", "--set", "15")
             transmitir_a_tele()
             llamada["app"] = app_tele()
-            log("videollamada: dentro y en la tele"); avisar_moto("📞 La casa está en la llamada (y en la tele).")
+            log("videollamada: dentro y en la tele"); avisar_moto("📞 La casa está en la llamada (y en la tele).", etiqueta="llamada")
             fin = time.time() + MAX_LLAMADA_S
             # termina sola cuando Jitsi suelta la cámara (reunión terminada para todos, o sacaron a "Casa") o tras 2 h
             sin_camara = solo = 0
@@ -251,14 +251,14 @@ def colgar(aviso=True):
     elif app: log(f"videollamada: la tele queda prendida ({app})")
     llamada["prendi"] = False
     log("videollamada: colgada")
-    if aviso: avisar_moto("📞 Colgué en la casa.")
+    if aviso: avisar_moto("📞 Colgué en la casa.", etiqueta="llamada")
     return "colgada"
 
 
-def avisar_moto(texto):
+def avisar_moto(texto, **extra):
     try:
         import orden_sidekick as o
-        o.send("avisos", *o.pack("casa", {"texto": texto}))
+        o.send("avisos", *o.pack("casa", {"texto": texto, **extra}))
     except Exception as x: log(f"aviso: {x}")
 
 
